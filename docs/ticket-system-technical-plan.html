@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工单系统｜现状 · 后端 · 开源更新 · 最小侵入（图示）</title>
+<style>
+  :root {
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --ink: #0f172a;
+    --muted: #5b6472;
+    --line: #dbe2ea;
+    --blue: #2563eb;
+    --blue-soft: #eff6ff;
+    --green: #0f8a5f;
+    --green-soft: #ecfdf5;
+    --green-line: #a7f3d0;
+    --amber: #b45309;
+    --amber-soft: #fffbeb;
+    --amber-line: #fde68a;
+    --red: #b91c1c;
+    --red-soft: #fef2f2;
+    --red-line: #fecaca;
+    --purple: #6d28d9;
+    --purple-soft: #f5f3ff;
+    --purple-line: #ddd6fe;
+    --cyan: #0e7490;
+    --cyan-soft: #ecfeff;
+    --cyan-line: #a5f3fc;
+    --slate-soft: #f8fafc;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.5;
+  }
+  .page { max-width: 1320px; margin: 0 auto; padding: 26px 22px 70px; }
+  header.hero {
+    background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 65%, #0e7490 100%);
+    color: #fff; border-radius: 18px; padding: 28px 32px 26px;
+    box-shadow: 0 16px 36px rgba(15, 23, 42, .17);
+  }
+  .hero h1 { margin: 0 0 6px; font-size: 26px; line-height: 1.3; }
+  .hero p { margin: 0; color: #cbd5e1; font-size: 13.5px; }
+  .legend-row { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 14px; font-size: 12px; color: #dbeafe; }
+  .legend-row span { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 12px; height: 12px; border-radius: 4px; display: inline-block; border: 1px solid rgba(255,255,255,.25); }
+
+  section.card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+    padding: 22px 24px 24px; margin-top: 18px;
+    box-shadow: 0 5px 18px rgba(15,23,42,.045);
+  }
+  .sec-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+  .sec-no {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; border-radius: 8px;
+    background: var(--blue-soft); color: var(--blue); border: 1px solid #bfdbfe;
+    font-size: 12px; font-weight: 800; flex: none;
+  }
+  .sec-head h2 { margin: 0; font-size: 18px; }
+  .sec-note { margin: 0 0 16px; color: var(--muted); font-size: 12.5px; }
+
+  .canvas {
+    border: 1px dashed #cbd5e1; border-radius: 14px; background: #fbfdff;
+    padding: 18px;
+  }
+  .stack { display: flex; flex-direction: column; gap: 10px; }
+  .row { display: flex; align-items: stretch; gap: 12px; }
+  .grow { flex: 1 1 0; min-width: 0; }
+  .down {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    color: #64748b; font-size: 11.5px; gap: 2px; padding: 2px 0;
+  }
+  .down .ar { font-size: 18px; color: var(--blue); line-height: 1; }
+  .right {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    color: var(--blue); font-size: 18px; font-weight: 700; width: 26px; flex: none;
+  }
+  .label-caption { font-size: 11px; color: var(--muted); text-align: center; margin-top: 2px; }
+
+  .box {
+    border: 1px solid var(--line); border-radius: 12px; background: #fff;
+    padding: 10px 12px; font-size: 12px;
+  }
+  .box h3 { margin: 0 0 3px; font-size: 13px; line-height: 1.35; }
+  .box p { margin: 2px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+  .box code, .chip code { font-family: var(--mono); font-size: 10.8px; background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 4px; padding: 0 4px; color: #0f172a; }
+  .box.green { background: var(--green-soft); border-color: var(--green-line); }
+  .box.green h3 { color: #065f46; }
+  .box.amber { background: var(--amber-soft); border-color: var(--amber-line); }
+  .box.amber h3 { color: #92400e; }
+  .box.red { background: var(--red-soft); border-color: var(--red-line); }
+  .box.red h3 { color: #991b1b; }
+  .box.blue { background: var(--blue-soft); border-color: #bfdbfe; }
+  .box.blue h3 { color: #1e40af; }
+  .box.purple { background: var(--purple-soft); border-color: var(--purple-line); }
+  .box.purple h3 { color: #5b21b6; }
+  .box.cyan { background: var(--cyan-soft); border-color: var(--cyan-line); }
+  .box.cyan h3 { color: #155e75; }
+  .box.slate { background: var(--slate-soft); }
+  .box.dashed { border-style: dashed; }
+
+  .tag {
+    display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px;
+    font-size: 10px; font-weight: 800; letter-spacing: .2px; margin-bottom: 4px;
+  }
+  .tag.green { background: #d1fae5; color: #047857; }
+  .tag.amber { background: #fef3c7; color: #b45309; }
+  .tag.red { background: #fee2e2; color: #b91c1c; }
+  .tag.blue { background: #dbeafe; color: #1d4ed8; }
+  .tag.purple { background: #ede9fe; color: #6d28d9; }
+  .tag.cyan { background: #cffafe; color: #0e7490; }
+  .tag.gray { background: #e2e8f0; color: #475569; }
+
+  .mini-grid { display: grid; gap: 8px; }
+  .cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+  .pill-list { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    border: 1px solid #e2e8f0; background: #fff; color: #334155;
+    border-radius: 7px; padding: 2px 6px; font-size: 10.5px;
+  }
+
+  /* Large layer bands */
+  .band {
+    border-radius: 13px; border: 1px solid var(--line); padding: 10px 12px;
+    background: #fff;
+  }
+  .band-title {
+    font-size: 11px; font-weight: 800; letter-spacing: .3px; color: #64748b;
+    margin-bottom: 8px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .band.green-band { border-color: var(--green-line); background: #f6fffb; }
+  .band.amber-band { border-color: var(--amber-line); background: #fffdf5; }
+  .band.red-band { border-color: var(--red-line); background: #fff8f8; }
+  .band.slate-band { background: var(--slate-soft); }
+  .band.purple-band { border-color: var(--purple-line); background: #fbf9ff; }
+
+  .arrow-down-wide {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    color: #475569; font-size: 11px; padding: 2px 0;
+  }
+  .arrow-down-wide .line { width: 2px; height: 12px; background: #93c5fd; }
+  .arrow-down-wide .head { color: var(--blue); font-size: 15px; line-height: 1; margin-top: -2px; }
+  .arrow-down-wide .txt { color: var(--muted); margin-top: 1px; font-size: 10.5px; }
+
+  .flow-inline {
+    display: flex; align-items: stretch; gap: 0; flex-wrap: wrap;
+  }
+  .flow-node {
+    flex: 1 1 150px; min-width: 140px; border: 1px solid var(--line); border-radius: 11px;
+    padding: 9px 10px; background: #fff; font-size: 11.5px;
+  }
+  .flow-node b { display: block; font-size: 12px; margin-bottom: 2px; }
+  .flow-node span { color: var(--muted); font-size: 11px; line-height: 1.4; display: block; }
+  .flow-arrow {
+    display: flex; align-items: center; justify-content: center; width: 24px; flex: 0 0 24px;
+    color: var(--blue); font-size: 16px; font-weight: 800;
+  }
+
+  /* Git graph */
+  .gitgraph {
+    display: grid; grid-template-columns: 140px 1fr; gap: 14px; align-items: center;
+  }
+  .git-label { font-family: var(--mono); font-size: 11.5px; color: #334155; text-align: right; }
+  .git-label b { display: block; font-size: 12px; color: var(--ink); }
+  .git-track { position: relative; height: 58px; }
+  .git-track.upstream { height: 46px; }
+  .git-svg { width: 100%; height: 100%; display: block; }
+  .git-tags { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); padding: 0 4px; }
+
+  .callout {
+    margin-top: 12px; padding: 10px 12px; border-radius: 10px; font-size: 12px;
+    border: 1px solid #bfdbfe; background: var(--blue-soft); color: #1e3a8a;
+  }
+  .callout strong { font-weight: 800; }
+
+  .footer-note { text-align: center; color: #64748b; font-size: 11.5px; margin-top: 18px; }
+
+  @media (max-width: 900px) {
+    .row { flex-wrap: wrap; }
+    .cols-4 { grid-template-columns: repeat(2, 1fr); }
+    .cols-3 { grid-template-columns: 1fr; }
+    .right { display: none; }
+    .gitgraph { grid-template-columns: 1fr; }
+    .git-label { text-align: left; }
+  }
+  @media (max-width: 600px) {
+    .cols-2, .cols-4 { grid-template-columns: 1fr; }
+  }
+  @media print {
+    body { background: #fff; }
+    .page { max-width: none; padding: 0; }
+    header.hero, section.card { box-shadow: none; break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="hero">
+    <h1>工单系统：现状 · 后端 · 开源关系 · 更新方式</h1>
+    <p>一页图示说明：现在前端怎么做的、后端最低侵入怎么做、与 Multica 开源项目什么关系、后续怎么同步上游。</p>
+    <div class="legend-row">
+      <span><i class="swatch" style="background:#f5f3ff;border-color:#c4b5fd"></i>用户 / 浏览器</span>
+      <span><i class="swatch" style="background:#ecfdf5;border-color:#6ee7b7"></i>新增 Overlay（不改上游）</span>
+      <span><i class="swatch" style="background:#fffbeb;border-color:#fcd34d"></i>少量接入锚点</span>
+      <span><i class="swatch" style="background:#f8fafc;border-color:#cbd5e1"></i>Multica 现有核心（复用）</span>
+      <span><i class="swatch" style="background:#fef2f2;border-color:#fca5a5"></i>禁止修改</span>
+    </div>
+  </header>
+
+  <!-- 1. FRONTEND NOW -->
+  <section class="card">
+    <div class="sec-head"><span class="sec-no">1</span><h2>现在的架构：前端是怎么做的</h2></div>
+    <p class="sec-note">独立的全局工单前端 Overlay 挂在 Multica 同一个 Next.js 应用里，不绑定 Workspace。</p>
+
+    <div class="canvas stack">
+      <div class="row">
+        <div class="box purple grow" style="max-width:220px">
+          <span class="tag purple">BROWSER</span>
+          <h3>用户浏览器</h3>
+          <p>同一套登录状态访问：<br><code>/tickets/*</code><br><code>/support/*</code><br><code>/&lt;ws&gt;/issues</code></p>
+        </div>
+        <div class="right">→</div>
+        <div class="band purple-band grow">
+          <div class="band-title"><span>Next.js Web 应用 · apps/web + packages</span><span>同一个应用、两套入口</span></div>
+          <div class="row">
+            <div class="box slate grow">
+              <span class="tag gray">原有前端</span>
+              <h3>Multica 原页面</h3>
+              <div class="pill-list">
+                <span class="chip">Issues</span>
+                <span class="chip">Projects</span>
+                <span class="chip">Inbox</span>
+                <span class="chip">Dashboard</span>
+              </div>
+              <p>保持原样，不改代码</p>
+            </div>
+            <div class="box green grow">
+              <span class="tag green">新增 OVERLAY</span>
+              <h3>工单前端</h3>
+              <div class="pill-list">
+                <span class="chip">工作台/详情</span>
+                <span class="chip">概览</span>
+                <span class="chip">规划</span>
+                <span class="chip">版本</span>
+                <span class="chip">权限</span>
+                <span class="chip">支持门户</span>
+              </div>
+              <p><code>packages/views/tickets</code></p>
+            </div>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <div class="box amber grow">
+              <span class="tag amber">复用 / 复制</span>
+              <h3>Multica 设计系统</h3>
+              <div class="pill-list">
+                <span class="chip">@multica/ui</span>
+                <span class="chip">Icons</span>
+                <span class="chip">DataTable</span>
+                <span class="chip">Editor</span>
+                <span class="chip">日期/评论/弹窗</span>
+              </div>
+            </div>
+            <div class="box amber grow">
+              <span class="tag amber">接入锚点</span>
+              <h3>少量全局接线</h3>
+              <div class="pill-list">
+                <span class="chip">paths</span>
+                <span class="chip">reserved slug</span>
+                <span class="chip">i18n tickets</span>
+                <span class="chip">package export</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="arrow-down-wide">
+        <div class="line"></div><div class="head">▼</div>
+        <div class="txt">前端数据来源：现在是「Mock Store + 真实 Issue API」混合过渡态</div>
+      </div>
+
+      <div class="row">
+        <div class="box amber grow">
+          <span class="tag amber">CURRENT · 过渡态</span>
+          <h3>本地 Mock 数据层</h3>
+          <p><code>mock-data.ts</code> 内存 Map</p>
+          <div class="pill-list">
+            <span class="chip">8 项目</span>
+            <span class="chip">10 规划</span>
+            <span class="chip">32 工单</span>
+            <span class="chip">版本/发布</span>
+            <span class="chip">权限配置</span>
+          </div>
+          <p>刷新后重置；页面组件保持不变，后续换 API</p>
+        </div>
+        <div class="box cyan grow">
+          <span class="tag cyan">REAL · 已接通</span>
+          <h3>真实 Workspace Issue</h3>
+          <p>添加需求 / 新建 Issue 弹窗</p>
+          <div class="pill-list">
+            <span class="chip">workspaces</span>
+            <span class="chip">issues</span>
+            <span class="chip">members</span>
+            <span class="chip">agents</span>
+          </div>
+          <p>项目 → 匹配 Workspace（失败默认 T）</p>
+        </div>
+        <div class="right">→</div>
+        <div class="box blue" style="flex:0 0 210px">
+          <span class="tag blue">MULTICA API</span>
+          <h3>现有 Go Server</h3>
+          <p>Issue / Workspace / Member / Agent API</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. BACKEND -->
+  <section class="card">
+    <div class="sec-head"><span class="sec-no">2</span><h2>后端最低侵入方案</h2></div>
+    <p class="sec-note">不拆独立服务、不改核心 Issue 表；在现有 Go Server 内加一个自包含 Ticket 模块。</p>
+
+    <div class="canvas stack">
+      <div class="band slate-band">
+        <div class="band-title"><span>已有 Go Server（同一个进程、同一套部署）</span><span>复用登录、数据库、上传、Issue Service</span></div>
+        <div class="row">
+          <div class="box slate grow">
+            <span class="tag gray">EXISTING</span>
+            <h3>Multica 现有模块</h3>
+            <div class="pill-list">
+              <span class="chip">Auth 中间件</span>
+              <span class="chip">Issue Handler</span>
+              <span class="chip">Workspace / Member</span>
+              <span class="chip">Agent / Agent Service</span>
+              <span class="chip">Storage</span>
+            </div>
+            <p>保持原逻辑，不修改</p>
+          </div>
+          <div class="box green grow">
+            <span class="tag green">NEW MODULE · 推荐</span>
+            <h3>Ticket 模块</h3>
+            <div class="pill-list">
+              <span class="chip">Router</span>
+              <span class="chip">Service</span>
+              <span class="chip">Repo</span>
+              <span class="chip">权限校验</span>
+              <span class="chip">进度/发布规则</span>
+            </div>
+            <p><code>server/internal/tickets/*</code><br>只暴露 <code>/api/tickets/v1/*</code></p>
+          </div>
+          <div class="box cyan" style="flex:0 0 220px">
+            <span class="tag cyan">CALL, DON'T COPY</span>
+            <h3>Issue Bridge</h3>
+            <p>调用现有 IssueService 查/建真实 Issue，不直接写 Issue 表</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="arrow-down-wide">
+        <div class="line"></div><div class="head">▼</div>
+        <div class="txt">同一 PostgreSQL，分开的表集合；应用层关联，不建跨模块外键</div>
+      </div>
+
+      <div class="row">
+        <div class="box slate grow">
+          <span class="tag gray">CORE DB</span>
+          <h3>Multica 核心表</h3>
+          <p>Issues / Workspaces / Members / Agents</p>
+          <p>Issue 的唯一事实来源</p>
+        </div>
+        <div class="box green grow">
+          <span class="tag green">NEW TABLES</span>
+          <h3>ticket_* 新表</h3>
+          <p>项目 / 工单 / 需求引用 / 规划 / 版本 / 发布 / 评论 / 权限</p>
+          <p>仅保存 <code>workspace_slug + issue_id</code> 外部引用</p>
+        </div>
+        <div class="box amber" style="flex:0 0 230px">
+          <span class="tag amber">BOUNDARY</span>
+          <h3>独立迁移</h3>
+          <p>独立目录 + 独立迁移版本表</p>
+          <p>不占上游 migration 编号；无 FK / 无级联</p>
+        </div>
+      </div>
+
+      <div class="flow-inline" style="margin-top:4px">
+        <div class="flow-node"><b>前端工单页面</b><span>以后只调 /api/tickets/v1</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node green"><b>Ticket 模块</b><span>自己的数据与权限自闭环</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node cyan"><b>Issue Service</b><span>需要 Issue 时调用现有服务</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node"><b>核心 Issue 表</b><span>不复制、不改结构</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. OPEN SOURCE RELATION -->
+  <section class="card">
+    <div class="sec-head"><span class="sec-no">3</span><h2>与开源项目的关系：Fork + Overlay</h2></div>
+    <p class="sec-note">Multica 是底座，工单系统是叠加层；绿色目录可自由改，黄色少量接入，红色不碰。</p>
+
+    <div class="canvas stack">
+      <div class="band slate-band">
+        <div class="band-title"><span>UPSTREAM · Multica 开源核心</span><span>保持原样，持续跟随上游更新</span></div>
+        <div class="row">
+          <div class="box slate grow"><h3>现有页面</h3><p>Issues / Projects / Inbox / 工作空间布局</p></div>
+          <div class="box slate grow"><h3>现有组件与编辑器</h3><p>@multica/ui · @multica/views/editor · icons</p></div>
+          <div class="box slate grow"><h3>现有后端</h3><p>Issue / Workspace / Auth / Agent / Storage</p></div>
+          <div class="box slate grow"><h3>核心表与迁移</h3><p>issue / workspace / member / ...</p></div>
+        </div>
+      </div>
+
+      <div class="arrow-down-wide"><div class="line"></div><div class="head">▼</div><div class="txt">只通过少量锚点接入</div></div>
+
+      <div class="band amber-band">
+        <div class="band-title"><span>YELLOW · 接入锚点（冲突只可能在这里）</span><span>纯新增 / 单行注册</span></div>
+        <div class="mini-grid cols-4">
+          <div class="box amber"><h3>路由 Paths</h3><p><code>GLOBAL_PREFIXES</code> + <code>paths.tickets*()</code></p></div>
+          <div class="box amber"><h3>Reserved Slug</h3><p><code>tickets</code> 保留字</p></div>
+          <div class="box amber"><h3>i18n / Export</h3><p><code>tickets</code> 命名空间 + 包导出</p></div>
+          <div class="box amber"><h3>入口 / Router</h3><p>左侧入口 + 后端一行注册</p></div>
+        </div>
+      </div>
+
+      <div class="arrow-down-wide"><div class="line"></div><div class="head">▼</div><div class="txt">大部分代码在这里，独立演进</div></div>
+
+      <div class="row">
+        <div class="band green-band grow">
+          <div class="band-title"><span>GREEN · Ticket Overlay 新增目录</span><span>上游更新基本零冲突</span></div>
+          <div class="mini-grid cols-2">
+            <div class="box green"><h3>Web 路由</h3><p><code>apps/web/app/tickets/**</code><br><code>apps/web/app/support/**</code></p></div>
+            <div class="box green"><h3>视图与组件</h3><p><code>packages/views/tickets/**</code></p></div>
+            <div class="box green"><h3>文案</h3><p><code>packages/views/locales/*/tickets.json</code></p></div>
+            <div class="box green"><h3>后端模块</h3><p><code>server/internal/tickets/**</code><br>独立 migrations</p></div>
+          </div>
+        </div>
+        <div class="box red" style="flex:0 0 250px">
+          <span class="tag red">RED · 不修改</span>
+          <h3>明确不碰的区域</h3>
+          <p>Multica Issues 原页面与核心组件</p>
+          <p>核心 Issue Handler / Service 逻辑</p>
+          <p>核心表结构与上游迁移</p>
+          <p><code>server/ee</code> · <code>packages/ee</code></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. UPDATE FLOW -->
+  <section class="card">
+    <div class="sec-head"><span class="sec-no">4</span><h2>怎么更新：跟随上游升级</h2></div>
+    <p class="sec-note">上游继续前进，Overlay 用 rebase/merge 跟上；每次只处理黄色锚点。</p>
+
+    <div class="canvas stack">
+      <div class="gitgraph">
+        <div class="git-label">
+          <b>upstream/main</b>
+          Multica 官方
+        </div>
+        <div>
+          <div class="git-track upstream">
+            <svg class="git-svg" viewBox="0 0 900 46" preserveAspectRatio="none" aria-hidden="true">
+              <line x1="30" y1="23" x2="870" y2="23" stroke="#94a3b8" stroke-width="2" />
+              <g fill="#fff" stroke="#64748b" stroke-width="2">
+                <circle cx="50" cy="23" r="6" /><circle cx="210" cy="23" r="6" />
+                <circle cx="370" cy="23" r="6" /><circle cx="530" cy="23" r="6" />
+                <circle cx="690" cy="23" r="6" /><circle cx="850" cy="23" r="6" />
+              </g>
+              <g fill="#475569" font-size="11" font-family="sans-serif" text-anchor="middle">
+                <text x="50" y="42">tag</text><text x="370" y="42">新功能</text>
+                <text x="690" y="42">修复</text><text x="850" y="42">最新</text>
+              </g>
+            </svg>
+          </div>
+          <div class="arrow-down-wide" style="padding:0"><div class="txt">merge / rebase 上游</div></div>
+          <div class="git-track">
+            <svg class="git-svg" viewBox="0 0 900 58" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M210 8 C 290 8, 300 46, 380 46" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="5 4" />
+              <path d="M530 8 C 610 8, 620 46, 700 46" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="5 4" />
+              <line x1="380" y1="46" x2="870" y2="46" stroke="#0f8a5f" stroke-width="2.5" />
+              <g fill="#ecfdf5" stroke="#0f8a5f" stroke-width="2.5">
+                <circle cx="380" cy="46" r="7" /><circle cx="540" cy="46" r="7" />
+                <circle cx="700" cy="46" r="7" /><circle cx="850" cy="46" r="7" />
+              </g>
+              <g fill="#065f46" font-size="11" font-family="sans-serif" text-anchor="middle">
+                <text x="540" y="20">Ticket Overlay 提交</text>
+                <text x="850" y="34">继续开发</text>
+              </g>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="arrow-down-wide"><div class="line"></div><div class="head">▼</div></div>
+
+      <div class="flow-inline">
+        <div class="flow-node"><b>① fetch 上游</b><span>拉取 upstream main / tag</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node green"><b>② rebase / merge</b><span>只处理黄色锚点冲突</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node amber"><b>③ 迁移编号检查</b><span>独立迁移，不占上游序列</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node"><b>④ 自动回归</b><span>typecheck / lint / test / go test</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node blue"><b>⑤ 发布</b><span>记录 Upstream SHA</span></div>
+      </div>
+
+      <div class="mini-grid cols-3">
+        <div class="box green"><span class="tag green">低冲突</span><h3>新增目录不动上游</h3><p>页面、组件、文案、后端模块独立存放。</p></div>
+        <div class="box amber"><span class="tag amber">少量人工</span><h3>锚点文件逐项 review</h3><p>paths / reserved slug / 路由注册 / 入口链接。</p></div>
+        <div class="box blue"><span class="tag blue">可验证</span><h3>每次同步都跑检查</h3><p>Overlay Guard + 前端/Go 测试 + 工单冒烟。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="footer-note">图示版 · 打开 docs/ticket-system-technical-plan.html 可直接查看或打印</div>
+</div>
+</body>
+</html>

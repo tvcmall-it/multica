@@ -51,6 +51,7 @@ export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
   "changelog",
   "docs",
   "support",
+  "tickets",
   "status",
   "legal",
   "licensing",

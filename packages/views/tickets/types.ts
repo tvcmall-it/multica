@@ -1,0 +1,269 @@
+export type TicketStatus =
+  | "pending"
+  | "accepted"
+  | "scheduled"
+  | "in_progress"
+  | "launched"
+  | "deferred";
+
+export type TicketPriority = "p0" | "p1" | "p2" | "p3";
+
+export type TicketType =
+  | "feature"
+  | "bug"
+  | "improvement"
+  | "tech_debt"
+  | "research"
+  | "task";
+
+export type TicketSource = "business" | "product" | "developer" | "customer" | "system";
+
+export type IssueStatus =
+  | "todo"
+  | "in_progress"
+  | "in_review"
+  | "done"
+  | "cancelled";
+
+export type IssueRole = "development" | "testing" | "review" | "fix" | "other";
+
+export type IssueSyncStatus = "synced" | "pending" | "failed";
+
+export type RunStatus = "queued" | "running" | "succeeded" | "failed";
+
+export type PullRequestState = "open" | "merged" | "closed";
+
+export type CiStatus = "pending" | "success" | "failure";
+
+export type VersionStatus =
+  | "planning"
+  | "active"
+  | "ready"
+  | "released"
+  | "cancelled";
+
+export type PlanStatus = "draft" | "approved" | "active" | "completed" | "cancelled";
+
+export type PlanType = "monthly" | "quarterly";
+
+export type ReleaseStatus =
+  | "draft"
+  | "pending"
+  | "deploying"
+  | "succeeded"
+  | "failed"
+  | "rolled_back";
+
+export type ReleaseEnvironment = "staging" | "production";
+
+export interface Project {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  status: "active" | "paused" | "archived";
+  owner: string;
+  /** Multica workspace that owns this project's Issues. */
+  workspaceSlug: string;
+  workspaceName: string;
+}
+
+export interface TicketRun {
+  status: RunStatus;
+  startedAt?: string;
+  completedAt?: string;
+  summary?: string;
+}
+
+export interface TicketPullRequest {
+  number: number;
+  title: string;
+  state: PullRequestState;
+  ci: CiStatus;
+}
+
+export interface LinkedIssue {
+  id: string;
+  issueId: string;
+  identifier: string;
+  title: string;
+  description?: string;
+  /** External Multica workspace metadata — only the issue's source, not a scope binding. */
+  workspaceSlug: string;
+  workspaceName: string;
+  projectId: string;
+  projectName: string;
+  versionId?: string;
+  versionName?: string;
+  status: IssueStatus;
+  priority?: TicketPriority;
+  assignee: string;
+  role: IssueRole;
+  isPrimary: boolean;
+  syncStatus: IssueSyncStatus;
+  lastSyncedAt: string;
+  run?: TicketRun;
+  pullRequest?: TicketPullRequest;
+}
+
+export interface TicketAttachment {
+  name: string;
+  size: string;
+}
+
+export interface Requirement {
+  id: string;
+  ticketId: string;
+  priority?: TicketPriority;
+  status?: IssueStatus;
+  /** Each requirement belongs to one project; its linked issues must belong to the same project. */
+  projectId: string;
+  title: string;
+  description: string;
+  assignee: string;
+  dueDate?: string;
+  linkedIssues: LinkedIssue[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TicketActivity {
+  id: string;
+  actor: string;
+  action:
+    | "created_ticket"
+    | "submitted"
+    | "triaged"
+    | "accepted"
+    | "rejected"
+    | "needs_info"
+    | "mark_duplicate"
+    | "planned"
+    | "scheduled"
+    | "issue_created"
+    | "issue_linked"
+    | "issue_done"
+    | "status_changed"
+    | "version_released"
+    | "accepted_by_reporter"
+    | "requirement_created"
+    | "requirement_removed"
+    | "online_fix_created"
+    | "comment"
+    | "field_changed";
+  detail?: string;
+  at: string;
+}
+
+export interface TicketMessageReaction {
+  emoji: string;
+  count: number;
+  reacted?: boolean;
+}
+
+export interface TicketMessage {
+  id: string;
+  author: "customer" | "support";
+  authorName: string;
+  body: string;
+  at: string;
+  parentId?: string;
+  pinned?: boolean;
+  resolved?: boolean;
+  editedAt?: string;
+  reactions?: TicketMessageReaction[];
+}
+
+export interface Ticket {
+  id: string;
+  projectId?: string;
+  ticketNumber: string;
+  title: string;
+  description: string;
+  type: TicketType;
+  priority: TicketPriority;
+  status: TicketStatus;
+  source: TicketSource;
+  businessImpact: string;
+  expectedOutcome: string;
+  isCore: boolean;
+  acceptanceFeedback: string;
+  actualLaunchedAt?: string;
+  assignee: string;
+  reporterId?: string;
+  reporterName: string;
+  reporterEmail?: string;
+  dueDate: string;
+  estimatedPoints: number;
+  createdAt: string;
+  updatedAt: string;
+  planIds: string[];
+  versionId?: string;
+  /** Ticket this ticket was created from, e.g. an online fix ticket's source ticket. */
+  relatedTicketId?: string;
+  activities: TicketActivity[];
+  messages: TicketMessage[];
+  attachments: TicketAttachment[];
+}
+
+export interface PlanItem {
+  planId: string;
+  ticketId: string;
+  priorityOrder: number;
+  commitment: boolean;
+  note?: string;
+  addedAt: string;
+}
+
+export interface KeyResult {
+  id: string;
+  title: string;
+  target: number;
+  current: number;
+  unit: string;
+}
+
+export interface ProductPlan {
+  id: string;
+  projectId: string;
+  name: string;
+  planType: PlanType;
+  startDate: string;
+  endDate: string;
+  objective: string;
+  keyResults: KeyResult[];
+  status: PlanStatus;
+  owner: string;
+  items: PlanItem[];
+}
+
+export interface ProjectVersion {
+  id: string;
+  projectId: string;
+  versionNumber: string;
+  name: string;
+  description: string;
+  startDate: string;
+  targetDate: string;
+  releasedAt?: string;
+  status: VersionStatus;
+  owner: string;
+  ticketIds: string[];
+  releaseNotes: string;
+}
+
+export interface Release {
+  id: string;
+  projectId: string;
+  versionId: string;
+  releaseNumber: string;
+  environment: ReleaseEnvironment;
+  status: ReleaseStatus;
+  releaseNotes: string;
+  approvedBy?: string;
+  deployedBy?: string;
+  deployedAt?: string;
+  deploymentUrl?: string;
+  resultSummary?: string;
+  createdAt: string;
+}

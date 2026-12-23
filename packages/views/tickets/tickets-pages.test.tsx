@@ -1,0 +1,248 @@
+import type { ReactNode } from "react";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { renderWithI18n } from "../test/i18n";
+import { NavigationProvider, type NavigationAdapter } from "../navigation";
+import { TicketsWorkbenchPage } from "./tickets-workbench-page";
+import { TicketsDashboardPage } from "./tickets-dashboard-page";
+import { TicketsPlanningPage } from "./tickets-planning-page";
+import { TicketsPermissionsPage } from "./tickets-permissions-page";
+import { TicketsVersionsPage } from "./tickets-versions-page";
+import { TicketDetailPage } from "./ticket-detail-page";
+
+const auth = vi.hoisted(() => ({
+  user: { id: "u-linke", name: "林可", email: "linke@example.com" } as const,
+}));
+
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (selector: (state: { user: typeof auth.user; isLoading: boolean }) => unknown) =>
+    selector({ user: auth.user, isLoading: false }),
+}));
+
+vi.mock("@multica/ui/components/common/tooltip-hint", () => ({
+  TooltipHint: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+
+function makeNavigation(pathname: string, search = ""): NavigationAdapter {
+  return {
+    pathname,
+    searchParams: new URLSearchParams(search),
+    hash: "",
+    push: vi.fn(),
+    replace: vi.fn(),
+    back: vi.fn(),
+    getShareableUrl: (path: string) => `http://localhost${path}`,
+  };
+}
+
+function renderPage(ui: ReactNode, pathname: string, search = "") {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return renderWithI18n(
+    <QueryClientProvider client={queryClient}>
+      <NavigationProvider value={makeNavigation(pathname, search)}>{ui}</NavigationProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe("ticket workbench pages", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("renders the issues-style ticket board", () => {
+    renderPage(<TicketsWorkbenchPage />, "/tickets");
+    expect(screen.getByRole("heading", { name: "All tickets" })).toBeInTheDocument();
+    expect(screen.getByText("订单明细批量导出与异步下载")).toBeInTheDocument();
+    expect(screen.getByText("TKT-101")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Enter Issues" })).toHaveAttribute(
+      "href",
+      "/issues",
+    );
+  });
+
+  it("renders the ticket dashboard and pipeline", () => {
+    renderPage(<TicketsDashboardPage />, "/tickets/dashboard");
+    expect(screen.getAllByRole("heading", { name: "Overview" }).length).toBeGreaterThan(0);
+    expect(screen.getByText("Delivery pipeline")).toBeInTheDocument();
+    expect(screen.getAllByText("Pending acceptance").length).toBeGreaterThan(0);
+  });
+
+  it("renders the permissions members list", () => {
+    renderPage(<TicketsPermissionsPage />, "/tickets/permissions");
+    expect(screen.getAllByText("Permissions").length).toBeGreaterThan(0);
+    expect(screen.getByText("陈安")).toBeInTheDocument();
+    expect(screen.getByText("Owner")).toBeInTheDocument();
+  });
+
+  it("renders the role permissions matrix", () => {
+    renderPage(<TicketsPermissionsPage />, "/tickets/permissions", "tab=roles");
+    expect(screen.getByText("Save changes")).toBeInTheDocument();
+    expect(screen.getByText("View tickets")).toBeInTheDocument();
+    expect(screen.getByText("Manage role permissions")).toBeInTheDocument();
+    expect(screen.getAllByText("Business lead").length).toBeGreaterThan(0);
+    expect(screen.getByText("Data scope & project binding")).toBeInTheDocument();
+    expect(screen.getByText("Own + team tickets")).toBeInTheDocument();
+    expect(screen.getByText("Own tickets only")).toBeInTheDocument();
+  });
+
+  it("opens the Multica-style create plan dialog", () => {
+    renderPage(<TicketsPlanningPage />, "/tickets/planning");
+    fireEvent.click(screen.getAllByRole("button", { name: "New plan" })[0]!);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Plan name" })).toBeInTheDocument();
+    expect(screen.getAllByText("Create plan").length).toBeGreaterThan(0);
+    expect(screen.getByText("Dec 1")).toBeInTheDocument();
+    expect(screen.getByText("Dec 31")).toBeInTheDocument();
+  });
+
+  it("renders product planning with committed progress", () => {
+    renderPage(<TicketsPlanningPage />, "/tickets/planning");
+    expect(screen.getAllByText("2026 年 12 月规划").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Committed").length).toBeGreaterThan(0);
+  });
+
+  it("renders versions with release history", () => {
+    renderPage(<TicketsVersionsPage />, "/tickets/versions");
+    expect(screen.getAllByText("v1.2.0").length).toBeGreaterThan(0);
+    expect(screen.getByText("v1.1.0")).toBeInTheDocument();
+    expect(screen.getByText("Releases")).toBeInTheDocument();
+  });
+
+  it("renders a ticket detail with linked issues and sidebar", () => {
+    renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
+    expect(screen.getAllByText("订单明细批量导出与异步下载").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("MUL-118").length).toBeGreaterThan(0);
+    expect(screen.getByText("Requirements")).toBeInTheDocument();
+    expect(screen.getAllByText("导出 API：流式生成订单明细").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("MUL-146").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByRole("button", { name: "Add requirement" })[0]!);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getAllByText("Select a project").length).toBeGreaterThan(0);
+    expect(within(dialog).getByText(/Requirement of TKT-101/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /工单平台/ }));
+    expect(within(dialog).getAllByText("Create manually").length).toBeGreaterThan(0);
+    expect(
+      within(dialog).getByRole("textbox", { name: "Issue title" }),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("No priority")).toBeInTheDocument();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "More options" }),
+    );
+    fireEvent.click(screen.getByText("Choose from existing Issues"));
+    expect(
+      within(screen.getByRole("dialog")).getByText("MUL-130"),
+    ).toBeInTheDocument();
+  });
+
+  it("switches between manual and agent Issue creation modes", () => {
+    renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
+    fireEvent.click(screen.getAllByRole("button", { name: "Add requirement" })[0]!);
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /工单平台/ }));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Switch to Agent" }),
+    );
+    expect(
+      within(dialog).getAllByText("Create with agent").length,
+    ).toBeGreaterThan(0);
+    expect(within(dialog).getByText("Created by")).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("textbox", { name: /Tell the agent what to do/ }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Switch to Manual" }),
+    );
+    expect(
+      within(dialog).getAllByText("Create manually").length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("offers creating an online fix ticket from a launched ticket", () => {
+    renderPage(<TicketDetailPage ticketId="TKT-103" />, "/tickets/TKT-103");
+    fireEvent.click(screen.getByRole("button", { name: "Create online fix ticket" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/Related ticket · TKT-103/)).toBeInTheDocument();
+    expect(within(dialog).getAllByText(/Online fix/).length).toBeGreaterThan(0);
+  });
+
+  it("exposes Multica-style comment actions on ticket comments", () => {
+    renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
+    const moreButtons = screen.getAllByRole("button", { name: "More" });
+    fireEvent.click(moreButtons[0]!);
+    expect(screen.getByText("Reply")).toBeInTheDocument();
+    expect(screen.getByText("Add reaction")).toBeInTheDocument();
+    expect(screen.getByText("Edit")).toBeInTheDocument();
+    expect(screen.getByText("Unpin")).toBeInTheDocument();
+    expect(screen.getByText("Create requirement from comment")).toBeInTheDocument();
+    expect(screen.getByText("Copy link")).toBeInTheDocument();
+    expect(screen.getByText("Delete")).toBeInTheDocument();
+  });
+
+  it("moves the review status into the sidebar and customizes sidebar sections", () => {
+    window.localStorage.clear();
+    renderPage(<TicketDetailPage ticketId="TKT-106" />, "/tickets/TKT-106");
+    expect(
+      screen.getAllByText("This ticket is waiting for ITBP acceptance").length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText("Acceptance criteria")).not.toBeInTheDocument();
+    expect(screen.queryByText("Requirements")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Add requirement" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Customize sidebar" }));
+    expect(screen.getByText("Sidebar")).toBeInTheDocument();
+    expect(screen.getByText("Always shown")).toBeInTheDocument();
+    const reporterSwitch = screen.getByRole("switch", { name: "Reporter" });
+    expect(reporterSwitch).toBeChecked();
+    fireEvent.click(reporterSwitch);
+    expect(screen.getByText("1 sections hidden")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByRole("switch", { name: "Reporter" })).toBeChecked();
+    window.localStorage.clear();
+  });
+
+  it("filters the ticket board by project from the URL", () => {
+    renderPage(<TicketsWorkbenchPage />, "/tickets", "project=proj-web");
+    expect(screen.getByText("官网价格页增加套餐对比表")).toBeInTheDocument();
+    expect(screen.queryByText("订单明细批量导出与异步下载")).not.toBeInTheDocument();
+  });
+
+  it("opens the Multica-style display settings and switches to table view", () => {
+    renderPage(<TicketsWorkbenchPage />, "/tickets");
+    fireEvent.click(screen.getByRole("button", { name: "Display" }));
+    expect(screen.getAllByText("Board").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Table").length).toBeGreaterThan(0);
+    expect(screen.getByText("Card properties")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Table" }));
+    expect(screen.getByRole("table")).toBeInTheDocument();
+  });
+
+  it("opens the create dialog in manual mode by default and switches to agent mode", () => {
+    renderPage(<TicketsWorkbenchPage />, "/tickets");
+    fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Ticket title" })).toBeInTheDocument();
+    expect(screen.getAllByText("No project").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: /Switch to agent/ }));
+    expect(screen.getAllByText("Create with agent").length).toBeGreaterThan(0);
+    expect(screen.getByText("Pick an agent...")).toBeInTheDocument();
+  });
+});
+
+describe("ticket create dialog", () => {
+  it("shows the paste/upload expected-outcome box when the create dialog is expanded", () => {
+    renderPage(<TicketsWorkbenchPage />, "/tickets");
+    fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
+    expect(
+      screen.queryByRole("textbox", { name: "Expected outcome" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Expand" }));
+    expect(
+      screen.getByRole("textbox", { name: "Expected outcome" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Expected outcome").length).toBeGreaterThan(0);
+  });
+});
