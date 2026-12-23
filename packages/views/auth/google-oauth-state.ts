@@ -1,4 +1,8 @@
+export type OAuthStateProvider = "google" | "dingtalk";
+
 export interface GoogleOAuthStateMetadata {
+  /** Which OAuth provider started this flow; absent means Google (legacy state). */
+  provider?: OAuthStateProvider;
   platform?: "desktop";
   desktopNonce?: string;
   next?: string;
@@ -45,6 +49,13 @@ function isStoredState(value: unknown): value is StoredGoogleOAuthState {
     return false;
   }
   if (typeof candidate.createdAt !== "number" || !Number.isFinite(candidate.createdAt)) {
+    return false;
+  }
+  if (
+    candidate.provider !== undefined &&
+    candidate.provider !== "google" &&
+    candidate.provider !== "dingtalk"
+  ) {
     return false;
   }
   if (candidate.platform !== undefined && candidate.platform !== "desktop") {
@@ -110,6 +121,7 @@ export function createGoogleOAuthState(
   const entry: StoredGoogleOAuthState = {
     state,
     createdAt: now,
+    ...(metadata.provider !== undefined ? { provider: metadata.provider } : {}),
     ...(metadata.platform !== undefined ? { platform: metadata.platform } : {}),
     ...(metadata.desktopNonce !== undefined
       ? { desktopNonce: metadata.desktopNonce }

@@ -427,6 +427,9 @@ import {
   EMPTY_WEBHOOK_DELIVERY,
   AppConfigSchema,
   type AppConfigResponse,
+  DingTalkLoginConfigSchema,
+  EMPTY_DINGTALK_LOGIN_CONFIG,
+  type DingTalkLoginConfigResponse,
   StoreThemeListSchema,
   EMPTY_STORE_THEME_LIST,
   type StoreTheme,
@@ -1564,6 +1567,23 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify({ code, redirect_uri: redirectUri }),
     });
+  }
+
+  async dingtalkLogin(code: string, redirectUri: string): Promise<LoginResponse> {
+    return this.fetch("/auth/dingtalk", {
+      method: "POST",
+      body: JSON.stringify({ code, redirect_uri: redirectUri }),
+    });
+  }
+
+  async getDingTalkLoginConfig(): Promise<DingTalkLoginConfigResponse> {
+    const raw = await this.fetch<unknown>("/api/auth/dingtalk/config");
+    return parseWithFallback(
+      raw,
+      DingTalkLoginConfigSchema,
+      EMPTY_DINGTALK_LOGIN_CONFIG,
+      { endpoint: "GET /api/auth/dingtalk/config" },
+    );
   }
 
   async logout(): Promise<void> {
