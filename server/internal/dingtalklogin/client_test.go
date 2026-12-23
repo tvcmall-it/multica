@@ -214,3 +214,130 @@ func TestAPIErrorDoesNotLeakSecrets(t *testing.T) {
 		t.Fatalf("error leaked client secret: %v", err)
 	}
 }
+
+func TestFetchAppAccessToken(t *testing.T) {
+	var gotBody map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != appTokenPath {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		_, _ = io.WriteString(w, `{"accessToken":"app-token","expireIn":7200}`)
+	}))
+	defer srv.Close()
+	cfg := Config{ClientID: "client", ClientSecret: "secret", APIBase: srv.URL}
+	token, err := NewClient(nil).FetchAppAccessToken(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("FetchAppAccessToken: %v", err)
+	}
+	if token.AccessToken != "app-token" || token.ExpireIn != 7200 {
+		t.Fatalf("unexpected token: %+v", token)
+	}
+	if gotBody["appKey"] != "client" || gotBody["appSecret"] != "secret" {
+		t.Fatalf("unexpected request body: %v", gotBody)
+	}
+
+	if _, err := NewClient(nil).FetchAppAccessToken(context.Background(), Config{}); !errors.Is(err, ErrNotConfigured) {
+		t.Fatalf("empty config error = %v, want ErrNotConfigured", err)
+	}
+	for _, body := range []string{`{`, `{}`, `{"accessToken":42}`} {
+		bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, body)
+		}))
+		if _, err := NewClient(nil).FetchAppAccessToken(context.Background(), Config{ClientID: "client", ClientSecret: "secret", APIBase: bad.URL}); err == nil {
+			t.Fatalf("body %s should fail", body)
+		}
+		bad.Close()
+	}
+}
+
+func TestDirectoryLookup(t *testing.T) {
+	var unionBody, detailBody map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("access_token"); got != "app-token" {
+			t.Fatalf("access_token = %q", got)
+		}
+		switch r.URL.Path {
+		case unionIDPath:
+			if err := json.NewDecoder(r.Body).Decode(&unionBody); err != nil {
+				t.Fatalf("decode union body: %v", err)
+			}
+			_, _ = io.WriteString(w, `{"errcode":"0","errmsg":"ok","result":{"contact_type":"0","userid":"emp-1"}}`)
+		case userDetailPath:
+			if err := json.NewDecoder(r.Body).Decode(&detailBody); err != nil {
+				t.Fatalf("decode detail body: %v", err)
+			}
+			_, _ = io.WriteString(w, `{"errcode":0,"errmsg":"ok","result":{"userid":"emp-1","name":"Alice","email":"alice@example.com","org_email":"alice@corp.example","mobile":"13800000000"}}`)
+		default:
+			t.Fatalf("unexpected request: %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	cfg := Config{OAPIBase: srv.URL}
+	client := NewClient(nil)
+	userID, err := client.GetUserIDByUnionID(context.Background(), cfg, "app-token", "union-1")
+	if err != nil || userID != "emp-1" {
+		t.Fatalf("GetUserIDByUnionID = %q, %v", userID, err)
+	}
+	if unionBody["unionid"] != "union-1" {
+		t.Fatalf("unionid = %q", unionBody["unionid"])
+	}
+	detail, err := client.GetUserDetail(context.Background(), cfg, "app-token", "emp-1")
+	if err != nil {
+		t.Fatalf("GetUserDetail: %v", err)
+	}
+	if detailBody["userid"] != "emp-1" || detail.Email != "alice@example.com" || detail.OrgEmail != "alice@corp.example" {
+		t.Fatalf("unexpected detail: %+v body=%v", detail, detailBody)
+	}
+	if _, err := client.GetUserIDByUnionID(context.Background(), cfg, "app-token", " "); err == nil {
+		t.Fatal("blank unionId should error")
+	}
+	if _, err := client.GetUserDetail(context.Background(), cfg, "app-token", " "); err == nil {
+		t.Fatal("blank userid should error")
+	}
+}
+
+func TestDirectoryLookupErrors(t *testing.T) {
+	tests := []struct {
+		name       string
+		body       string
+		wantCode   int
+		wantAPIErr bool
+	}{
+		{name: "permission denied", body: `{"errcode":88,"errmsg":"subcode=60011 requiredScopes=[qyapi_get_member]"}`, wantCode: 88},
+		{name: "user not found", body: `{"errcode":"60121","errmsg":"not found"}`, wantCode: 60121},
+		{name: "missing result", body: `{"errcode":0,"errmsg":"ok"}`, wantAPIErr: false},
+		{name: "malformed json", body: `{`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == unionIDPath {
+					_, _ = io.WriteString(w, tt.body)
+					return
+				}
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer srv.Close()
+			cfg := Config{OAPIBase: srv.URL}
+			_, err := NewClient(nil).GetUserIDByUnionID(context.Background(), cfg, "app-token", "union-1")
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if tt.wantCode != 0 {
+				var apiErr *OAPIError
+				if !errors.As(err, &apiErr) || apiErr.Code != tt.wantCode {
+					t.Fatalf("error = %v, want OAPIError code %d", err, tt.wantCode)
+				}
+			}
+			if tt.wantAPIErr {
+				var apiErr *APIError
+				if !errors.As(err, &apiErr) {
+					t.Fatalf("error = %v, want *APIError", err)
+				}
+			}
+		})
+	}
+}

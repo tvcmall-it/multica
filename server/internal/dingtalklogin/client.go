@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,11 +25,16 @@ const (
 	EnvRedirectURI  = "DINGTALK_LOGIN_REDIRECT_URI"
 	EnvCorpID       = "DINGTALK_LOGIN_CORP_ID"
 	EnvAPIBase      = "DINGTALK_LOGIN_API_BASE"
+	EnvOAPIBase     = "DINGTALK_LOGIN_OAPI_BASE"
 
-	defaultAPIBase = "https://api.dingtalk.com"
-	userTokenPath  = "/v1.0/oauth2/userAccessToken"
-	userInfoPath   = "/v1.0/contact/users/me"
-	maxBodyBytes   = 1 << 20
+	defaultAPIBase  = "https://api.dingtalk.com"
+	defaultOAPIBase = "https://oapi.dingtalk.com"
+	appTokenPath    = "/v1.0/oauth2/accessToken"
+	userTokenPath   = "/v1.0/oauth2/userAccessToken"
+	userInfoPath    = "/v1.0/contact/users/me"
+	unionIDPath     = "/topapi/user/getbyunionid"
+	userDetailPath  = "/topapi/v2/user/get"
+	maxBodyBytes    = 1 << 20
 )
 
 // Config holds the deployment-wide DingTalk login application credentials.
@@ -39,8 +46,9 @@ type Config struct {
 	RedirectURI  string
 	// CorpID is required: the login endpoint only admits users from this
 	// DingTalk organization.
-	CorpID  string
-	APIBase string
+	CorpID   string
+	APIBase  string
+	OAPIBase string
 }
 
 // ConfigFromEnv reads the DingTalk login configuration from the environment.
@@ -51,6 +59,7 @@ func ConfigFromEnv() Config {
 		RedirectURI:  strings.TrimSpace(os.Getenv(EnvRedirectURI)),
 		CorpID:       strings.TrimSpace(os.Getenv(EnvCorpID)),
 		APIBase:      strings.TrimSpace(os.Getenv(EnvAPIBase)),
+		OAPIBase:     strings.TrimSpace(os.Getenv(EnvOAPIBase)),
 	}
 }
 
@@ -66,6 +75,13 @@ func (c Config) apiBase() string {
 		return base
 	}
 	return defaultAPIBase
+}
+
+func (c Config) oapiBase() string {
+	if base := strings.TrimRight(strings.TrimSpace(c.OAPIBase), "/"); base != "" {
+		return base
+	}
+	return defaultOAPIBase
 }
 
 // ErrInvalidCode marks an OAuth authorization code that DingTalk rejected as
@@ -252,6 +268,192 @@ func (c *Client) GetUserInfo(ctx context.Context, cfg Config, accessToken string
 		return UserInfo{}, fmt.Errorf("dingtalklogin: decode userinfo response: %w", err)
 	}
 	return info, nil
+}
+
+// AppAccessToken is the successful response from DingTalk's enterprise app
+// access-token endpoint. It is used only for server-to-server directory
+// lookups when the personal profile does not expose an email address.
+type AppAccessToken struct {
+	AccessToken string `json:"accessToken"`
+	ExpireIn    int64  `json:"expireIn"`
+}
+
+// DirectoryUser is the subset of topapi/v2/user/get used to recover an
+// enterprise email address. OrgEmail is the corporate mailbox; Email is the
+// employee email field. Either may be empty depending on the user's profile
+// and the app's fieldEmail permission.
+type DirectoryUser struct {
+	UserID   string `json:"userid"`
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	OrgEmail string `json:"org_email"`
+	Mobile   string `json:"mobile"`
+	Avatar   string `json:"avatar"`
+}
+
+// FetchAppAccessToken mints the enterprise-internal-app access token used for
+// directory lookups.
+func (c *Client) FetchAppAccessToken(ctx context.Context, cfg Config) (AppAccessToken, error) {
+	if cfg.ClientID == "" || cfg.ClientSecret == "" {
+		return AppAccessToken{}, ErrNotConfigured
+	}
+	body, err := json.Marshal(map[string]string{
+		"appKey":    cfg.ClientID,
+		"appSecret": cfg.ClientSecret,
+	})
+	if err != nil {
+		return AppAccessToken{}, fmt.Errorf("dingtalklogin: encode app token request: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.apiBase()+appTokenPath, bytes.NewReader(body))
+	if err != nil {
+		return AppAccessToken{}, fmt.Errorf("dingtalklogin: build app token request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return AppAccessToken{}, fmt.Errorf("dingtalklogin: app token request: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if err != nil {
+		return AppAccessToken{}, fmt.Errorf("dingtalklogin: read app token response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var envelope apiErrorEnvelope
+		_ = json.Unmarshal(respBody, &envelope)
+		return AppAccessToken{}, &APIError{Path: appTokenPath, StatusCode: resp.StatusCode, Code: envelope.Code, Message: envelope.Message}
+	}
+	var token AppAccessToken
+	if err := json.Unmarshal(respBody, &token); err != nil {
+		return AppAccessToken{}, fmt.Errorf("dingtalklogin: decode app token response: %w", err)
+	}
+	if strings.TrimSpace(token.AccessToken) == "" {
+		return AppAccessToken{}, errors.New("dingtalklogin: app token response missing accessToken")
+	}
+	return token, nil
+}
+
+// flexInt accepts both JSON numbers and numeric strings, because DingTalk's
+// oapi responses have used both encodings for errcode/contact_type.
+type flexInt int
+
+func (f *flexInt) UnmarshalJSON(data []byte) error {
+	raw := strings.TrimSpace(string(data))
+	if raw == "null" {
+		*f = 0
+		return nil
+	}
+	raw = strings.Trim(raw, "\"")
+	if raw == "" {
+		*f = 0
+		return nil
+	}
+	var n int
+	if _, err := fmt.Sscanf(raw, "%d", &n); err != nil {
+		return fmt.Errorf("invalid integer %q: %w", raw, err)
+	}
+	*f = flexInt(n)
+	return nil
+}
+
+type oapiEnvelope struct {
+	ErrCode flexInt         `json:"errcode"`
+	ErrMsg  string          `json:"errmsg"`
+	Result  json.RawMessage `json:"result"`
+}
+
+// OAPIError preserves DingTalk's legacy oapi errcode/errmsg for directory
+// lookup failures without exposing request credentials.
+type OAPIError struct {
+	Path    string
+	Code    int
+	Message string
+}
+
+func (e *OAPIError) Error() string {
+	if e.Message != "" {
+		return fmt.Sprintf("dingtalklogin: %s: errcode=%d message=%q", e.Path, e.Code, e.Message)
+	}
+	return fmt.Sprintf("dingtalklogin: %s: errcode=%d", e.Path, e.Code)
+}
+
+func (c *Client) postOAPI(ctx context.Context, cfg Config, path, appAccessToken string, payload any, out any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("dingtalklogin: encode %s request: %w", path, err)
+	}
+	endpoint := cfg.oapiBase() + path + "?access_token=" + url.QueryEscape(appAccessToken)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("dingtalklogin: build %s request: %w", path, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return fmt.Errorf("dingtalklogin: %s request: %w", path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if err != nil {
+		return fmt.Errorf("dingtalklogin: read %s response: %w", path, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var envelope oapiEnvelope
+		_ = json.Unmarshal(respBody, &envelope)
+		return &APIError{Path: path, StatusCode: resp.StatusCode, Code: strconv.Itoa(int(envelope.ErrCode)), Message: envelope.ErrMsg}
+	}
+	var envelope oapiEnvelope
+	if err := json.Unmarshal(respBody, &envelope); err != nil {
+		return fmt.Errorf("dingtalklogin: decode %s response: %w", path, err)
+	}
+	if int(envelope.ErrCode) != 0 {
+		return &OAPIError{Path: path, Code: int(envelope.ErrCode), Message: envelope.ErrMsg}
+	}
+	if out != nil {
+		if len(envelope.Result) == 0 || string(envelope.Result) == "null" {
+			return fmt.Errorf("dingtalklogin: %s response missing result", path)
+		}
+		if err := json.Unmarshal(envelope.Result, out); err != nil {
+			return fmt.Errorf("dingtalklogin: decode %s result: %w", path, err)
+		}
+	}
+	return nil
+}
+
+// GetUserIDByUnionID resolves an enterprise userid from the OAuth unionId.
+// Requires the app's qyapi_get_member permission.
+func (c *Client) GetUserIDByUnionID(ctx context.Context, cfg Config, appAccessToken, unionID string) (string, error) {
+	unionID = strings.TrimSpace(unionID)
+	if unionID == "" {
+		return "", errors.New("dingtalklogin: unionId is required")
+	}
+	var result struct {
+		UserID string `json:"userid"`
+	}
+	if err := c.postOAPI(ctx, cfg, unionIDPath, appAccessToken, map[string]string{"unionid": unionID}, &result); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(result.UserID) == "" {
+		return "", errors.New("dingtalklogin: getbyunionid response missing result.userid")
+	}
+	return strings.TrimSpace(result.UserID), nil
+}
+
+// GetUserDetail fetches the enterprise user profile for a userid. The email
+// and org_email fields require the fieldEmail permission (邮箱等个人信息);
+// org_email is the enterprise mailbox, email is the employee email field.
+func (c *Client) GetUserDetail(ctx context.Context, cfg Config, appAccessToken, userID string) (DirectoryUser, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return DirectoryUser{}, errors.New("dingtalklogin: userid is required")
+	}
+	var user DirectoryUser
+	if err := c.postOAPI(ctx, cfg, userDetailPath, appAccessToken, map[string]string{"userid": userID}, &user); err != nil {
+		return DirectoryUser{}, err
+	}
+	return user, nil
 }
 
 // isInvalidCodeResponse recognizes the provider-side code rejections whose

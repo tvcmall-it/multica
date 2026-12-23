@@ -102,6 +102,7 @@ server/internal/handler/
 | `DINGTALK_LOGIN_REDIRECT_URI` | 可选；由配置端点返回给 Web 登录页作为 OAuth 回调地址，未设置时前端使用 `${origin}/auth/callback`（需与钉钉后台登记的一致） |
 | `DINGTALK_LOGIN_CORP_ID` | **必填**；只允许该钉钉企业的用户登录；未配置时钉钉登录整体禁用 |
 | `DINGTALK_LOGIN_API_BASE` | 可选，默认 `https://api.dingtalk.com`；测试/代理用 |
+| `DINGTALK_LOGIN_OAPI_BASE` | 可选，默认 `https://oapi.dingtalk.com`；企业通讯录邮箱兜底接口用 |
 
 注意：
 - 这与现有 `MULTICA_DINGTALK_SECRET_KEY`（BYO 机器人集成，按 workspace 安装、加密保存 AppSecret）**不是同一套凭据**。登录发生在选择 workspace 之前，需要部署级统一的应用凭据，因此使用独立的 `DINGTALK_LOGIN_*` 环境变量。
@@ -154,7 +155,12 @@ func (c *Client) GetUserInfo(ctx context.Context, cfg Config, accessToken string
 3. 拉用户信息：
    `GET https://api.dingtalk.com/v1.0/contact/users/me`
    Header `x-acs-dingtalk-access-token: <accessToken>`
-   → `nick`、`avatarUrl`、`unionId`、`openId`、`email`（需钉钉应用开通对应个人邮箱权限，见 Q-01）、`mobile`、`corpId` 等。
+   → `nick`、`avatarUrl`、`unionId`、`openId`、`email`（仅当用户在钉钉客户端绑定个人邮箱时返回；不代表企业邮箱）、`mobile`、`corpId` 等。
+4. 邮箱兜底（当 `contact/users/me` 未返回 `email` 且拿到 `unionId` 时）：
+   - `POST {APIBase}/v1.0/oauth2/accessToken` 用 AppKey/AppSecret 获取企业应用 `accessToken`；
+   - `POST {OAPIBase}/topapi/user/getbyunionid?access_token=...` 用 `unionId` 换企业 `userid`（需权限 `qyapi_get_member`）；
+   - `POST {OAPIBase}/topapi/v2/user/get?access_token=...` 查询用户详情（需 `qyapi_get_member` + `fieldEmail` 邮箱等个人信息权限），优先取 `result.org_email`（企业邮箱），否则 `result.email`。
+   - 如果两步都拿不到邮箱，仍返回 `400 dingtalk_account_no_email`；如果是权限不足，handler 记录 provider 错误（含 requiredScopes）便于管理员排查。
 
 错误处理：区分网络/HTTP 502、非 2xx 上游错误、无效 code（对应 `oauth_code_invalid`），不把 client secret 或 token 写入日志。
 
@@ -289,7 +295,7 @@ interface LoginPageProps {
 
 | # | 问题 | 推荐方案 | 影响/备选 |
 | --- | --- | --- | --- |
-| Q-01 | 钉钉应用能否拿到用户 `email`？需要开通哪个权限/scope？ | **已确认**：按 email 唯一识别；`/v1.0/contact/users/me` 未返回 email（或为空）直接报错 `dingtalk_account_no_email`，不创建/登录账号，不改表 | 调用前需在钉钉开发者后台为本应用开通「通讯录个人信息读权限」（Contact.User.Read）；scope 必须包含 `Contact.User.Read`（以及 `corpid` 用于返回 corpId）。另外钉钉用户需在钉钉客户端「邮箱」中绑定真实邮箱，钉钉自带 @dingtalk.com 邮箱不会返回 email |
+| Q-01 | 钉钉应用能否拿到用户 `email`？需要开通哪个权限/scope？ | **已确认**：按 email 唯一识别；`/v1.0/contact/users/me` 未返回 email（或为空）直接报错 `dingtalk_account_no_email`，不创建/登录账号，不改表 | 调用前需在钉钉开发者后台为本应用开通「通讯录个人信息读权限」（Contact.User.Read），scope 必须包含 `Contact.User.Read` 与 `corpid`。`/v1.0/contact/users/me` 的个人邮箱仅当用户在钉钉客户端绑定邮箱时返回；企业邮箱通过兜底接口获取，需要额外开通「成员信息读权限」（`qyapi_get_member`）和「邮箱等个人信息」字段权限（`fieldEmail`）。兜底优先取 `org_email`，否则 `email` |
 | Q-02 | 是否限制仅某个钉钉企业（corpId）可登录？ | **已确认并实现**：`DINGTALK_LOGIN_CORP_ID` 必填；token/userinfo 返回的 `corpId` 必须匹配该值，缺失或不匹配返回 403 `dingtalk_corp_not_allowed`；未配置 corpId 时钉钉登录保持禁用 | 不允许任意企业用户登录；部署时必须同时配置 client id、secret、corp id 三项 |
 | Q-03 | 钉钉账号与已有 Multica 账号（邮箱验证码/Google 创建）如何关联？ | 按已验证企业邮箱自动关联；若担心冒用，要求登录时显式确认或后续做绑定管理 | 若不做自动关联：需增加身份绑定表与绑定/解绑流程 |
 | Q-04 | 登录应用用哪套凭据？ | 新建/使用专用的钉钉企业内部应用 AppKey/AppSecret，放 `DINGTALK_LOGIN_CLIENT_ID/SECRET` | 不复用现有机器人 BYO 安装（每工作空间独立 app 且需要登录前 workspace 上下文，不适用） |

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -96,6 +97,23 @@ func (h *Handler) DingTalkLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	email := strings.ToLower(strings.TrimSpace(info.Email))
+	if email == "" && strings.TrimSpace(info.UnionID) != "" {
+		// /v1.0/contact/users/me only returns a personal mailbox the user set
+		// in DingTalk (never the @dingtalk.com address). Fall back to the
+		// enterprise directory lookup: fieldEmail (邮箱等个人信息) plus
+		// qyapi_get_member expose result.org_email / result.email through
+		// topapi/v2/user/get.
+		directoryEmail, err := dingTalkDirectoryEmail(r.Context(), client, cfg, info.UnionID)
+		if err != nil {
+			// Missing directory permission must not block other users whose
+			// personal profile already carries an email; log the actionable
+			// provider error (e.g. requiredScopes=[qyapi_get_member]) and
+			// surface the no-email error below.
+			slog.Warn("dingtalk login directory email fallback failed", append(logger.RequestAttrs(r), "error", err)...)
+		} else {
+			email = strings.ToLower(strings.TrimSpace(directoryEmail))
+		}
+	}
 	if email == "" {
 		writeErrorCode(w, http.StatusBadRequest, dingTalkLoginCodeAccountNoEmail, "DingTalk did not provide an email address for this sign-in")
 		return
@@ -168,6 +186,28 @@ func (h *Handler) DingTalkLogin(w http.ResponseWriter, r *http.Request) {
 		Token: tokenString,
 		User:  h.userToResponse(user),
 	})
+}
+
+// dingTalkDirectoryEmail resolves the enterprise email address from the
+// OAuth unionId using the app access token. It prefers org_email (corporate
+// mailbox) and falls back to email (employee email field).
+func dingTalkDirectoryEmail(ctx context.Context, client *dingtalklogin.Client, cfg dingtalklogin.Config, unionID string) (string, error) {
+	appToken, err := client.FetchAppAccessToken(ctx, cfg)
+	if err != nil {
+		return "", err
+	}
+	userID, err := client.GetUserIDByUnionID(ctx, cfg, appToken.AccessToken, unionID)
+	if err != nil {
+		return "", err
+	}
+	detail, err := client.GetUserDetail(ctx, cfg, appToken.AccessToken, userID)
+	if err != nil {
+		return "", err
+	}
+	if orgEmail := strings.TrimSpace(detail.OrgEmail); orgEmail != "" {
+		return orgEmail, nil
+	}
+	return detail.Email, nil
 }
 
 func dingTalkCorpAllowed(expected, tokenCorpID, userCorpID string) bool {

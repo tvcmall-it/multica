@@ -34,6 +34,7 @@ func configureDingTalkLoginEnv(t *testing.T, apiBase string) {
 	t.Setenv(dingtalklogin.EnvCorpID, testDingTalkCorpID)
 	t.Setenv(dingtalklogin.EnvRedirectURI, "http://localhost/auth/callback")
 	t.Setenv(dingtalklogin.EnvAPIBase, apiBase)
+	t.Setenv(dingtalklogin.EnvOAPIBase, apiBase)
 }
 
 type dingTalkTestResponse struct {
@@ -403,5 +404,119 @@ func TestDingTalkLoginCreatesNewUser(t *testing.T) {
 	}
 	if avatarURL == nil || *avatarURL != "https://img.example/avatar.png" {
 		t.Fatalf("created user avatar = %v, want DingTalk avatar", avatarURL)
+	}
+}
+
+func TestDingTalkLoginFallsBackToEnterpriseEmail(t *testing.T) {
+	tests := []struct {
+		name      string
+		email     string
+		orgEmail  string
+		wantEmail string
+	}{
+		{name: "prefers corporate mailbox", email: "personal@example.com", orgEmail: "corp-mailbox@example.com", wantEmail: "corp-mailbox@example.com"},
+		{name: "uses employee email when org email is empty", email: "employee-mail@example.com", wantEmail: "employee-mail@example.com"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			loginEmail := tt.wantEmail
+			dbfx.Cleanup(t, testutil.DeleteUserByEmail, loginEmail)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1.0/oauth2/userAccessToken":
+					_, _ = io.WriteString(w, `{"accessToken":"user-token","corpId":"ding-corp-test"}`)
+				case "/v1.0/contact/users/me":
+					if got := r.Header.Get("x-acs-dingtalk-access-token"); got != "user-token" {
+						t.Fatalf("userinfo token header = %q", got)
+					}
+					_, _ = io.WriteString(w, `{"nick":"Fallback User","unionId":"union-fallback","corpId":"ding-corp-test"}`)
+				case "/v1.0/oauth2/accessToken":
+					var body map[string]string
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Fatalf("decode app token request: %v", err)
+					}
+					if body["appKey"] != testDingTalkClientID || body["appSecret"] != testDingTalkSecret {
+						t.Fatalf("unexpected app token credentials: %v", body)
+					}
+					_, _ = io.WriteString(w, `{"accessToken":"app-token","expireIn":7200}`)
+				case "/topapi/user/getbyunionid":
+					if got := r.URL.Query().Get("access_token"); got != "app-token" {
+						t.Fatalf("getbyunionid access_token = %q", got)
+					}
+					var body map[string]string
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Fatalf("decode getbyunionid request: %v", err)
+					}
+					if body["unionid"] != "union-fallback" {
+						t.Fatalf("getbyunionid unionid = %q", body["unionid"])
+					}
+					_, _ = io.WriteString(w, `{"errcode":0,"errmsg":"ok","result":{"contact_type":0,"userid":"emp-1"}}`)
+				case "/topapi/v2/user/get":
+					if got := r.URL.Query().Get("access_token"); got != "app-token" {
+						t.Fatalf("user/get access_token = %q", got)
+					}
+					var body map[string]string
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Fatalf("decode user/get request: %v", err)
+					}
+					if body["userid"] != "emp-1" {
+						t.Fatalf("user/get userid = %q", body["userid"])
+					}
+					result, _ := json.Marshal(map[string]string{
+						"userid":    "emp-1",
+						"name":      "Fallback User",
+						"email":     tt.email,
+						"org_email": tt.orgEmail,
+					})
+					_, _ = io.WriteString(w, `{"errcode":"0","errmsg":"ok","result":`+string(result)+`}`)
+				default:
+					t.Fatalf("unexpected DingTalk request: %s %s", r.Method, r.URL.Path)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			configureDingTalkLoginEnv(t, srv.URL)
+			h := newTestHandler(Config{AllowSignup: true})
+			h.Queries = testHandler.Queries
+			h.Analytics = analytics.NoopClient{}
+
+			resp := postDingTalkLogin(t, h, `{"code":"test-code"}`)
+			var got LoginResponse
+			resp.Want(http.StatusOK).JSON(&got)
+			if got.Token == "" || got.User.Email != tt.wantEmail || got.User.Name != "Fallback User" {
+				t.Fatalf("unexpected fallback login response: %+v", got.User)
+			}
+			if count := dbfx.Count(t, `SELECT count(*) FROM "user" WHERE email = $1`, tt.wantEmail); count != 1 {
+				t.Fatalf("fallback login created %d users, want 1", count)
+			}
+		})
+	}
+}
+
+func TestDingTalkLoginEmailFallbackPermissionDenied(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1.0/oauth2/userAccessToken":
+			_, _ = io.WriteString(w, `{"accessToken":"user-token","corpId":"ding-corp-test"}`)
+		case "/v1.0/contact/users/me":
+			_, _ = io.WriteString(w, `{"nick":"No Email","unionId":"union-denied","corpId":"ding-corp-test"}`)
+		case "/v1.0/oauth2/accessToken":
+			_, _ = io.WriteString(w, `{"accessToken":"app-token","expireIn":7200}`)
+		case "/topapi/user/getbyunionid":
+			_, _ = io.WriteString(w, `{"errcode":88,"errmsg":"ding talk error[subcode=60011,submsg=应用尚未开通所需的权限：[qyapi_get_member], {requiredScopes=[qyapi_get_member]}]"}`)
+		default:
+			t.Fatalf("unexpected DingTalk request: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	configureDingTalkLoginEnv(t, srv.URL)
+	h := newTestHandler(Config{AllowSignup: true})
+	h.Queries = testHandler.Queries
+	h.Analytics = analytics.NoopClient{}
+
+	resp := postDingTalkLogin(t, h, `{"code":"test-code"}`)
+	resp.Want(http.StatusBadRequest)
+	got := resp.Map()
+	if got["code"] != dingTalkLoginCodeAccountNoEmail {
+		t.Fatalf("code = %v, want %s", got["code"], dingTalkLoginCodeAccountNoEmail)
 	}
 }
