@@ -377,19 +377,30 @@ func (s *Service) validateMemberRefs(ctx context.Context, st *Store, memberID, d
 	return nil
 }
 
-func (s *Service) validateProjectIDs(ctx context.Context, st *Store, ids []string) error {
+func (s *Service) validateProjectIDs(ctx context.Context, st *Store, userID string, ids []string) error {
 	for _, id := range ids {
 		if !looksLikeUUID(id) {
 			return badRequest("invalid_project_id", "invalid project id")
 		}
-		if _, err := st.GetProject(ctx, id); err != nil {
+		if _, err := st.GetMulticaProject(ctx, userID, id); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return badRequest("project_not_found", "project not found")
+				return badRequest("project_not_found", "Multica project not found or not visible")
 			}
 			return err
 		}
 	}
 	return nil
+}
+
+func (s *Service) projectForUser(ctx context.Context, st *Store, userID, projectID string) (Project, error) {
+	if !looksLikeUUID(projectID) {
+		return Project{}, badRequest("invalid_project_id", "invalid project id")
+	}
+	project, err := st.GetMulticaProject(ctx, userID, projectID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Project{}, badRequest("project_not_found", "Multica project not found or not visible")
+	}
+	return project, err
 }
 
 func (s *Service) CreateMember(ctx context.Context, p Principal, in MemberInput) (Member, error) {
@@ -431,7 +442,7 @@ func (s *Service) CreateMember(ctx context.Context, p Principal, in MemberInput)
 		if err := s.validateMemberRefs(ctx, st, "", in.DepartmentID, in.ManagerMemberID); err != nil {
 			return err
 		}
-		if err := s.validateProjectIDs(ctx, st, in.ProjectIDs); err != nil {
+		if err := s.validateProjectIDs(ctx, st, p.UserID, in.ProjectIDs); err != nil {
 			return err
 		}
 		m, err := st.CreateMember(ctx, user.ID, in.Role, in.DepartmentID, in.ManagerMemberID)
@@ -502,7 +513,7 @@ func (s *Service) UpdateMember(ctx context.Context, p Principal, id string, in M
 			return err
 		}
 		if in.ProjectIDs != nil {
-			if err := s.validateProjectIDs(ctx, st, *in.ProjectIDs); err != nil {
+			if err := s.validateProjectIDs(ctx, st, p.UserID, *in.ProjectIDs); err != nil {
 				return err
 			}
 		}
@@ -589,10 +600,7 @@ func (s *Service) SetPermission(ctx context.Context, p Principal, in PermissionU
 	}
 	err := s.withTx(ctx, func(st *Store) error {
 		if in.ProjectID != "" {
-			if _, err := st.GetProject(ctx, in.ProjectID); err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
-					return notFound("project_not_found", "project not found")
-				}
+			if _, err := s.projectForUser(ctx, st, p.UserID, in.ProjectID); err != nil {
 				return err
 			}
 			global, err := st.GetGlobalPermission(ctx, in.Role, in.Permission)
@@ -639,176 +647,13 @@ func (s *Service) ResetPermissions(ctx context.Context, p Principal, projectID s
 	return s.store.PermissionMatrix(ctx, projectID)
 }
 
-// Projects.
-type ProjectInput struct {
-	Key               string `json:"key"`
-	Name              string `json:"name"`
-	Description       string `json:"description"`
-	Status            string `json:"status"`
-	OwnerMemberID     string `json:"owner_member_id"`
-	WorkspaceSlug     string `json:"workspace_slug"`
-	ExternalProjectID string `json:"external_project_id"`
-}
-
-type ProjectPatch struct {
-	Key               *string `json:"key"`
-	Name              *string `json:"name"`
-	Description       *string `json:"description"`
-	Status            *string `json:"status"`
-	OwnerMemberID     *string `json:"owner_member_id"`
-	WorkspaceSlug     *string `json:"workspace_slug"`
-	ExternalProjectID *string `json:"external_project_id"`
-}
+// Projects are read live from the Multica core project tables across all
+// workspaces visible to the current ticket member. There is no ticket_project
+// table anymore; project IDs used by plans, versions, tasks and permissions
+// are Multica project UUIDs.
 
 func (s *Service) ListProjects(ctx context.Context, p Principal) ([]Project, error) {
-	return s.store.ListProjects(ctx, p.Member)
-}
-
-func (s *Service) resolveProjectWorkspace(ctx context.Context, st *Store, slug, externalProjectID string) (WorkspaceRef, error) {
-	slug = strings.TrimSpace(slug)
-	if slug == "" {
-		return WorkspaceRef{}, badRequest("workspace_slug_required", "workspace_slug is required")
-	}
-	ws, err := st.LookupWorkspaceBySlug(ctx, slug)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return WorkspaceRef{}, badRequest("workspace_not_found", "Multica workspace not found")
-	}
-	if err != nil {
-		return WorkspaceRef{}, err
-	}
-	if externalProjectID != "" {
-		if !looksLikeUUID(externalProjectID) {
-			return WorkspaceRef{}, badRequest("invalid_external_project_id", "invalid external project id")
-		}
-		if err := st.LookupCoreProject(ctx, ws.ID, externalProjectID); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return WorkspaceRef{}, badRequest("external_project_not_found", "Multica project not found in workspace")
-			}
-			return WorkspaceRef{}, err
-		}
-	}
-	return ws, nil
-}
-
-func (s *Service) CreateProject(ctx context.Context, p Principal, in ProjectInput) (Project, error) {
-	if err := s.require(ctx, p, PermManageMembers, ""); err != nil {
-		return Project{}, err
-	}
-	in.Key = strings.ToUpper(strings.TrimSpace(in.Key))
-	in.Name = strings.TrimSpace(in.Name)
-	if !keyRe.MatchString(in.Key) {
-		return Project{}, badRequest("invalid_project_key", "project key must be uppercase letters or digits")
-	}
-	if in.Name == "" {
-		return Project{}, badRequest("name_required", "project name is required")
-	}
-	if in.Status == "" {
-		in.Status = "active"
-	}
-	if in.Status != "active" && in.Status != "paused" && in.Status != "archived" {
-		return Project{}, badRequest("invalid_status", "invalid project status")
-	}
-	if in.OwnerMemberID == "" {
-		in.OwnerMemberID = p.Member.ID
-	}
-	var out Project
-	err := s.withTx(ctx, func(st *Store) error {
-		ws, err := s.resolveProjectWorkspace(ctx, st, in.WorkspaceSlug, in.ExternalProjectID)
-		if err != nil {
-			return err
-		}
-		owner, err := st.GetMemberByID(ctx, in.OwnerMemberID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return badRequest("invalid_owner", "owner member not found")
-		}
-		if err != nil {
-			return err
-		}
-		if owner.Status != "active" {
-			return badRequest("invalid_owner", "owner member is suspended")
-		}
-		proj, err := st.CreateProject(ctx, in.Key, in.Name, in.Description, in.Status, in.OwnerMemberID, ws.ID, ws.Slug, ws.Name, in.ExternalProjectID)
-		if err != nil {
-			if isUniqueViolation(err) {
-				return conflict("project_key_exists", "project key already exists")
-			}
-			return err
-		}
-		out = proj
-		return st.InsertAdminAudit(ctx, p, AuditEntry{Action: "project_created", TargetType: "project", TargetID: proj.ID, Payload: map[string]any{"key": proj.Key}})
-	})
-	return out, err
-}
-
-func (s *Service) UpdateProject(ctx context.Context, p Principal, id string, in ProjectPatch) (Project, error) {
-	if err := s.require(ctx, p, PermManageMembers, ""); err != nil {
-		return Project{}, err
-	}
-	if !looksLikeUUID(id) {
-		return Project{}, badRequest("invalid_project_id", "invalid project id")
-	}
-	var out Project
-	err := s.withTx(ctx, func(st *Store) error {
-		existing, err := st.GetProject(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound("project_not_found", "project not found")
-		}
-		if err != nil {
-			return err
-		}
-		key, name, desc, status, owner, slug, ext := existing.Key, existing.Name, existing.Description, existing.Status, existing.OwnerMemberID, existing.WorkspaceSlug, existing.ExternalProjectID
-		if in.Key != nil {
-			key = strings.ToUpper(strings.TrimSpace(*in.Key))
-		}
-		if in.Name != nil {
-			name = strings.TrimSpace(*in.Name)
-		}
-		if in.Description != nil {
-			desc = *in.Description
-		}
-		if in.Status != nil {
-			status = *in.Status
-		}
-		if in.OwnerMemberID != nil {
-			owner = *in.OwnerMemberID
-		}
-		if in.WorkspaceSlug != nil {
-			slug = strings.TrimSpace(*in.WorkspaceSlug)
-		}
-		if in.ExternalProjectID != nil {
-			ext = *in.ExternalProjectID
-		}
-		if !keyRe.MatchString(key) || name == "" {
-			return badRequest("invalid_project", "invalid project key or name")
-		}
-		if status != "active" && status != "paused" && status != "archived" {
-			return badRequest("invalid_status", "invalid project status")
-		}
-		ws, err := s.resolveProjectWorkspace(ctx, st, slug, ext)
-		if err != nil {
-			return err
-		}
-		ownerMember, err := st.GetMemberByID(ctx, owner)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return badRequest("invalid_owner", "owner member not found")
-		}
-		if err != nil {
-			return err
-		}
-		if ownerMember.Status != "active" {
-			return badRequest("invalid_owner", "owner member is suspended")
-		}
-		proj, err := st.UpdateProject(ctx, id, key, name, desc, status, owner, ws.ID, ws.Slug, ws.Name, ext)
-		if err != nil {
-			if isUniqueViolation(err) {
-				return conflict("project_key_exists", "project key already exists")
-			}
-			return err
-		}
-		out = proj
-		return st.InsertAdminAudit(ctx, p, AuditEntry{Action: "project_updated", TargetType: "project", TargetID: id, Payload: map[string]any{"before": existing, "after": proj}})
-	})
-	return out, err
+	return s.store.ListMulticaProjects(ctx, p.UserID, false)
 }
 
 // Ticket operations.
@@ -1389,10 +1234,7 @@ func (s *Service) AddTasksFromIssues(ctx context.Context, p Principal, ref strin
 	if err := s.mustViewTicket(ctx, p, t); err != nil {
 		return nil, err
 	}
-	project, err := s.store.GetProject(ctx, in.ProjectID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, notFound("project_not_found", "project not found")
-	}
+	project, err := s.projectForUser(ctx, s.store, p.UserID, in.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -1419,8 +1261,8 @@ func (s *Service) AddTasksFromIssues(ctx context.Context, p Principal, ref strin
 			if snap.WorkspaceID != project.WorkspaceID {
 				return badRequest("issue_workspace_mismatch", "issue does not belong to the project workspace")
 			}
-			if project.ExternalProjectID != "" && snap.ProjectID != project.ExternalProjectID {
-				return badRequest("issue_project_mismatch", "issue does not belong to the bound Multica project")
+			if snap.ProjectID != project.ID {
+				return badRequest("issue_project_mismatch", "issue does not belong to the selected Multica project")
 			}
 			task, err := st.CreateTask(ctx, t.ID, project.ID, p.Member.ID, snap)
 			if err != nil {

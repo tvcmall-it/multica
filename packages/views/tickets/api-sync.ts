@@ -98,7 +98,7 @@ function mapProject(dto: ProjectDTO, membersById: Map<string, TeamMember>): Proj
     name: dto.name,
     description: dto.description,
     status: dto.status as Project["status"],
-    owner: memberName(membersById, dto.owner_member_id) || "未分配",
+    owner: dto.owner_name || memberName(membersById, dto.owner_member_id) || "未分配",
     workspaceSlug: dto.workspace_slug,
     workspaceName: dto.workspace_name || dto.workspace_slug,
   };
@@ -224,7 +224,7 @@ function mapPlan(
     objective: dto.objective,
     keyResults: [],
     status: dto.status as ProductPlan["status"],
-    owner: memberName(membersById, dto.owner_member_id) || "未分配",
+    owner: dto.owner_name || memberName(membersById, dto.owner_member_id) || "未分配",
     items: items.map((item) => ({
       planId: String(item.plan_id ?? dto.id),
       ticketId: String(item.ticket_id ?? ""),
@@ -251,7 +251,7 @@ function mapVersion(
     targetDate: dto.target_date,
     releasedAt: dto.released_at || undefined,
     status: dto.status as ProjectVersion["status"],
-    owner: memberName(membersById, dto.owner_member_id) || "未分配",
+    owner: dto.owner_name || memberName(membersById, dto.owner_member_id) || "未分配",
     ticketIds,
     releaseNotes: dto.release_notes,
   };

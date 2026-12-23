@@ -383,65 +383,94 @@ func (s *Store) InsertAdminAudit(ctx context.Context, actor Principal, entry Aud
 	return err
 }
 
-// Projects.
-const projectSelect = `
+// Projects are Multica core projects (public.project), not a ticket-owned
+// table. The ticket API aggregates projects across every workspace the user
+// belongs to and enforces the same visibility rules as Multica.
+const multicaProjectSelect = `
 SELECT row_to_json(t) FROM (
-    SELECT p.id::text AS id, p.key, p.name, p.description, p.status,
-           p.owner_member_id::text AS owner_member_id,
-           p.workspace_id::text AS workspace_id, p.workspace_slug, p.workspace_name,
-           COALESCE(p.external_project_id::text, '') AS external_project_id,
-           p.revision,
+    SELECT p.id::text AS id,
+           p.id::text AS external_project_id,
+           p.workspace_id::text AS workspace_id,
+           w.slug AS workspace_slug,
+           w.name AS workspace_name,
+           p.title AS name,
+           COALESCE(p.description, '') AS description,
+           CASE p.status
+             WHEN 'paused' THEN 'paused'
+             WHEN 'completed' THEN 'archived'
+             WHEN 'cancelled' THEN 'archived'
+             ELSE 'active'
+           END AS status,
+           COALESCE(tm.id::text, '') AS owner_member_id,
+           COALESCE(CASE WHEN p.lead_type = 'member' THEN lead.name ELSE ag.name END, '') AS owner_name,
+           1::bigint AS revision,
            to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
            to_char(p.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at,
            (SELECT count(DISTINCT tt.ticket_id) FROM tk.ticket_task tt WHERE tt.ticket_project_id = p.id) AS ticket_count
-    FROM tk.ticket_project p
+    FROM public.project p
+    JOIN public.workspace w ON w.id = p.workspace_id
+    JOIN public.member m ON m.workspace_id = p.workspace_id
+    LEFT JOIN public."user" lead ON p.lead_type = 'member' AND lead.id = p.lead_id
+    LEFT JOIN public.agent ag ON p.lead_type = 'agent' AND ag.id = p.lead_id
+    LEFT JOIN tk.ticket_member tm ON tm.user_id = p.lead_id AND p.lead_type = 'member'
+    WHERE m.user_id = $1::uuid
+      AND m.role IN ('owner', 'admin', 'member', 'guest')
+      AND ($2::boolean OR p.archived_at IS NULL)
+      AND (
+          (m.role = 'guest' AND EXISTS (
+              SELECT 1 FROM public.project_member pm
+              WHERE pm.project_id = p.id AND pm.workspace_id = p.workspace_id AND pm.user_id = $1::uuid
+          ))
+          OR
+          (m.role <> 'guest' AND (
+              COALESCE(p.visibility, 'workspace') <> 'private'
+              OR EXISTS (
+                  SELECT 1 FROM public.project_member pm
+                  WHERE pm.project_id = p.id AND pm.workspace_id = p.workspace_id AND pm.user_id = $1::uuid
+              )
+          ))
+      )
 ) t`
 
-func (s *Store) ListProjects(ctx context.Context, member Member) ([]Project, error) {
-	scope := RoleDataScope[member.Role]
-	if scope == "assigned_projects" {
-		var out []Project
-		err := s.listJSON(ctx, &out, projectSelect+` WHERE EXISTS (
-			SELECT 1 FROM tk.ticket_member_project mp WHERE mp.project_id::text = t.id AND mp.member_id = $1::uuid
-		) ORDER BY t.created_at ASC`, member.ID)
-		return out, err
+func makeMulticaProjectKey(id string) string {
+	clean := strings.ToUpper(strings.ReplaceAll(id, "-", ""))
+	if len(clean) > 8 {
+		clean = clean[:8]
 	}
+	return "P" + clean
+}
+
+func (s *Store) listMulticaProjects(ctx context.Context, userID, projectID string, includeArchived bool) ([]Project, error) {
+	query := multicaProjectSelect
+	args := []any{userID, includeArchived}
+	if projectID != "" {
+		query += " WHERE t.id = $3"
+		args = append(args, projectID)
+	}
+	query += " ORDER BY t.created_at DESC, t.id ASC"
 	var out []Project
-	err := s.listJSON(ctx, &out, projectSelect+` ORDER BY t.created_at ASC`)
-	return out, err
+	if err := s.listJSON(ctx, &out, query, args...); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Key = makeMulticaProjectKey(out[i].ID)
+	}
+	return out, nil
 }
 
-func (s *Store) GetProject(ctx context.Context, id string) (Project, error) {
-	var p Project
-	err := s.rowJSON(ctx, &p, whereID(projectSelect, "t.id"), id)
-	return p, err
+func (s *Store) ListMulticaProjects(ctx context.Context, userID string, includeArchived bool) ([]Project, error) {
+	return s.listMulticaProjects(ctx, userID, "", includeArchived)
 }
 
-func (s *Store) CreateProject(ctx context.Context, key, name, description, status, ownerMemberID, workspaceID, workspaceSlug, workspaceName, externalProjectID string) (Project, error) {
-	var id string
-	err := s.q.QueryRow(ctx, `INSERT INTO tk.ticket_project
-		(key, name, description, status, owner_member_id, workspace_id, workspace_slug, workspace_name, external_project_id)
-		VALUES ($1, $2, $3, $4, $5::uuid, $6::uuid, $7, $8, NULLIF($9, '')::uuid)
-		RETURNING id::text`,
-		key, name, description, status, ownerMemberID, workspaceID, workspaceSlug, workspaceName, externalProjectID).Scan(&id)
+func (s *Store) GetMulticaProject(ctx context.Context, userID, projectID string) (Project, error) {
+	projects, err := s.listMulticaProjects(ctx, userID, projectID, false)
 	if err != nil {
 		return Project{}, err
 	}
-	return s.GetProject(ctx, id)
-}
-
-func (s *Store) UpdateProject(ctx context.Context, id, key, name, description, status, ownerMemberID, workspaceID, workspaceSlug, workspaceName, externalProjectID string) (Project, error) {
-	var outID string
-	err := s.q.QueryRow(ctx, `UPDATE tk.ticket_project SET
-		key = $2, name = $3, description = $4, status = $5, owner_member_id = $6::uuid,
-		workspace_id = $7::uuid, workspace_slug = $8, workspace_name = $9,
-		external_project_id = NULLIF($10, '')::uuid, revision = revision + 1, updated_at = now()
-		WHERE id = $1::uuid RETURNING id::text`,
-		id, key, name, description, status, ownerMemberID, workspaceID, workspaceSlug, workspaceName, externalProjectID).Scan(&outID)
-	if err != nil {
-		return Project{}, err
+	if len(projects) == 0 {
+		return Project{}, pgx.ErrNoRows
 	}
-	return s.GetProject(ctx, outID)
+	return projects[0], nil
 }
 
 func (s *Store) LookupWorkspaceBySlug(ctx context.Context, slug string) (WorkspaceRef, error) {

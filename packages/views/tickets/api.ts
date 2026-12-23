@@ -59,6 +59,7 @@ export interface ProjectDTO {
   description: string;
   status: string;
   owner_member_id: string;
+  owner_name?: string;
   workspace_id: string;
   workspace_slug: string;
   workspace_name: string;
@@ -275,10 +276,6 @@ export const ticketApi = {
     jsonRequest<{ matrix: Record<string, Record<string, boolean>> }>("POST", withQuery("/permissions/reset", { project_id: projectId }), {}),
 
   listProjects: () => listItems<ProjectDTO>("/projects"),
-  createProject: (body: { key: string; name: string; description?: string; workspace_slug: string; external_project_id?: string; owner_member_id?: string }) =>
-    jsonRequest<ProjectDTO>("POST", "/projects", body),
-  updateProject: (id: string, body: Record<string, unknown>) =>
-    jsonRequest<ProjectDTO>("PATCH", `/projects/${encodeURIComponent(id)}`, body),
 
   listTickets: (query: { status?: string; priority?: string; source?: string; project_id?: string; q?: string; scope?: string; sort?: string; dir?: string; limit?: number; offset?: number } = {}) =>
     request<{ items: TicketDTO[]; total: number; next_cursor: string }>(withQuery("/tickets", query)),

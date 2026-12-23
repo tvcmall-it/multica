@@ -63,7 +63,7 @@ func (s *Service) ListPlans(ctx context.Context, p Principal, projectID, status 
 	return s.store.ListPlans(ctx, projectID, status)
 }
 
-func (s *Service) validatePlanWrite(ctx context.Context, st *Store, w PlanWrite) error {
+func (s *Service) validatePlanWrite(ctx context.Context, p Principal, st *Store, w PlanWrite) error {
 	w.Name = strings.TrimSpace(w.Name)
 	if w.Name == "" {
 		return badRequest("name_required", "plan name is required")
@@ -80,10 +80,7 @@ func (s *Service) validatePlanWrite(ctx context.Context, st *Store, w PlanWrite)
 	if w.StartDate > w.EndDate {
 		return badRequest("invalid_dates", "start_date must be <= end_date")
 	}
-	if _, err := st.GetProject(ctx, w.ProjectID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return badRequest("project_not_found", "project not found")
-		}
+	if _, err := s.projectForUser(ctx, st, p.UserID, w.ProjectID); err != nil {
 		return err
 	}
 	owner, err := st.GetMemberByID(ctx, w.OwnerMemberID)
@@ -109,7 +106,7 @@ func (s *Service) CreatePlan(ctx context.Context, p Principal, in PlanInput) (Pl
 	w := PlanWrite{ProjectID: in.ProjectID, Name: in.Name, PlanType: in.PlanType, StartDate: in.StartDate, EndDate: in.EndDate, Objective: in.Objective, Status: "draft", OwnerMemberID: in.OwnerMemberID, CreatedByMemberID: p.Member.ID}
 	var out Plan
 	err := s.withTx(ctx, func(st *Store) error {
-		if err := s.validatePlanWrite(ctx, st, w); err != nil {
+		if err := s.validatePlanWrite(ctx, p, st, w); err != nil {
 			return err
 		}
 		plan, err := st.CreatePlan(ctx, w)
@@ -175,7 +172,7 @@ func (s *Service) UpdatePlan(ctx context.Context, p Principal, id string, in Pla
 	}
 	var out Plan
 	err = s.withTx(ctx, func(st *Store) error {
-		if err := s.validatePlanWrite(ctx, st, w); err != nil {
+		if err := s.validatePlanWrite(ctx, p, st, w); err != nil {
 			return err
 		}
 		updated, err := st.UpdatePlan(ctx, id, w)
@@ -295,7 +292,7 @@ func (s *Service) ListVersions(ctx context.Context, p Principal, projectID, stat
 	return s.store.ListVersions(ctx, projectID, status)
 }
 
-func (s *Service) validateVersionWrite(ctx context.Context, st *Store, w VersionWrite) error {
+func (s *Service) validateVersionWrite(ctx context.Context, p Principal, st *Store, w VersionWrite) error {
 	if strings.TrimSpace(w.VersionNumber) == "" {
 		return badRequest("version_number_required", "version_number is required")
 	}
@@ -308,10 +305,7 @@ func (s *Service) validateVersionWrite(ctx context.Context, st *Store, w Version
 	if w.StartDate > w.TargetDate {
 		return badRequest("invalid_dates", "start_date must be <= target_date")
 	}
-	if _, err := st.GetProject(ctx, w.ProjectID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return badRequest("project_not_found", "project not found")
-		}
+	if _, err := s.projectForUser(ctx, st, p.UserID, w.ProjectID); err != nil {
 		return err
 	}
 	owner, err := st.GetMemberByID(ctx, w.OwnerMemberID)
@@ -337,7 +331,7 @@ func (s *Service) CreateVersion(ctx context.Context, p Principal, in VersionInpu
 	w := VersionWrite{ProjectID: in.ProjectID, VersionNumber: in.VersionNumber, Name: in.Name, Description: in.Description, StartDate: in.StartDate, TargetDate: in.TargetDate, Status: "planning", OwnerMemberID: in.OwnerMemberID, ReleaseNotes: in.ReleaseNotes, CreatedByMemberID: p.Member.ID}
 	var out Version
 	err := s.withTx(ctx, func(st *Store) error {
-		if err := s.validateVersionWrite(ctx, st, w); err != nil {
+		if err := s.validateVersionWrite(ctx, p, st, w); err != nil {
 			return err
 		}
 		v, err := st.CreateVersion(ctx, w)
@@ -409,7 +403,7 @@ func (s *Service) UpdateVersion(ctx context.Context, p Principal, id string, in 
 	}
 	var out Version
 	err = s.withTx(ctx, func(st *Store) error {
-		if err := s.validateVersionWrite(ctx, st, w); err != nil {
+		if err := s.validateVersionWrite(ctx, p, st, w); err != nil {
 			return err
 		}
 		updated, err := st.UpdateVersion(ctx, id, w)

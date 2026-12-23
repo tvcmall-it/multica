@@ -90,8 +90,6 @@ func RegisterRoutes(r chi.Router, h *Handler) {
 		r.Post("/permissions/reset", h.handleResetPermissions)
 
 		r.Get("/projects", h.handleListProjects)
-		r.Post("/projects", h.handleCreateProject)
-		r.Patch("/projects/{id}", h.handleUpdateProject)
 
 		r.Get("/tickets", h.handleListTickets)
 		r.Post("/tickets", h.handleCreateTicket)
@@ -341,34 +339,6 @@ func (h *Handler) handleListProjects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
-}
-
-func (h *Handler) handleCreateProject(w http.ResponseWriter, r *http.Request) {
-	var in ProjectInput
-	if err := decodeBody(r, &in); err != nil {
-		writeAPIError(w, err)
-		return
-	}
-	p, err := h.svc.CreateProject(r.Context(), principalFrom(r.Context()), in)
-	if err != nil {
-		writeAPIError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, p)
-}
-
-func (h *Handler) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
-	var in ProjectPatch
-	if err := decodeBody(r, &in); err != nil {
-		writeAPIError(w, err)
-		return
-	}
-	p, err := h.svc.UpdateProject(r.Context(), principalFrom(r.Context()), chi.URLParam(r, "id"), in)
-	if err != nil {
-		writeAPIError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, p)
 }
 
 func (h *Handler) handleListTickets(w http.ResponseWriter, r *http.Request) {

@@ -214,6 +214,7 @@ type Project struct {
 	Description       string `json:"description"`
 	Status            string `json:"status"`
 	OwnerMemberID     string `json:"owner_member_id"`
+	OwnerName         string `json:"owner_name,omitempty"`
 	WorkspaceID       string `json:"workspace_id"`
 	WorkspaceSlug     string `json:"workspace_slug"`
 	WorkspaceName     string `json:"workspace_name"`

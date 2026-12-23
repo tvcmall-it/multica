@@ -67,6 +67,7 @@ func TestMain(m *testing.M) {
 type testEnv struct {
 	t           *testing.T
 	svc         *Service
+	fx          *testutil.Fixture
 	userID      string
 	workspaceID string
 	member      Member
@@ -93,7 +94,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	if err := testPool.QueryRow(ctx, `INSERT INTO tk.ticket_member (user_id, role, status) VALUES ($1::uuid, 'owner', 'active') RETURNING id::text`, userID).Scan(&memberID); err != nil {
 		t.Fatalf("insert ticket owner: %v", err)
 	}
-	env := &testEnv{t: t, svc: NewService(testPool), userID: userID, workspaceID: workspaceID}
+	env := &testEnv{t: t, svc: NewService(testPool), fx: f, userID: userID, workspaceID: workspaceID}
 	env.cleanup = append(env.cleanup, func() {
 		cleanupTicketMember(t, memberID)
 	})
@@ -191,28 +192,25 @@ func TestDepartmentMemberProjectAndPermissionFlow(t *testing.T) {
 		t.Fatal("expected cycle rejection")
 	}
 
-	project, err := env.svc.CreateProject(ctx, env.owner, ProjectInput{Key: "TKT", Name: "Ticket Project", WorkspaceSlug: "ticket-test-" + env.workspaceID[:4]})
-	if err == nil {
-		t.Fatalf("expected unknown workspace rejection, got %+v", project)
-	}
-
-	// Use the real workspace slug from the fixture workspace.
-	var slug string
-	if err := testPool.QueryRow(ctx, `SELECT slug FROM public.workspace WHERE id = $1::uuid`, env.workspaceID).Scan(&slug); err != nil {
-		t.Fatal(err)
-	}
-	project, err = env.svc.CreateProject(ctx, env.owner, ProjectInput{Key: "TKT", Name: "Ticket Project", WorkspaceSlug: slug})
+	projectID := env.fx.Project(t, "Ticket Project")
+	projects, err := env.svc.ListProjects(ctx, env.owner)
 	if err != nil {
-		t.Fatalf("create project: %v", err)
+		t.Fatalf("list multica projects: %v", err)
 	}
-	env.cleanup = append(env.cleanup, func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_project WHERE id = $1::uuid`, project.ID)
-	})
+	foundProject := false
+	for _, item := range projects {
+		if item.ID == projectID && item.WorkspaceID == env.workspaceID && item.Name == "Ticket Project" {
+			foundProject = true
+		}
+	}
+	if !foundProject {
+		t.Fatalf("aggregated projects do not contain fixture project %s: %+v", projectID, projects)
+	}
 	// Add a second Multica user and ticket member via the service.
 	email2 := "ticket-test-2-" + uuid.NewString()[:8] + "@example.com"
 	f2 := testutil.New(testPool, env.workspaceID, env.userID)
 	user2 := f2.User(t, "Ticket Test Member Two", email2)
-	if _, err := env.svc.CreateMember(ctx, env.owner, MemberInput{Email: email2, Role: RoleProduct, DepartmentID: dept.ID, ProjectIDs: []string{project.ID}}); err != nil {
+	if _, err := env.svc.CreateMember(ctx, env.owner, MemberInput{Email: email2, Role: RoleProduct, DepartmentID: dept.ID, ProjectIDs: []string{projectID}}); err != nil {
 		t.Fatalf("create member: %v", err)
 	}
 	// Cleanup second member by user id after fixture user cleanup.
@@ -295,14 +293,8 @@ func TestMessagesTimelineAndPermissionMatrix(t *testing.T) {
 	if _, err := env.svc.SetPermission(ctx, env.owner, PermissionUpdate{Role: RoleOwner, Permission: PermManageMembers, Enabled: false}); err == nil {
 		t.Fatal("owner permissions must be immutable")
 	}
-	project, err := env.svc.CreateProject(ctx, env.owner, ProjectInput{Key: "PRJ", Name: "Perm Project", WorkspaceSlug: mustWorkspaceSlug(t, env.workspaceID)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	env.cleanup = append(env.cleanup, func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_project WHERE id = $1::uuid`, project.ID)
-	})
-	matrix, err := env.svc.SetPermission(ctx, env.owner, PermissionUpdate{ProjectID: project.ID, Role: RoleViewer, Permission: PermSubmitTicket, Enabled: true})
+	projectID := env.fx.Project(t, "Perm Project")
+	matrix, err := env.svc.SetPermission(ctx, env.owner, PermissionUpdate{ProjectID: projectID, Role: RoleViewer, Permission: PermSubmitTicket, Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,13 +346,8 @@ func TestHandlerAuthAndTicketAPI(t *testing.T) {
 func TestTicketListFiltersTasksAndDashboard(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
-	project, err := env.svc.CreateProject(ctx, env.owner, ProjectInput{Key: "OPS", Name: "Ops", WorkspaceSlug: mustWorkspaceSlug(t, env.workspaceID)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	env.cleanup = append(env.cleanup, func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_project WHERE id = $1::uuid`, project.ID)
-	})
+	projectID := env.fx.Project(t, "Ops")
+	issueID := env.fx.Issue(t, "Ticket Test Issue", testutil.Cols{"status": "todo", "project_id": projectID})
 	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{Title: "Task ticket", Type: "feature", Priority: "p0", Source: "product"})
 	if err != nil {
 		t.Fatal(err)
@@ -372,21 +359,21 @@ func TestTicketListFiltersTasksAndDashboard(t *testing.T) {
 	if total < 1 || len(items) == 0 {
 		t.Fatalf("expected listed ticket, total=%d items=%d", total, len(items))
 	}
-	tasks, err := env.svc.AddTasksFromIssues(ctx, env.owner, ticket.ID, AddTasksInput{ProjectID: project.ID, IssueIDs: []string{env.issueID}})
+	tasks, err := env.svc.AddTasksFromIssues(ctx, env.owner, ticket.ID, AddTasksInput{ProjectID: projectID, IssueIDs: []string{issueID}})
 	if err != nil {
 		t.Fatalf("add task from issue: %v", err)
 	}
-	if len(tasks) != 1 || tasks[0].IssueID != env.issueID || tasks[0].Title != "Ticket Test Issue" {
+	if len(tasks) != 1 || tasks[0].IssueID != issueID || tasks[0].Title != "Ticket Test Issue" {
 		t.Fatalf("unexpected task: %+v", tasks)
 	}
-	if _, err := env.svc.AddTasksFromIssues(ctx, env.owner, ticket.ID, AddTasksInput{ProjectID: project.ID, IssueIDs: []string{env.issueID}}); err == nil {
+	if _, err := env.svc.AddTasksFromIssues(ctx, env.owner, ticket.ID, AddTasksInput{ProjectID: projectID, IssueIDs: []string{issueID}}); err == nil {
 		t.Fatal("duplicate issue link should fail")
 	}
 	detail, err := env.svc.GetTicket(ctx, env.owner, ticket.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(detail.Tasks) != 1 || len(detail.ProjectIDs) != 1 || detail.ProjectIDs[0] != project.ID {
+	if len(detail.Tasks) != 1 || len(detail.ProjectIDs) != 1 || detail.ProjectIDs[0] != projectID {
 		t.Fatalf("ticket detail tasks/project ids wrong: %+v", detail)
 	}
 	// Assign the project to a product member so assigned_projects visibility sees it.
@@ -414,26 +401,23 @@ func mustEmail(t *testing.T, workspaceID, userID string) string {
 func TestPlanningVersionReleaseFlow(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
-	project, err := env.svc.CreateProject(ctx, env.owner, ProjectInput{Key: "PLN", Name: "Planning", WorkspaceSlug: mustWorkspaceSlug(t, env.workspaceID)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	projectID := env.fx.Project(t, "Planning")
+	issueID := env.fx.Issue(t, "Ticket Test Issue", testutil.Cols{"status": "todo", "project_id": projectID})
 	env.cleanup = append(env.cleanup, func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_release WHERE project_id = $1::uuid`, project.ID)
-		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_version_ticket WHERE version_id IN (SELECT id FROM tk.ticket_version WHERE project_id = $1::uuid)`, project.ID)
-		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_version WHERE project_id = $1::uuid`, project.ID)
-		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_plan_item WHERE plan_id IN (SELECT id FROM tk.ticket_plan WHERE project_id = $1::uuid)`, project.ID)
-		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_plan WHERE project_id = $1::uuid`, project.ID)
-		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_project WHERE id = $1::uuid`, project.ID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_release WHERE project_id = $1::uuid`, projectID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_version_ticket WHERE version_id IN (SELECT id FROM tk.ticket_version WHERE project_id = $1::uuid)`, projectID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_version WHERE project_id = $1::uuid`, projectID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_plan_item WHERE plan_id IN (SELECT id FROM tk.ticket_plan WHERE project_id = $1::uuid)`, projectID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_plan WHERE project_id = $1::uuid`, projectID)
 	})
 	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{Title: "Plan ticket", Type: "feature", Priority: "p2", Source: "product"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.svc.AddTasksFromIssues(ctx, env.owner, ticket.ID, AddTasksInput{ProjectID: project.ID, IssueIDs: []string{env.issueID}}); err != nil {
+	if _, err := env.svc.AddTasksFromIssues(ctx, env.owner, ticket.ID, AddTasksInput{ProjectID: projectID, IssueIDs: []string{issueID}}); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := env.svc.CreatePlan(ctx, env.owner, PlanInput{ProjectID: project.ID, Name: "2026 Q4", PlanType: "quarterly", StartDate: "2026-10-01", EndDate: "2026-12-31"})
+	plan, err := env.svc.CreatePlan(ctx, env.owner, PlanInput{ProjectID: projectID, Name: "2026 Q4", PlanType: "quarterly", StartDate: "2026-10-01", EndDate: "2026-12-31"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +427,7 @@ func TestPlanningVersionReleaseFlow(t *testing.T) {
 	if _, err := env.svc.TransitionPlan(ctx, env.owner, plan.ID, "approved"); err != nil {
 		t.Fatalf("plan transition: %v", err)
 	}
-	version, err := env.svc.CreateVersion(ctx, env.owner, VersionInput{ProjectID: project.ID, VersionNumber: "v1.0.0", Name: "Release 1", StartDate: "2026-12-01", TargetDate: "2026-12-31"})
+	version, err := env.svc.CreateVersion(ctx, env.owner, VersionInput{ProjectID: projectID, VersionNumber: "v1.0.0", Name: "Release 1", StartDate: "2026-12-01", TargetDate: "2026-12-31"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,13 +476,7 @@ func TestViewerCannotSubmitTicket(t *testing.T) {
 func TestFromNewIssueIdempotentAndEventSync(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
-	project, err := env.svc.CreateProject(ctx, env.owner, ProjectInput{Key: "NEW", Name: "New Issues", WorkspaceSlug: mustWorkspaceSlug(t, env.workspaceID)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	env.cleanup = append(env.cleanup, func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_project WHERE id = $1::uuid`, project.ID)
-	})
+	projectID := env.fx.Project(t, "New Issues")
 	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{Title: "New issue ticket", Type: "feature", Priority: "p2", Source: "product"})
 	if err != nil {
 		t.Fatal(err)
@@ -508,7 +486,7 @@ func TestFromNewIssueIdempotentAndEventSync(t *testing.T) {
 	env.svc.issueSvc = issueSvc
 
 	key := "idem-" + uuid.NewString()
-	in := NewIssueTaskInput{ProjectID: project.ID, Title: "Create via ticket", Description: "from-new-issue", Priority: "p1"}
+	in := NewIssueTaskInput{ProjectID: projectID, Title: "Create via ticket", Description: "from-new-issue", Priority: "p1"}
 	task, err := env.svc.AddTaskFromNewIssue(ctx, env.owner, ticket.ID, in, key)
 	if err != nil {
 		t.Fatalf("from-new-issue: %v", err)

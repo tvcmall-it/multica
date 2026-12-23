@@ -57,10 +57,7 @@ func (s *Service) AddTaskFromNewIssue(ctx context.Context, p Principal, ref stri
 	if err := s.mustViewTicket(ctx, p, ticket); err != nil {
 		return Task{}, err
 	}
-	project, err := s.store.GetProject(ctx, in.ProjectID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Task{}, notFound("project_not_found", "project not found")
-	}
+	project, err := s.projectForUser(ctx, s.store, p.UserID, in.ProjectID)
 	if err != nil {
 		return Task{}, err
 	}
@@ -107,7 +104,7 @@ func (s *Service) AddTaskFromNewIssue(ctx context.Context, p Principal, ref stri
 		status := "todo"
 		snap, err = bridge.CreateIssue(ctx, CreateExternalIssueInput{
 			WorkspaceID:  project.WorkspaceID,
-			ProjectID:    project.ExternalProjectID,
+			ProjectID:    project.ID,
 			Title:        strings.TrimSpace(in.Title),
 			Description:  in.Description,
 			Status:       status,
