@@ -226,10 +226,7 @@ export function TicketActionsMenu({
         <DropdownMenuSub onOpenChange={(open) => !open && setAssigneeQuery("")}>
           <DropdownMenuSubTrigger>
             {currentAssignee ? (
-              <InitialAvatar
-                name={currentAssignee}
-                className="size-4 text-[9px]"
-              />
+              <InitialAvatar name={currentAssignee} size="xs" />
             ) : (
               <CircleUser className="size-3.5" />
             )}
@@ -269,7 +266,7 @@ export function TicketActionsMenu({
                   <InitialAvatar
                     name={member.name}
                     avatarUrl={member.avatarUrl}
-                    className="size-5 text-[10px]"
+                    size="sm"
                   />
                   <span className="flex-1 truncate">{member.name}</span>
                   {currentAssignee === member.name && (

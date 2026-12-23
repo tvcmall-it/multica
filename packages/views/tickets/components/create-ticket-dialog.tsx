@@ -341,7 +341,7 @@ export function CreateTicketDialog({
                   >
                     {selectedActor ? (
                       <>
-                        <InitialAvatar name={selectedActor.name} className="size-5 text-micro" />
+                        <InitialAvatar name={selectedActor.name} size="sm" kind="agent" />
                         <span className="text-foreground">{selectedActor.name}</span>
                       </>
                     ) : (
@@ -359,7 +359,7 @@ export function CreateTicketDialog({
                           className="justify-between"
                         >
                           <span className="flex items-center gap-2">
-                            <InitialAvatar name={agent.name} className="size-5 text-micro" />
+                            <InitialAvatar name={agent.name} size="sm" kind="agent" />
                             {agent.name}
                           </span>
                           {agent.id === actorId && <Check />}

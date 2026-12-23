@@ -229,10 +229,8 @@ export function TicketCommentCard({
         <div className="flex items-start gap-2.5">
           <InitialAvatar
             name={message.authorName}
-            className={cn(
-              "size-7 shrink-0",
-              message.author === "support" && "border-brand/20 bg-brand/10 text-brand",
-            )}
+            size="md"
+            className={cn(message.author === "support" && "text-brand")}
           />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -501,7 +499,7 @@ export function TicketCommentCard({
         <div className="border-t border-border/60 px-4 py-2.5 max-md:px-3">
           {replying ? (
             <div className="flex items-start gap-2">
-              <InitialAvatar name={actorName} className="mt-0.5 size-6 shrink-0 text-micro" />
+              <InitialAvatar name={actorName} size="sm" className="mt-0.5 shrink-0" />
               <div className="min-w-0 flex-1">
                 <div className="flex min-h-16 flex-col rounded-md border border-border bg-background px-3 py-2">
                   <ContentEditor
@@ -547,7 +545,7 @@ export function TicketCommentCard({
               onClick={startReply}
               className="flex w-full items-center gap-2 rounded-md py-1 text-left text-caption text-muted-foreground transition-colors hover:text-foreground"
             >
-              <InitialAvatar name={actorName} className="size-5 shrink-0 text-micro" />
+              <InitialAvatar name={actorName} size="sm" className="shrink-0" />
               <span className="flex-1">{t(($) => $.detail.comment_reply_placeholder)}</span>
               <Paperclip className="size-3.5" />
             </button>

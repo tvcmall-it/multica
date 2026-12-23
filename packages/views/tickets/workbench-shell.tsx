@@ -201,7 +201,7 @@ export function TicketWorkbenchShell({
                     className="group relative flex size-12 shrink-0 flex-col items-center justify-center gap-1 rounded-rail-item text-rail-item transition-colors outline-none hover:bg-rail-item-hover hover:text-rail-item-active-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring aria-[current=page]:bg-rail-item-active aria-[current=page]:font-medium aria-[current=page]:text-rail-item-active-foreground"
                   >
                     <Icon className="size-5" />
-                    <span className="max-w-full truncate px-0.5 text-micro leading-[14px]">
+            <span className="max-w-full truncate px-0.5 text-micro">
                       {item.label}
                     </span>
                     {item.badge ? (
@@ -244,13 +244,17 @@ export function TicketWorkbenchShell({
         </div>
       </nav>
 
-      <main className="relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas md:my-2 md:mr-2 md:rounded-page md:shadow-page md:ring-1 md:ring-page-border">
+      <main
+        data-mc="page"
+        className="relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas md:my-2 md:mr-2 md:rounded-page md:shadow-page md:ring-1 md:ring-page-border"
+      >
         <aside
           data-slot="space-panel"
           data-mc="sidebar"
-          className="relative hidden w-[236px] shrink-0 justify-end overflow-hidden border-r border-border md:flex"
+          data-state="expanded"
+          className="relative hidden w-[clamp(200px,var(--sidebar-panel-width,280px),320px)] shrink-0 justify-end overflow-hidden md:flex"
         >
-          <div className="flex h-full w-[236px] shrink-0 flex-col overflow-hidden border-r border-border">
+          <div className="flex h-full w-[clamp(200px,var(--sidebar-panel-width,280px),320px)] shrink-0 flex-col overflow-hidden border-r border-border">
             <PanelHeader title={spaceTitle} as="h1" />
             <PanelBody>
               {active === "dashboard" && (
@@ -456,7 +460,7 @@ export function TicketWorkbenchShell({
                 );
               })}
             </nav>
-            <InitialAvatar name={userName || "?"} className="size-7" />
+            <InitialAvatar name={userName || "?"} size="md" />
           </div>
           {children}
         </div>

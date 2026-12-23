@@ -665,7 +665,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
       <InitialAvatar
         name={activity.actor}
         avatarUrl={member?.avatarUrl}
-        className="size-5 text-micro"
+        size="sm"
       />
     );
   };
@@ -2018,7 +2018,7 @@ function RequirementRow({
       )}
       {rowProperties.assignee && (
         <span className="flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground">
-          <InitialAvatar name={assignee} className="size-5 text-micro" />
+          <InitialAvatar name={assignee} size="sm" />
           <span className="hidden truncate lg:inline">{assignee}</span>
         </span>
       )}

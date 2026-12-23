@@ -85,7 +85,7 @@ export function TicketMemberPicker({
         <InitialAvatar
           name={member.name}
           avatarUrl={member.avatarUrl}
-          className="size-5 text-[10px]"
+          size="sm"
         />
       ),
     }));
@@ -115,9 +115,7 @@ export function TicketMemberPicker({
     <InitialAvatar
       name={displayName}
       avatarUrl={selectedMember?.avatarUrl}
-      className={cn(
-        triggerVariant === "inline" ? "size-4.5 text-micro" : "size-5 text-[10px]",
-      )}
+      size={triggerVariant === "inline" ? "xs" : "sm"}
     />
   );
 

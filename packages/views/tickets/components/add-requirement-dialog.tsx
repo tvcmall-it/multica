@@ -854,7 +854,8 @@ export function AddRequirementDialog({
                           icon: (
                             <InitialAvatar
                               name={agent.name}
-                              className="size-5 text-micro"
+                              kind="agent"
+                              size="sm"
                             />
                           ),
                         })),
@@ -871,7 +872,8 @@ export function AddRequirementDialog({
                           <>
                             <InitialAvatar
                               name={selectedAgent.name}
-                              className="size-5 text-micro"
+                              kind="agent"
+                              size="sm"
                             />
                             <span className="max-w-32 truncate">
                               {selectedAgent.name}

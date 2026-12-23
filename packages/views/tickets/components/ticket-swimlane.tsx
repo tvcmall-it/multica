@@ -55,7 +55,7 @@ export function TicketSwimlaneView({
     lanes = assignees.map((assignee) => ({
       key: assignee,
       label: assignee,
-      icon: <InitialAvatar name={assignee} className="size-4 text-micro" />,
+      icon: <InitialAvatar name={assignee} size="xs" />,
       tickets: visible.filter((ticket) => ticket.assignee === assignee),
     }));
   } else {
@@ -85,7 +85,12 @@ export function TicketSwimlaneView({
             key={lane.key}
             className="rounded-board-column bg-board-column p-2"
           >
-            <header className="mb-2 flex items-center gap-2 px-1.5">
+            <header
+              data-slot={grouping === "status" ? "issue-group-header" : undefined}
+              data-mc={grouping === "status" ? "issue-group-header" : undefined}
+              data-status={grouping === "status" ? lane.key : undefined}
+              className="mb-2 flex items-center gap-2 px-1.5"
+            >
               {lane.icon}
               <span className="truncate text-body font-medium">{lane.label}</span>
               <span className="shrink-0 rounded-full bg-background px-1.5 py-0.5 text-micro font-medium tabular-nums text-muted-foreground">

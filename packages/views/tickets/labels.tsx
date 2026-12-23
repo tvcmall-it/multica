@@ -1,8 +1,11 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
+import { ActorAvatar } from "@multica/ui/components/common/actor-avatar";
+import type { AvatarSize } from "@multica/ui/lib/avatar-size";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
+import { listMembers } from "./permissions-data";
 import type {
   IssueRole,
   IssueStatus,
@@ -463,63 +466,54 @@ export function useTicketLabels() {
   );
 }
 
-const AVATAR_TONES = [
-  "border-brand/20 bg-brand/10 text-brand",
-  "border-info/20 bg-info/10 text-info",
-  "border-success/20 bg-success/10 text-success",
-  "border-warning/25 bg-warning/10 text-warning",
-  "border-chart-2/25 bg-chart-2/10 text-chart-2",
-];
+function avatarInitials(name: string): string {
+  const trimmed = name.trim();
+  if (/^[\u4e00-\u9fff]/.test(trimmed)) return trimmed.slice(0, 1);
+  return trimmed
+    .split(/\s+/)
+    .map((part) => part[0] ?? "")
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+}
 
+/**
+ * Ticket-side alias over Multica's shared ActorAvatar. Member avatars resolve
+ * the Multica user's avatar_url from ticket members (which mirrors
+ * public.user) when not supplied; agents, squads, system and fallback initials
+ * use the same base component as Issues.
+ */
 export function InitialAvatar({
   name,
   avatarUrl,
+  size = "sm",
+  kind = "member",
   className,
 }: {
   name: string;
   avatarUrl?: string;
+  size?: AvatarSize;
+  kind?: "member" | "agent" | "squad" | "system";
   className?: string;
 }) {
-  const [imageFailed, setImageFailed] = useState(false);
-  const trimmed = name.trim();
-  if (avatarUrl && !imageFailed) {
-    return (
-      <img
-        src={avatarUrl}
-        alt=""
-        aria-hidden="true"
-        loading="lazy"
-        referrerPolicy="no-referrer"
-        onError={() => setImageFailed(true)}
-        className={cn(
-          "inline-block size-7 shrink-0 rounded-full border object-cover",
-          className,
-        )}
-      />
-    );
-  }
-  const initials = /^[\u4e00-\u9fff]/.test(trimmed)
-    ? trimmed.slice(0, 1)
-    : trimmed
-        .split(/\s+/)
-        .map((part) => part[0] ?? "")
-        .join("")
-        .slice(0, 2)
-        .toUpperCase();
-  let hash = 0;
-  for (let index = 0; index < trimmed.length; index += 1) {
-    hash = (hash + trimmed.charCodeAt(index)) % AVATAR_TONES.length;
-  }
+  const member = listMembers().find(
+    (item) =>
+      item.name === name ||
+      item.email === name ||
+      item.id === name ||
+      item.userId === name,
+  );
+  const resolvedAvatar = avatarUrl || member?.avatarUrl || "";
   return (
-    <span
-      aria-hidden
-      className={cn(
-        "inline-flex size-7 shrink-0 items-center justify-center rounded-full border text-caption font-medium",
-        AVATAR_TONES[hash],
-        className,
-      )}
-    >
-      {initials || "?"}
-    </span>
+    <ActorAvatar
+      name={name}
+      initials={avatarInitials(name)}
+      avatarUrl={resolvedAvatar || null}
+      isAgent={kind === "agent"}
+      isSquad={kind === "squad"}
+      isSystem={kind === "system"}
+      size={size}
+      className={className}
+    />
   );
 }
