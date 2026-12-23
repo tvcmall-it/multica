@@ -26,13 +26,29 @@ git@github.com:multica-ai/multica.git
 
 | Branch | Responsibility | Policy |
 | --- | --- | --- |
-| `main` | Mirror of `upstream/main` | Do not add business commits |
-| `tvc/main` | Business integration and release base | Merge synchronized upstream changes here |
+| `main` | Protected mirror of `upstream/main` | Do not add business commits |
+| `tvc/main` | Protected business integration and release base | Merge synchronized upstream changes here |
 | `feature/*` | One business change | Keep short-lived and merge into `tvc/main` |
 | `release/*` | Optional stabilization branch | Use only when multiple release lines must be supported |
 
 Keep upstream synchronization commits separate from business feature commits.
 This makes the upstream base, conflict decisions, and release history visible.
+
+## GitHub branch settings
+
+Set `tvc/main` as the default branch for the downstream fork. Protect both
+`main` and `tvc/main` with these rules:
+
+- require pull requests before merging
+- require one approving review
+- dismiss stale approvals after new commits
+- require conversation resolution
+- prevent force pushes and branch deletion
+- enforce the rules for administrators
+
+Keep `main` restricted to official synchronization changes. Use `tvc/main` for
+business review and releases. Do not require a linear history because upstream
+synchronization uses explicit merge commits.
 
 ## Initial setup
 
@@ -73,24 +89,28 @@ git fetch upstream --prune
 git log --left-right --cherry-pick --oneline tvc/main...upstream/main
 ```
 
-Update the fork's clean upstream mirror:
+Create a short-lived synchronization branch so the protected `main` branch is
+updated through review:
 
 ```bash
 git switch main
+git switch -c sync/upstream-main-YYYYMMDD
 git merge --ff-only upstream/main
-git push origin main
+git push -u origin sync/upstream-main-YYYYMMDD
 ```
 
-Integrate the mirror into the business branch:
+Open a pull request from the synchronization branch into `main`. After it is
+merged, update the local mirror and integrate it into the business branch:
 
 ```bash
+git switch main
+git pull --ff-only origin main
 git switch tvc/main
-git merge --no-ff main -m "chore(sync): merge upstream main"
-git push origin tvc/main
+git merge --no-ff main -m "同步：合并官方 main"
 ```
 
-If `origin/main` is protected, push a synchronization branch and open a pull
-request instead of bypassing branch protection.
+Push the result through a pull request from a short-lived branch into
+`tvc/main`. Do not bypass either branch's protection rules.
 
 ## Business development
 
@@ -100,7 +120,10 @@ Start every business feature from the current `tvc/main` branch:
 git switch tvc/main
 git pull --ff-only origin tvc/main
 git switch -c feature/tvc-short-description
+git push -u origin feature/tvc-short-description
 ```
+
+Open a pull request from the feature branch into `tvc/main`.
 
 Prefer new modules, adapters, configuration, feature flags, and existing
 extension points for business-specific behavior. Submit generally useful fixes
@@ -109,14 +132,14 @@ after the upstream fix is available in `upstream/main`.
 
 ## Conflict handling
 
-Resolve synchronization conflicts on `tvc/main`, then record the result in the
-dedicated synchronization commit:
+Resolve synchronization conflicts in a dedicated synchronization branch, then
+record the result and open a pull request into the protected target branch:
 
 ```bash
 git status
 git add <resolved-files>
-git commit
-git push origin tvc/main
+git commit -m "同步：解决官方合并冲突"
+git push -u origin <sync-branch>
 ```
 
 If the merge needs to be reconsidered, stop it without changing either branch:
