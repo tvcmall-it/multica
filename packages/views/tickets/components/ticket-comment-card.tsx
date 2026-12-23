@@ -5,6 +5,11 @@ import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { Card } from "@multica/ui/components/ui/card";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@multica/ui/components/ui/tooltip";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
@@ -35,12 +40,13 @@ import {
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { ticketPaths as paths } from "../routes";
+import { normalizeTicketTime } from "../time";
 import {
   ContentEditor,
   ReadonlyContent,
   type ContentEditorRef,
 } from "../../editor";
-import { useT } from "../../i18n";
+import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { InitialAvatar } from "../labels";
 import {
   addTicketMessage,
@@ -103,6 +109,8 @@ export function TicketCommentCard({
   isReply?: boolean;
 }) {
   const { t } = useT("tickets");
+  const locale = useLocale();
+  const timeAgo = useTimeAgo();
   const [collapsed, setCollapsed] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editValue, setEditValue] = useState(message.body);
@@ -124,11 +132,6 @@ export function TicketCommentCard({
   useEffect(() => {
     if (replying) replyRef.current?.focus();
   }, [replying]);
-
-  const roleLabel =
-    message.author === "support"
-      ? t(($) => $.detail.reply_from_support)
-      : t(($) => $.detail.reply_from_reporter);
 
   const refresh = () => onChanged();
 
@@ -237,10 +240,24 @@ export function TicketCommentCard({
               <span className="shrink-0 text-body font-medium text-foreground">
                 {message.authorName}
               </span>
-              {!collapsed && (
-                <span className="shrink-0 text-label text-muted-foreground">{roleLabel}</span>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span className="shrink-0 cursor-default text-label text-muted-foreground">
+                      {timeAgo(normalizeTicketTime(message.at))}
+                    </span>
+                  }
+                />
+                <TooltipContent side="top">
+                  {new Date(normalizeTicketTime(message.at)).toLocaleString(locale)}
+                </TooltipContent>
+              </Tooltip>
+              {message.pinned && (
+                <span className="inline-flex shrink-0 cursor-default items-center gap-1 text-caption font-medium text-muted-foreground">
+                  <Pin className="h-3 w-3" aria-hidden />
+                  {t(($) => $.detail.comment_pinned)}
+                </span>
               )}
-              <span className="shrink-0 text-label text-muted-foreground">{message.at}</span>
               {message.editedAt && (
                 <span className="shrink-0 text-micro text-faint-foreground">
                   {t(($) => $.detail.comment_edited)}

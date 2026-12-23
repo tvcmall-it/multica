@@ -362,7 +362,8 @@
     "requirements_removed_toast": "Removed {{count}} tasks",
     "requirement_choose_existing_title": "Choose an existing task",
     "requirement_pick_existing": "Choose from existing tasks",
-    "requirement_workspace": "Workspace"
+    "requirement_workspace": "Workspace",
+    "pinned_comments": "Закреплённые комментарии"
   },
   "convert": {
     "title": "Create Multica issue",

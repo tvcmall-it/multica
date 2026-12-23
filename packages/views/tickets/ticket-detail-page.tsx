@@ -50,6 +50,7 @@ import { toast } from "sonner";
 import { useAuthStore } from "@multica/core/auth";
 import { issueRouteRef, paths } from "@multica/core/paths";
 import { ticketPaths } from "./routes";
+import { normalizeTicketTime } from "./time";
 import { AppLink, useNavigation } from "../navigation";
 import {
   AnimatedRightSidebar,
@@ -85,6 +86,7 @@ import { AddRequirementDialog } from "./components/add-requirement-dialog";
 import { CreateTicketDialog } from "./components/create-ticket-dialog";
 import { TicketCommentCard } from "./components/ticket-comment-card";
 import { TicketActionsMenu } from "./components/ticket-actions-menu";
+import { TicketPinnedComments } from "./components/ticket-pinned-comments";
 import { uploadTicketEditorFile } from "./components/ticket-editor-upload";
 import { DateOnlyPicker } from "./components/date-only-picker";
 import { SearchablePicker } from "./components/searchable-picker";
@@ -562,6 +564,17 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
     requirements.length > 0 && selectedRequirementCount === requirements.length;
   const someRequirementsSelected =
     selectedRequirementCount > 0 && !allRequirementsSelected;
+  const pinnedMessages = ticket.messages.filter(
+    (message) => message.pinned && !message.parentId && !message.deletedAt,
+  );
+  const jumpToPinnedMessage = (messageId: string) => {
+    setTimelineFilter("all");
+    window.requestAnimationFrame(() => {
+      document
+        .getElementById(`comment-${messageId}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  };
   const showTimelineFilter = ticket.messages.length > 0 && ticket.activities.length > 0;
   const effectiveTimelineFilter = showTimelineFilter ? timelineFilter : "all";
   const timelineItems = [
@@ -1095,6 +1108,11 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                     </div>
                   </div>
 
+                  <TicketPinnedComments
+                    messages={pinnedMessages}
+                    onJump={jumpToPinnedMessage}
+                  />
+
                   {timelineItems.length === 0 ? (
                     <p className="mt-4 text-body text-muted-foreground">
                       {t(($) => $.detail.conversation_empty)}
@@ -1141,12 +1159,12 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                                   <TooltipTrigger
                                     render={
                                       <span className="ml-auto shrink-0 cursor-default text-caption tabular-nums">
-                                        {timeAgo(item.activity.at)}
+                                        {timeAgo(normalizeTicketTime(item.activity.at))}
                                       </span>
                                     }
                                   />
                                   <TooltipContent side="top">
-                                    {new Date(item.activity.at).toLocaleString(locale)}
+                                    {new Date(normalizeTicketTime(item.activity.at)).toLocaleString(locale)}
                                   </TooltipContent>
                                 </Tooltip>
                               </div>

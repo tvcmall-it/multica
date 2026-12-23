@@ -362,7 +362,8 @@
     "requirements_removed_toast": "已移除 {{count}} 个任务",
     "requirement_choose_existing_title": "选择已有任务",
     "requirement_pick_existing": "从已有任务选择",
-    "requirement_workspace": "工作空间"
+    "requirement_workspace": "工作空间",
+    "pinned_comments": "置顶评论"
   },
   "convert": {
     "title": "创建 Multica 任务",
