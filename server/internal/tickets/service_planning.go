@@ -80,7 +80,7 @@ func (s *Service) validatePlanWrite(ctx context.Context, p Principal, st *Store,
 	if w.StartDate > w.EndDate {
 		return badRequest("invalid_dates", "start_date must be <= end_date")
 	}
-	if _, err := s.projectForUser(ctx, st, p.UserID, w.ProjectID); err != nil {
+	if _, err := s.projectForMember(ctx, st, p, w.ProjectID); err != nil {
 		return err
 	}
 	owner, err := st.GetMemberByID(ctx, w.OwnerMemberID)
@@ -305,7 +305,7 @@ func (s *Service) validateVersionWrite(ctx context.Context, p Principal, st *Sto
 	if w.StartDate > w.TargetDate {
 		return badRequest("invalid_dates", "start_date must be <= target_date")
 	}
-	if _, err := s.projectForUser(ctx, st, p.UserID, w.ProjectID); err != nil {
+	if _, err := s.projectForMember(ctx, st, p, w.ProjectID); err != nil {
 		return err
 	}
 	owner, err := st.GetMemberByID(ctx, w.OwnerMemberID)

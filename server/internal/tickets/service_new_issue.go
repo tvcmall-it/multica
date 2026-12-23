@@ -57,16 +57,9 @@ func (s *Service) AddTaskFromNewIssue(ctx context.Context, p Principal, ref stri
 	if err := s.mustViewTicket(ctx, p, ticket); err != nil {
 		return Task{}, err
 	}
-	project, err := s.projectForUser(ctx, s.store, p.UserID, in.ProjectID)
+	project, err := s.projectForMember(ctx, s.store, p, in.ProjectID)
 	if err != nil {
 		return Task{}, err
-	}
-	ok, err := s.store.UserHasWorkspaceAccess(ctx, p.UserID, project.WorkspaceID)
-	if err != nil {
-		return Task{}, err
-	}
-	if !ok {
-		return Task{}, forbidden("external_workspace_forbidden", "no access to the project's external workspace")
 	}
 	key := strings.TrimSpace(idemKey)
 	if len(key) > 128 {

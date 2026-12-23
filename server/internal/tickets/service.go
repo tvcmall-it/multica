@@ -377,14 +377,14 @@ func (s *Service) validateMemberRefs(ctx context.Context, st *Store, memberID, d
 	return nil
 }
 
-func (s *Service) validateProjectIDs(ctx context.Context, st *Store, userID string, ids []string) error {
+func (s *Service) validateProjectIDs(ctx context.Context, st *Store, ids []string) error {
 	for _, id := range ids {
 		if !looksLikeUUID(id) {
 			return badRequest("invalid_project_id", "invalid project id")
 		}
-		if _, err := st.GetMulticaProject(ctx, userID, id); err != nil {
+		if _, err := st.GetMulticaProject(ctx, id); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return badRequest("project_not_found", "Multica project not found or not visible")
+				return badRequest("project_not_found", "Multica project not found")
 			}
 			return err
 		}
@@ -392,15 +392,33 @@ func (s *Service) validateProjectIDs(ctx context.Context, st *Store, userID stri
 	return nil
 }
 
-func (s *Service) projectForUser(ctx context.Context, st *Store, userID, projectID string) (Project, error) {
+func (s *Service) memberCanSeeProject(p Principal, projectID string) bool {
+	if p.Member.Role == RoleOwner || p.Member.Role == RoleAdmin {
+		return true
+	}
+	for _, id := range p.Member.ProjectIDs {
+		if id == projectID {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) projectForMember(ctx context.Context, st *Store, p Principal, projectID string) (Project, error) {
 	if !looksLikeUUID(projectID) {
 		return Project{}, badRequest("invalid_project_id", "invalid project id")
 	}
-	project, err := st.GetMulticaProject(ctx, userID, projectID)
+	project, err := st.GetMulticaProject(ctx, projectID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Project{}, badRequest("project_not_found", "Multica project not found or not visible")
+		return Project{}, badRequest("project_not_found", "Multica project not found")
 	}
-	return project, err
+	if err != nil {
+		return Project{}, err
+	}
+	if !s.memberCanSeeProject(p, project.ID) {
+		return Project{}, badRequest("project_not_found", "Multica project is not assigned to this member")
+	}
+	return project, nil
 }
 
 func (s *Service) CreateMember(ctx context.Context, p Principal, in MemberInput) (Member, error) {
@@ -442,7 +460,7 @@ func (s *Service) CreateMember(ctx context.Context, p Principal, in MemberInput)
 		if err := s.validateMemberRefs(ctx, st, "", in.DepartmentID, in.ManagerMemberID); err != nil {
 			return err
 		}
-		if err := s.validateProjectIDs(ctx, st, p.UserID, in.ProjectIDs); err != nil {
+		if err := s.validateProjectIDs(ctx, st, in.ProjectIDs); err != nil {
 			return err
 		}
 		m, err := st.CreateMember(ctx, user.ID, in.Role, in.DepartmentID, in.ManagerMemberID)
@@ -513,7 +531,7 @@ func (s *Service) UpdateMember(ctx context.Context, p Principal, id string, in M
 			return err
 		}
 		if in.ProjectIDs != nil {
-			if err := s.validateProjectIDs(ctx, st, p.UserID, *in.ProjectIDs); err != nil {
+			if err := s.validateProjectIDs(ctx, st, *in.ProjectIDs); err != nil {
 				return err
 			}
 		}
@@ -600,7 +618,7 @@ func (s *Service) SetPermission(ctx context.Context, p Principal, in PermissionU
 	}
 	err := s.withTx(ctx, func(st *Store) error {
 		if in.ProjectID != "" {
-			if _, err := s.projectForUser(ctx, st, p.UserID, in.ProjectID); err != nil {
+			if _, err := s.projectForMember(ctx, st, p, in.ProjectID); err != nil {
 				return err
 			}
 			global, err := st.GetGlobalPermission(ctx, in.Role, in.Permission)
@@ -653,7 +671,10 @@ func (s *Service) ResetPermissions(ctx context.Context, p Principal, projectID s
 // are Multica project UUIDs.
 
 func (s *Service) ListProjects(ctx context.Context, p Principal) ([]Project, error) {
-	return s.store.ListMulticaProjects(ctx, p.UserID, false)
+	if p.Member.Role == RoleOwner || p.Member.Role == RoleAdmin {
+		return s.store.ListMulticaProjects(ctx, false)
+	}
+	return s.store.ListMemberMulticaProjects(ctx, p.Member.ID)
 }
 
 // Ticket operations.
@@ -1234,16 +1255,9 @@ func (s *Service) AddTasksFromIssues(ctx context.Context, p Principal, ref strin
 	if err := s.mustViewTicket(ctx, p, t); err != nil {
 		return nil, err
 	}
-	project, err := s.projectForUser(ctx, s.store, p.UserID, in.ProjectID)
+	project, err := s.projectForMember(ctx, s.store, p, in.ProjectID)
 	if err != nil {
 		return nil, err
-	}
-	hasAccess, err := s.store.UserHasWorkspaceAccess(ctx, p.UserID, project.WorkspaceID)
-	if err != nil {
-		return nil, err
-	}
-	if !hasAccess {
-		return nil, forbidden("external_workspace_forbidden", "no access to the project's external workspace")
 	}
 	created := make([]Task, 0, len(in.IssueIDs))
 	err = s.withTx(ctx, func(st *Store) error {

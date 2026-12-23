@@ -213,6 +213,25 @@ func TestDepartmentMemberProjectAndPermissionFlow(t *testing.T) {
 	if _, err := env.svc.CreateMember(ctx, env.owner, MemberInput{Email: email2, Role: RoleProduct, DepartmentID: dept.ID, ProjectIDs: []string{projectID}}); err != nil {
 		t.Fatalf("create member: %v", err)
 	}
+	projectID2 := env.fx.Project(t, "Unassigned Project")
+	_ = projectID2
+	ownerProjects, err := env.svc.ListProjects(ctx, env.owner)
+	if err != nil || len(ownerProjects) < 2 {
+		t.Fatalf("owner should see all projects: err=%v count=%d", err, len(ownerProjects))
+	}
+	// user2 is intentionally NOT a Multica workspace member; ticket permission
+	// project bindings alone control what this member sees.
+	user2Principal, err := env.svc.Authenticate(ctx, user2)
+	if err != nil {
+		t.Fatalf("authenticate user2: %v", err)
+	}
+	memberProjects, err := env.svc.ListProjects(ctx, user2Principal)
+	if err != nil {
+		t.Fatalf("list member projects: %v", err)
+	}
+	if len(memberProjects) != 1 || memberProjects[0].ID != projectID {
+		t.Fatalf("non-owner should only see configured project %s, got %+v", projectID, memberProjects)
+	}
 	// Cleanup second member by user id after fixture user cleanup.
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member_project WHERE member_id IN (SELECT id FROM tk.ticket_member WHERE user_id=$1::uuid)`, user2)

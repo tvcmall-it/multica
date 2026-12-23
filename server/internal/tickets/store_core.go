@@ -383,9 +383,10 @@ func (s *Store) InsertAdminAudit(ctx context.Context, actor Principal, entry Aud
 	return err
 }
 
-// Projects are Multica core projects (public.project), not a ticket-owned
-// table. The ticket API aggregates projects across every workspace the user
-// belongs to and enforces the same visibility rules as Multica.
+// Projects are Multica core projects (public.project). Ticket visibility is
+// controlled by the ticket permission model, not by Multica workspace
+// membership: owner/admin see every project; all other ticket roles see only
+// projects configured for them in tk.ticket_member_project.
 const multicaProjectSelect = `
 SELECT row_to_json(t) FROM (
     SELECT p.id::text AS id,
@@ -409,27 +410,11 @@ SELECT row_to_json(t) FROM (
            (SELECT count(DISTINCT tt.ticket_id) FROM tk.ticket_task tt WHERE tt.ticket_project_id = p.id) AS ticket_count
     FROM public.project p
     JOIN public.workspace w ON w.id = p.workspace_id
-    JOIN public.member m ON m.workspace_id = p.workspace_id
     LEFT JOIN public."user" lead ON p.lead_type = 'member' AND lead.id = p.lead_id
     LEFT JOIN public.agent ag ON p.lead_type = 'agent' AND ag.id = p.lead_id
     LEFT JOIN tk.ticket_member tm ON tm.user_id = p.lead_id AND p.lead_type = 'member'
-    WHERE m.user_id = $1::uuid
-      AND m.role IN ('owner', 'admin', 'member', 'guest')
-      AND ($2::boolean OR p.archived_at IS NULL)
-      AND (
-          (m.role = 'guest' AND EXISTS (
-              SELECT 1 FROM public.project_member pm
-              WHERE pm.project_id = p.id AND pm.workspace_id = p.workspace_id AND pm.user_id = $1::uuid
-          ))
-          OR
-          (m.role <> 'guest' AND (
-              COALESCE(p.visibility, 'workspace') <> 'private'
-              OR EXISTS (
-                  SELECT 1 FROM public.project_member pm
-                  WHERE pm.project_id = p.id AND pm.workspace_id = p.workspace_id AND pm.user_id = $1::uuid
-              )
-          ))
-      )
+    WHERE ($1::boolean OR p.archived_at IS NULL)
+      %s
 ) t`
 
 func makeMulticaProjectKey(id string) string {
@@ -440,14 +425,18 @@ func makeMulticaProjectKey(id string) string {
 	return "P" + clean
 }
 
-func (s *Store) listMulticaProjects(ctx context.Context, userID, projectID string, includeArchived bool) ([]Project, error) {
-	query := multicaProjectSelect
-	args := []any{userID, includeArchived}
+func (s *Store) listMulticaProjects(ctx context.Context, includeArchived bool, memberID, projectID string) ([]Project, error) {
+	filter := ""
+	args := []any{includeArchived}
+	if memberID != "" {
+		filter += " AND EXISTS (SELECT 1 FROM tk.ticket_member_project mp WHERE mp.project_id = p.id AND mp.member_id = $2::uuid)"
+		args = append(args, memberID)
+	}
 	if projectID != "" {
-		query += " WHERE t.id = $3"
+		filter += fmt.Sprintf(" AND p.id = $%d::uuid", len(args)+1)
 		args = append(args, projectID)
 	}
-	query += " ORDER BY t.created_at DESC, t.id ASC"
+	query := fmt.Sprintf(multicaProjectSelect, filter) + " ORDER BY t.created_at DESC, t.id ASC"
 	var out []Project
 	if err := s.listJSON(ctx, &out, query, args...); err != nil {
 		return nil, err
@@ -458,12 +447,16 @@ func (s *Store) listMulticaProjects(ctx context.Context, userID, projectID strin
 	return out, nil
 }
 
-func (s *Store) ListMulticaProjects(ctx context.Context, userID string, includeArchived bool) ([]Project, error) {
-	return s.listMulticaProjects(ctx, userID, "", includeArchived)
+func (s *Store) ListMulticaProjects(ctx context.Context, includeArchived bool) ([]Project, error) {
+	return s.listMulticaProjects(ctx, includeArchived, "", "")
 }
 
-func (s *Store) GetMulticaProject(ctx context.Context, userID, projectID string) (Project, error) {
-	projects, err := s.listMulticaProjects(ctx, userID, projectID, false)
+func (s *Store) ListMemberMulticaProjects(ctx context.Context, memberID string) ([]Project, error) {
+	return s.listMulticaProjects(ctx, false, memberID, "")
+}
+
+func (s *Store) GetMulticaProject(ctx context.Context, projectID string) (Project, error) {
+	projects, err := s.listMulticaProjects(ctx, false, "", projectID)
 	if err != nil {
 		return Project{}, err
 	}
