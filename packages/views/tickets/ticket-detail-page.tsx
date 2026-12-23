@@ -98,9 +98,10 @@ import { uploadTicketEditorFile } from "./components/ticket-editor-upload";
 import { DateOnlyPicker } from "./components/date-only-picker";
 import { SearchablePicker } from "./components/searchable-picker";
 import {
-  ASSIGNABLE_MEMBER_ROLES,
-  TicketMemberPicker,
-} from "./components/ticket-member-picker";
+  assigneeValueFromTicket,
+  TicketAssigneePicker,
+  type TicketAssigneeValue,
+} from "./components/ticket-assignee-picker";
 import {
   TicketSidebarSettings,
   useTicketSidebarSections,
@@ -361,17 +362,29 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
     syncTicket();
   };
 
-  const changeTicketAssignee = (assigneeValue: string) => {
+  const changeTicketAssignee = (next: TicketAssigneeValue) => {
     if (!ticket) return;
-    const nextAssignee = assigneeValue || "未分配";
-    if (nextAssignee === ticket.assignee) return;
-    updateTicket(ticket.id, { assignee: nextAssignee });
+    const nextAssignee = next.type === "none" ? "未分配" : next.name;
+    const nextAgentId = next.type === "agent" ? next.id : undefined;
+    if (
+      nextAssignee === ticket.assignee &&
+      (ticket.assigneeType ?? "none") === next.type &&
+      (ticket.assigneeAgentId ?? "") === (nextAgentId ?? "")
+    ) {
+      return;
+    }
+    updateTicket(ticket.id, {
+      assignee: nextAssignee,
+      assigneeType: next.type,
+      assigneeAgentId: nextAgentId,
+      assigneeMemberId: next.type === "member" ? next.id : undefined,
+    });
     appendTicketEvent(ticket.id, {
       actor: actorName,
       action: "field_changed",
       meta: {
         fields: ["assignee"],
-        values: { assignee: nextAssignee === "未分配" ? "" : nextAssignee },
+        values: { assignee: next.type === "none" ? "" : nextAssignee },
       },
     });
     syncTicket();
@@ -1386,16 +1399,9 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                       />
                     </PropRow>
                     <PropRow label={t(($) => $.common.assignee)}>
-                      <TicketMemberPicker
-                        value={
-                          ticket.assignee &&
-                          ticket.assignee !== "未分配" &&
-                          ticket.assignee !== "待分配"
-                            ? ticket.assignee
-                            : ""
-                        }
+                      <TicketAssigneePicker
+                        value={assigneeValueFromTicket(ticket)}
                         onChange={changeTicketAssignee}
-                        allowedRoles={ASSIGNABLE_MEMBER_ROLES}
                         allowUnassigned
                         placeholder={t(($) => $.common.unassigned)}
                         searchPlaceholder={t(($) => $.detail.search_assignee)}

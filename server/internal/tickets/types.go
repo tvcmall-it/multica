@@ -254,6 +254,7 @@ type Ticket struct {
 	ActualLaunchedAt              string             `json:"actual_launched_at,omitempty"`
 	AssigneeType                  string             `json:"assignee_type"`
 	AssigneeMemberID              string             `json:"assignee_member_id,omitempty"`
+	AssigneeAgentID               string             `json:"assignee_agent_id,omitempty"`
 	AssigneeExternalWorkspaceSlug string             `json:"assignee_external_workspace_slug,omitempty"`
 	AssigneeExternalID            string             `json:"assignee_external_id,omitempty"`
 	AssigneeName                  string             `json:"assignee_name"`

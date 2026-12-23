@@ -256,6 +256,9 @@ export interface Ticket {
   acceptanceFeedback: string;
   actualLaunchedAt?: string;
   assignee: string;
+  assigneeType?: "member" | "agent" | "squad" | "none";
+  assigneeAgentId?: string;
+  assigneeMemberId?: string;
   reporterId?: string;
   reporterName: string;
   reporterEmail?: string;

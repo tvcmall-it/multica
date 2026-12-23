@@ -403,6 +403,40 @@ describe("ticket workbench pages", () => {
 });
 
 describe("ticket create dialog", () => {
+  it("offers configured agents in the create-ticket assignee picker", () => {
+    replaceTicketAgentSettings({
+      workspaceId: "ws-1",
+      workspaceName: "tvc_v0",
+      allowlist: ["agent-1"],
+      actorUserId: "user-1",
+      canManage: true,
+      workspaces: [{ id: "ws-1", name: "tvc_v0", slug: "tvc-v0" }],
+      members: [],
+      agents: [{ id: "agent-1", name: "需求澄清专家" }],
+    });
+    try {
+      renderPage(<TicketsWorkbenchPage />, "/tickets");
+      fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
+      const dialog = screen.getByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: /Assignee.*Unassigned/ }));
+      expect(screen.getByRole("menuitem", { name: /需求澄清专家/ })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("menuitem", { name: /需求澄清专家/ }));
+      expect(
+        within(dialog).getByRole("button", { name: /Assignee.*需求澄清专家/ }),
+      ).toBeInTheDocument();
+    } finally {
+      replaceTicketAgentSettings({
+        workspaceId: "",
+        allowlist: [],
+        actorUserId: "",
+        canManage: false,
+        workspaces: [],
+        members: [],
+        agents: [],
+      });
+    }
+  });
+
   it("defaults to the business source and offers other sources", () => {
     renderPage(<TicketsWorkbenchPage />, "/tickets");
     fireEvent.click(screen.getByRole("button", { name: "New ticket" }));

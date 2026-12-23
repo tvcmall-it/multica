@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -693,6 +695,7 @@ type CreateTicketInput struct {
 	IsCore                    bool   `json:"is_core"`
 	AssigneeType              string `json:"assignee_type"`
 	AssigneeMemberID          string `json:"assignee_member_id"`
+	AssigneeAgentID           string `json:"assignee_agent_id"`
 	AssigneeExternalWorkspace string `json:"assignee_external_workspace_slug"`
 	AssigneeExternalID        string `json:"assignee_external_id"`
 	DueDate                   string `json:"due_date"`
@@ -713,6 +716,7 @@ type UpdateTicketInput struct {
 	ActualLaunchedAt          *string `json:"actual_launched_at"`
 	AssigneeType              *string `json:"assignee_type"`
 	AssigneeMemberID          *string `json:"assignee_member_id"`
+	AssigneeAgentID           *string `json:"assignee_agent_id"`
 	AssigneeExternalWorkspace *string `json:"assignee_external_workspace_slug"`
 	AssigneeExternalID        *string `json:"assignee_external_id"`
 	DueDate                   *string `json:"due_date"`
@@ -770,16 +774,26 @@ func (s *Service) CreateTicket(ctx context.Context, p Principal, in CreateTicket
 	if !contains(assigneeTypes, in.AssigneeType) {
 		return Ticket{}, badRequest("invalid_assignee_type", "invalid assignee type")
 	}
-	if in.AssigneeType == "none" {
+	switch in.AssigneeType {
+	case "none":
 		in.AssigneeMemberID = ""
-	} else if in.AssigneeType == "member" {
+		in.AssigneeAgentID = ""
+		in.AssigneeExternalWorkspace = ""
+		in.AssigneeExternalID = ""
+	case "member":
+		in.AssigneeAgentID = ""
 		if in.AssigneeMemberID == "" || !looksLikeUUID(in.AssigneeMemberID) {
 			return Ticket{}, badRequest("invalid_assignee", "member assignee is required")
+		}
+	case "agent":
+		in.AssigneeMemberID = ""
+		if in.AssigneeAgentID == "" || !looksLikeUUID(in.AssigneeAgentID) {
+			return Ticket{}, badRequest("invalid_assignee", "agent assignee is required")
 		}
 	}
 	var out Ticket
 	err := s.withTx(ctx, func(st *Store) error {
-		assigneeName, err := s.resolveAssigneeName(ctx, st, in.AssigneeType, in.AssigneeMemberID, in.AssigneeExternalWorkspace, in.AssigneeExternalID)
+		assigneeName, err := s.resolveAssigneeName(ctx, st, in.AssigneeType, in.AssigneeMemberID, in.AssigneeAgentID, in.AssigneeExternalWorkspace, in.AssigneeExternalID)
 		if err != nil {
 			return err
 		}
@@ -805,7 +819,7 @@ func (s *Service) CreateTicket(ctx context.Context, p Principal, in CreateTicket
 		w := TicketWrite{
 			Title: in.Title, Description: in.Description, Type: in.Type, Priority: in.Priority, Source: in.Source,
 			BusinessImpact: in.BusinessImpact, ExpectedOutcome: in.ExpectedOutcome, IsCore: in.IsCore,
-			AssigneeType: in.AssigneeType, AssigneeMemberID: in.AssigneeMemberID,
+			AssigneeType: in.AssigneeType, AssigneeMemberID: in.AssigneeMemberID, AssigneeAgentID: in.AssigneeAgentID,
 			AssigneeExternalWorkspaceSlug: in.AssigneeExternalWorkspace, AssigneeExternalID: in.AssigneeExternalID,
 			AssigneeName: assigneeName, ReporterMemberID: p.Member.ID, ReporterName: p.Member.Name,
 			ReporterEmail: p.Member.Email, DueDate: in.DueDate, EstimatedPoints: in.EstimatedPoints,
@@ -836,10 +850,35 @@ func (s *Service) CreateTicket(ctx context.Context, p Principal, in CreateTicket
 		out = t
 		return nil
 	})
+	if err == nil {
+		s.triggerAssignedAgent(p, out, true)
+	}
 	return out, err
 }
 
-func (s *Service) resolveAssigneeName(ctx context.Context, st *Store, assigneeType, memberID, extWorkspace, extID string) (string, error) {
+// triggerAssignedAgent starts the ticket discussion when a ticket is assigned
+// to an agent. It is best-effort and asynchronous so ticket creation/update
+// never fails because the agent runtime or chat queue is unavailable.
+func (s *Service) triggerAssignedAgent(p Principal, t Ticket, changed bool) {
+	if !changed || s.taskSvc == nil || t.AssigneeType != "agent" || t.AssigneeAgentID == "" {
+		return
+	}
+	ticketID := t.ID
+	agentID := t.AssigneeAgentID
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if _, err := s.PostDiscussionMessage(ctx, p, ticketID, DiscussionPostInput{
+			Body:    "请查看这张工单并开始处理。",
+			AgentID: agentID,
+		}); err != nil {
+			slog.Warn("ticket assigned-agent discussion trigger failed",
+				"ticket_id", ticketID, "agent_id", agentID, "error", err)
+		}
+	}()
+}
+
+func (s *Service) resolveAssigneeName(ctx context.Context, st *Store, assigneeType, memberID, agentID, extWorkspace, extID string) (string, error) {
 	switch assigneeType {
 	case "member":
 		m, err := st.GetMemberByID(ctx, memberID)
@@ -853,7 +892,32 @@ func (s *Service) resolveAssigneeName(ctx context.Context, st *Store, assigneeTy
 			return "", badRequest("invalid_assignee", "assignee member is suspended")
 		}
 		return m.Name, nil
-	case "agent", "squad":
+	case "agent":
+		settings, err := s.loadAgentSettingsRecord(ctx)
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(settings.WorkspaceID) == "" {
+			return "", badRequest("agent_not_configured", "ticket agent workspace is not configured")
+		}
+		if len(settings.Allowlist) > 0 && !contains(settings.Allowlist, agentID) {
+			return "", badRequest("invalid_assignee", "agent is not allowed for tickets")
+		}
+		agent, err := s.queries.GetAgent(ctx, util.MustParseUUID(agentID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", badRequest("invalid_assignee", "assignee agent not found")
+		}
+		if err != nil {
+			return "", err
+		}
+		if uuidOrEmpty(agent.WorkspaceID) != settings.WorkspaceID {
+			return "", badRequest("invalid_assignee", "assignee agent does not belong to the configured workspace")
+		}
+		if agent.ArchivedAt.Valid {
+			return "", badRequest("invalid_assignee", "assignee agent is archived")
+		}
+		return agent.Name, nil
+	case "squad":
 		if strings.TrimSpace(extWorkspace) == "" {
 			return "", badRequest("invalid_assignee", "external workspace is required")
 		}
@@ -995,6 +1059,7 @@ func (s *Service) UpdateTicket(ctx context.Context, p Principal, ref string, in 
 	tasks, _ := s.store.ListTasks(ctx, out.ID)
 	out.Tasks = tasks
 	out.AvailableTransitions = availableTransitions(out.Status, out.ActualLaunchedAt, out.AcceptanceFeedback)
+	s.triggerAssignedAgent(p, out, out.AssigneeType == "agent" && (existing.AssigneeType != "agent" || existing.AssigneeAgentID != out.AssigneeAgentID))
 	return out, nil
 }
 
@@ -1013,7 +1078,7 @@ func (s *Service) prepareTicketUpdate(ctx context.Context, p Principal, ref stri
 		Title: t.Title, Description: t.Description, Type: t.Type, Priority: t.Priority, Source: t.Source,
 		BusinessImpact: t.BusinessImpact, ExpectedOutcome: t.ExpectedOutcome, IsCore: t.IsCore,
 		AcceptanceFeedback: t.AcceptanceFeedback, ActualLaunchedAt: t.ActualLaunchedAt,
-		AssigneeType: t.AssigneeType, AssigneeMemberID: t.AssigneeMemberID,
+		AssigneeType: t.AssigneeType, AssigneeMemberID: t.AssigneeMemberID, AssigneeAgentID: t.AssigneeAgentID,
 		AssigneeExternalWorkspaceSlug: t.AssigneeExternalWorkspaceSlug, AssigneeExternalID: t.AssigneeExternalID,
 		AssigneeName: t.AssigneeName, ReporterMemberID: t.ReporterMemberID, ReporterName: t.ReporterName,
 		ReporterEmail: t.ReporterEmail, DueDate: t.DueDate, EstimatedPoints: t.EstimatedPoints,
@@ -1076,6 +1141,11 @@ func (s *Service) prepareTicketUpdate(ctx context.Context, p Principal, ref stri
 		changed = append(changed, "assignee_member_id")
 		assigneeChanged = true
 	}
+	if in.AssigneeAgentID != nil {
+		w.AssigneeAgentID = *in.AssigneeAgentID
+		changed = append(changed, "assignee_agent_id")
+		assigneeChanged = true
+	}
 	if in.AssigneeExternalWorkspace != nil {
 		w.AssigneeExternalWorkspaceSlug = *in.AssigneeExternalWorkspace
 		changed = append(changed, "assignee_external_workspace_slug")
@@ -1089,6 +1159,24 @@ func (s *Service) prepareTicketUpdate(ctx context.Context, p Principal, ref stri
 	if !contains(assigneeTypes, w.AssigneeType) || !contains(typeValues, w.Type) || !contains(priorityValues, w.Priority) || !contains(sourceValues, w.Source) {
 		return TicketWrite{}, Ticket{}, nil, nil, badRequest("invalid_ticket_enum", "invalid ticket enum value")
 	}
+	switch w.AssigneeType {
+	case "none":
+		w.AssigneeMemberID = ""
+		w.AssigneeAgentID = ""
+		w.AssigneeExternalWorkspaceSlug = ""
+		w.AssigneeExternalID = ""
+		w.AssigneeName = ""
+	case "member":
+		w.AssigneeAgentID = ""
+		if w.AssigneeMemberID == "" || !looksLikeUUID(w.AssigneeMemberID) {
+			return TicketWrite{}, Ticket{}, nil, nil, badRequest("invalid_assignee", "member assignee is required")
+		}
+	case "agent":
+		w.AssigneeMemberID = ""
+		if w.AssigneeAgentID == "" || !looksLikeUUID(w.AssigneeAgentID) {
+			return TicketWrite{}, Ticket{}, nil, nil, badRequest("invalid_assignee", "agent assignee is required")
+		}
+	}
 	if (in.Type != nil || in.Source != nil) && !ticketTypeAllowedForSource(w.Source, w.Type) {
 		return TicketWrite{}, Ticket{}, nil, nil, badRequest("invalid_type_for_source", "ticket type is not allowed for this source")
 	}
@@ -1101,8 +1189,8 @@ func (s *Service) prepareTicketUpdate(ctx context.Context, p Principal, ref stri
 	if err := validateDate(w.ActualLaunchedAt); err != nil {
 		return TicketWrite{}, Ticket{}, nil, nil, badRequest("invalid_launch_date", err.Error())
 	}
-	if w.AssigneeType == "member" {
-		name, err := s.resolveAssigneeName(ctx, s.store, w.AssigneeType, w.AssigneeMemberID, w.AssigneeExternalWorkspaceSlug, w.AssigneeExternalID)
+	if w.AssigneeType == "member" || w.AssigneeType == "agent" {
+		name, err := s.resolveAssigneeName(ctx, s.store, w.AssigneeType, w.AssigneeMemberID, w.AssigneeAgentID, w.AssigneeExternalWorkspaceSlug, w.AssigneeExternalID)
 		if err != nil {
 			return TicketWrite{}, Ticket{}, nil, nil, err
 		}

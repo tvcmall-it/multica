@@ -179,6 +179,7 @@ export interface TicketDTO {
   actual_launched_at?: string;
   assignee_type: string;
   assignee_member_id?: string;
+  assignee_agent_id?: string;
   assignee_name: string;
   reporter_member_id?: string;
   reporter_name: string;
@@ -308,6 +309,7 @@ export interface CreateTicketPayload {
   is_core?: boolean;
   assignee_type?: string;
   assignee_member_id?: string;
+  assignee_agent_id?: string;
   due_date?: string;
   estimated_points?: number;
   related_ticket_id?: string;

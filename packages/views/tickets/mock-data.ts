@@ -2683,6 +2683,9 @@ export interface CreateTicketInput {
   businessImpact?: string;
   expectedOutcome?: string;
   assignee?: string;
+  assigneeType?: "member" | "agent" | "squad" | "none";
+  assigneeAgentId?: string;
+  assigneeMemberId?: string;
   dueDate?: string;
   estimatedPoints?: number;
   attachments?: { name: string; size: string }[];
@@ -2713,6 +2716,9 @@ export function addTicket(input: CreateTicketInput): Ticket {
     businessImpact: input.businessImpact?.trim() ?? "",
     expectedOutcome: input.expectedOutcome?.trim() ?? "",
     assignee: input.assignee ?? "未分配",
+    assigneeType: input.assigneeType ?? "none",
+    assigneeAgentId: input.assigneeAgentId,
+    assigneeMemberId: input.assigneeMemberId,
     reporterName: input.reporterName || "匿名提报人",
     reporterEmail: input.reporterEmail,
     dueDate: input.dueDate ?? "2026-12-31",

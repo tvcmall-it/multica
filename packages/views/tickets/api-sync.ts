@@ -308,6 +308,13 @@ function mapTicket(
     issues.push(requirement.linkedIssues[0]!);
   }
   const assigneeName = dto.assignee_name || memberName(membersById, dto.assignee_member_id) || "未分配";
+  const assigneeType =
+    dto.assignee_type === "agent" ||
+    dto.assignee_type === "member" ||
+    dto.assignee_type === "squad" ||
+    dto.assignee_type === "none"
+      ? dto.assignee_type
+      : undefined;
   const subscriberDtos = detail.subscribers ?? dto.subscribers ?? [];
   const subscribers = subscriberDtos.map((subscriber) => ({
     id: subscriber.member_id,
@@ -336,6 +343,9 @@ function mapTicket(
     acceptanceFeedback: dto.acceptance_feedback,
     actualLaunchedAt: dto.actual_launched_at || undefined,
     assignee: assigneeName,
+    assigneeType,
+    assigneeAgentId: detail.assignee_agent_id || dto.assignee_agent_id || undefined,
+    assigneeMemberId: detail.assignee_member_id || dto.assignee_member_id || undefined,
     reporterId: dto.reporter_member_id || undefined,
     reporterName: dto.reporter_name || "成员",
     reporterEmail: dto.reporter_email || undefined,
@@ -523,12 +533,19 @@ export function registerTicketSyncHandlers(): void {
       };
       if (input.dueDate) body.due_date = input.dueDate;
       if (input.relatedTicketId) body.related_ticket_id = input.relatedTicketId;
-      const assigneeMember = input.assignee
-        ? listMembers().find((member) => member.name === input.assignee)
-        : undefined;
-      if (assigneeMember) {
-        body.assignee_type = "member";
-        body.assignee_member_id = assigneeMember.id;
+      if (input.assigneeType === "agent" && input.assigneeAgentId) {
+        body.assignee_type = "agent";
+        body.assignee_agent_id = input.assigneeAgentId;
+      } else if (input.assigneeType !== "none" && input.assignee) {
+        const assigneeMember = listMembers().find(
+          (member) =>
+            member.id === input.assigneeMemberId ||
+            member.name === input.assignee,
+        );
+        if (assigneeMember) {
+          body.assignee_type = "member";
+          body.assignee_member_id = assigneeMember.id;
+        }
       }
       const idem = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : undefined;
       void ticketApi.createTicket(body as never, idem).then((created) => {
@@ -570,13 +587,36 @@ export function registerTicketSyncHandlers(): void {
       for (const [key, wire] of map) {
         if (key in patch) body[wire] = patch[key];
       }
-      if ("assignee" in patch) {
-        const assigneeName = patch.assignee ?? "";
-        const member = listMembers().find((item) => item.name === assigneeName);
-        if (member) {
-          body.assignee_type = "member";
-          body.assignee_member_id = member.id;
-        } else if (!assigneeName || assigneeName === "未分配" || assigneeName === "待分配") {
+      if (
+        "assignee" in patch ||
+        "assigneeType" in patch ||
+        "assigneeAgentId" in patch ||
+        "assigneeMemberId" in patch
+      ) {
+        const assigneeName = ticket.assignee ?? "";
+        const unassigned =
+          ticket.assigneeType === "none" ||
+          !assigneeName ||
+          assigneeName === "未分配" ||
+          assigneeName === "待分配";
+        if (ticket.assigneeType === "agent" && ticket.assigneeAgentId) {
+          body.assignee_type = "agent";
+          body.assignee_agent_id = ticket.assigneeAgentId;
+        } else if (ticket.assigneeType === "agent") {
+          body.assignee_type = "none";
+        } else if (!unassigned) {
+          const member = listMembers().find(
+            (item) =>
+              (ticket.assigneeMemberId && item.id === ticket.assigneeMemberId) ||
+              item.name === assigneeName,
+          );
+          if (member) {
+            body.assignee_type = "member";
+            body.assignee_member_id = member.id;
+          } else if (ticket.assigneeType === "none") {
+            body.assignee_type = "none";
+          }
+        } else {
           body.assignee_type = "none";
         }
       }

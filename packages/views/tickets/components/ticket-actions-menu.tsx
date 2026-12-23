@@ -46,7 +46,9 @@ import {
   listMembers,
   type PermissionRole,
 } from "../permissions-data";
+import { getTicketAgentSettings } from "../mock-data";
 import { ASSIGNABLE_MEMBER_ROLES } from "./ticket-member-picker";
+import type { TicketAssigneeValue } from "./ticket-assignee-picker";
 import type { Ticket, TicketPriority, TicketStatus } from "../types";
 
 const STATUS_ORDER: TicketStatus[] = [
@@ -95,7 +97,7 @@ export function TicketActionsMenu({
   onAddTask: () => void;
   onStatusChange: (status: TicketStatus) => void;
   onPriorityChange: (priority: TicketPriority) => void;
-  onAssigneeChange: (assignee: string) => void;
+  onAssigneeChange: (assignee: TicketAssigneeValue) => void;
   onDueDateChange: (dueDate: string) => void;
   onLocateSidebar: () => void;
   onViewTasks: () => void;
@@ -139,11 +141,16 @@ export function TicketActionsMenu({
       : `${window.location.origin}${ticketPaths.ticketDetail(ticket.ticketNumber || ticket.id)}`;
   const titleAsLink = `[${ticket.ticketNumber} ${ticket.title}](${ticketUrl})`;
   const currentAssignee = normalizeUnassigned(ticket.assignee);
+  const assigneeAgentId =
+    ticket.assigneeType === "agent" ? ticket.assigneeAgentId : undefined;
+  const assigneeQueryNeedle = assigneeQuery.trim().toLowerCase();
+  const agentOptions = getTicketAgentSettings()
+    .agents.filter((agent) => agent.name.toLowerCase().includes(assigneeQueryNeedle));
   const members = listMembers().filter(
     (member) =>
       member.status === "active" &&
       ASSIGNABLE_MEMBER_ROLES.includes(member.role) &&
-      member.name.toLowerCase().includes(assigneeQuery.trim().toLowerCase()),
+      member.name.toLowerCase().includes(assigneeQueryNeedle),
   );
 
   const copy = (value: string, successLabel: string) => {
@@ -226,7 +233,11 @@ export function TicketActionsMenu({
         <DropdownMenuSub onOpenChange={(open) => !open && setAssigneeQuery("")}>
           <DropdownMenuSubTrigger>
             {currentAssignee ? (
-              <InitialAvatar name={currentAssignee} size="xs" />
+              <InitialAvatar
+                name={currentAssignee}
+                size="xs"
+                kind={ticket.assigneeType === "agent" ? "agent" : "member"}
+              />
             ) : (
               <CircleUser className="size-3.5" />
             )}
@@ -250,18 +261,52 @@ export function TicketActionsMenu({
               />
             </div>
             <DropdownMenuGroup>
-              <DropdownMenuItem onClick={() => onAssigneeChange("")}>
+              <DropdownMenuItem
+                onClick={() => onAssigneeChange({ type: "none", name: "" })}
+              >
                 <CircleUser className="size-3.5 text-muted-foreground" />
                 <span className="flex-1 text-muted-foreground">
                   {t(($) => $.common.unassigned)}
                 </span>
                 {!currentAssignee && <Check className="size-3.5 text-muted-foreground" />}
               </DropdownMenuItem>
+              {agentOptions.length > 0 && (
+                <>
+                  <DropdownMenuLabel>{t(($) => $.discussion.agent_badge)}</DropdownMenuLabel>
+                  {agentOptions.map((agent) => {
+                    const selected =
+                      assigneeAgentId === agent.id ||
+                      (!assigneeAgentId && currentAssignee === agent.name);
+                    return (
+                      <DropdownMenuItem
+                        key={agent.id}
+                        onClick={() =>
+                          onAssigneeChange({
+                            type: "agent",
+                            id: agent.id,
+                            name: agent.name,
+                          })
+                        }
+                      >
+                        <InitialAvatar name={agent.name} size="sm" kind="agent" />
+                        <span className="flex-1 truncate">{agent.name}</span>
+                        {selected && <Check className="size-3.5 text-muted-foreground" />}
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </>
+              )}
               <DropdownMenuLabel>{t(($) => $.detail.members_label)}</DropdownMenuLabel>
               {members.map((member) => (
                 <DropdownMenuItem
                   key={member.id}
-                  onClick={() => onAssigneeChange(member.name)}
+                  onClick={() =>
+                    onAssigneeChange({
+                      type: "member",
+                      id: member.id,
+                      name: member.name,
+                    })
+                  }
                 >
                   <InitialAvatar
                     name={member.name}
@@ -269,9 +314,10 @@ export function TicketActionsMenu({
                     size="sm"
                   />
                   <span className="flex-1 truncate">{member.name}</span>
-                  {currentAssignee === member.name && (
-                    <Check className="size-3.5 text-muted-foreground" />
-                  )}
+                  {ticket.assigneeType !== "agent" &&
+                    currentAssignee === member.name && (
+                      <Check className="size-3.5 text-muted-foreground" />
+                    )}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuGroup>

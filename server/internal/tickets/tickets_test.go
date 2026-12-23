@@ -670,6 +670,51 @@ func TestTicketDiscussionAgentChatEnqueueAndReply(t *testing.T) {
 	}
 }
 
+func TestTicketAgentAssignee(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	isolateTicketAgentSettings(t, env)
+	agentID := env.fx.Agent(t, "需求澄清专家", "")
+	t.Cleanup(func() { _, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1::uuid`, agentID) })
+
+	// Agent assignment requires the ticket agent workspace/allowlist config.
+	if _, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{
+		Title: "No agent config", Type: "feature", Priority: "p2", Source: "business",
+		AssigneeType: "agent", AssigneeAgentID: agentID,
+	}); err == nil {
+		t.Fatal("expected agent assignee without settings to fail")
+	}
+	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
+		WorkspaceID: env.workspaceID,
+		ActorUserID: env.userID,
+		Allowlist:   []string{agentID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{
+		Title: "Agent assigned", Type: "feature", Priority: "p2", Source: "business",
+		AssigneeType: "agent", AssigneeAgentID: agentID,
+	})
+	if err != nil {
+		t.Fatalf("create with agent assignee: %v", err)
+	}
+	if ticket.AssigneeType != "agent" || ticket.AssigneeAgentID != agentID || ticket.AssigneeName != "需求澄清专家" {
+		t.Fatalf("unexpected agent assignee: %+v", ticket)
+	}
+	noneType := "none"
+	cleared, err := env.svc.UpdateTicket(ctx, env.owner, ticket.ID, UpdateTicketInput{AssigneeType: &noneType})
+	if err != nil || cleared.AssigneeType != "none" || cleared.AssigneeAgentID != "" || cleared.AssigneeName != "" {
+		t.Fatalf("clear agent assignee: %+v err=%v", cleared, err)
+	}
+	agentType := "agent"
+	reassigned, err := env.svc.UpdateTicket(ctx, env.owner, ticket.ID, UpdateTicketInput{
+		AssigneeType: &agentType, AssigneeAgentID: &agentID,
+	})
+	if err != nil || reassigned.AssigneeType != "agent" || reassigned.AssigneeAgentID != agentID || reassigned.AssigneeName != "需求澄清专家" {
+		t.Fatalf("reassign agent: %+v err=%v", reassigned, err)
+	}
+}
+
 func TestTicketListFiltersTasksAndDashboard(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()

@@ -71,9 +71,9 @@ import type {
 import { PillButton } from "./pill-button";
 import { SearchablePicker } from "./searchable-picker";
 import {
-  ASSIGNABLE_MEMBER_ROLES,
-  TicketMemberPicker,
-} from "./ticket-member-picker";
+  TicketAssigneePicker,
+  type TicketAssigneeValue,
+} from "./ticket-assignee-picker";
 import { TicketSourceIcon, TicketTypeIcon } from "./ticket-icons";
 import { MemoTitleEditor } from "./stable-editors";
 import { uploadTicketEditorFile } from "./ticket-editor-upload";
@@ -131,7 +131,10 @@ export function CreateTicketDialog({
       ? requested
       : defaultTicketTypeForSource("business");
   });
-  const [assignee, setAssignee] = useState("");
+  const [assignee, setAssignee] = useState<TicketAssigneeValue>({
+    type: "none",
+    name: "",
+  });
   const promptEditorRef = useRef<ContentEditorRef>(null);
   const titleEditorRef = useRef<TitleEditorRef>(null);
   const descEditorRef = useRef<ContentEditorRef>(null);
@@ -164,7 +167,7 @@ export function CreateTicketDialog({
         ? requestedType
         : defaultTicketTypeForSource("business"),
     );
-    setAssignee("");
+    setAssignee({ type: "none", name: "" });
   }, [
     open,
     defaults?.title,
@@ -236,7 +239,10 @@ export function CreateTicketDialog({
       source,
       reporterName: actorName,
       reporterEmail: user?.email,
-      assignee: assignee || "未分配",
+      assignee: assignee.type === "none" ? "未分配" : assignee.name,
+      assigneeType: assignee.type,
+      assigneeAgentId: assignee.type === "agent" ? assignee.id : undefined,
+      assigneeMemberId: assignee.type === "member" ? assignee.id : undefined,
       status: "pending",
       relatedTicketId: relatedTicketId || undefined,
     });
@@ -574,10 +580,9 @@ export function CreateTicketDialog({
                     }))}
                     onChange={(value) => setPriority(value as TicketPriority)}
                   />
-                  <TicketMemberPicker
+                  <TicketAssigneePicker
                     value={assignee}
                     onChange={setAssignee}
-                    allowedRoles={ASSIGNABLE_MEMBER_ROLES}
                     allowUnassigned
                     label={t(($) => $.common.assignee)}
                     placeholder={t(($) => $.common.unassigned)}

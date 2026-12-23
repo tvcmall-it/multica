@@ -17,6 +17,7 @@ SELECT row_to_json(t) FROM (
            COALESCE(to_char(actual_launched_at, 'YYYY-MM-DD'), '') AS actual_launched_at,
            assignee_type,
            COALESCE(assignee_member_id::text, '') AS assignee_member_id,
+           COALESCE(assignee_agent_id::text, '') AS assignee_agent_id,
            COALESCE(assignee_external_workspace_slug, '') AS assignee_external_workspace_slug,
            COALESCE(assignee_external_id::text, '') AS assignee_external_id,
            assignee_name,
@@ -224,6 +225,7 @@ type TicketWrite struct {
 	ActualLaunchedAt              string
 	AssigneeType                  string
 	AssigneeMemberID              string
+	AssigneeAgentID               string
 	AssigneeExternalWorkspaceSlug string
 	AssigneeExternalID            string
 	AssigneeName                  string
@@ -248,18 +250,18 @@ func (s *Store) CreateTicket(ctx context.Context, number string, w TicketWrite, 
 	err := s.q.QueryRow(ctx, `INSERT INTO tk.ticket (
 		ticket_number, title, description, type, priority, status, source,
 		business_impact, expected_outcome, is_core, acceptance_feedback, actual_launched_at,
-		assignee_type, assignee_member_id, assignee_external_workspace_slug, assignee_external_id, assignee_name,
+		assignee_type, assignee_member_id, assignee_agent_id, assignee_external_workspace_slug, assignee_external_id, assignee_name,
 		reporter_member_id, reporter_name, reporter_email, due_date, estimated_points, related_ticket_id,
 		created_by_member_id, updated_by_member_id
 	) VALUES (
 		$1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, NULLIF($11, '')::date,
-		$12, NULLIF($13, '')::uuid, NULLIF($14, ''), NULLIF($15, '')::uuid, $16,
-		NULLIF($17, '')::uuid, $18, NULLIF($19, ''), NULLIF($20, '')::date, $21, NULLIF($22, '')::uuid,
-		$23::uuid, $24::uuid
+		$12, NULLIF($13, '')::uuid, NULLIF($14, '')::uuid, NULLIF($15, ''), NULLIF($16, '')::uuid, $17,
+		NULLIF($18, '')::uuid, $19, NULLIF($20, ''), NULLIF($21, '')::date, $22, NULLIF($23, '')::uuid,
+		$24::uuid, $25::uuid
 	) RETURNING id::text`,
 		number, w.Title, w.Description, w.Type, w.Priority, w.Source,
 		w.BusinessImpact, w.ExpectedOutcome, w.IsCore, w.AcceptanceFeedback, w.ActualLaunchedAt,
-		w.AssigneeType, w.AssigneeMemberID, w.AssigneeExternalWorkspaceSlug, w.AssigneeExternalID, w.AssigneeName,
+		w.AssigneeType, w.AssigneeMemberID, w.AssigneeAgentID, w.AssigneeExternalWorkspaceSlug, w.AssigneeExternalID, w.AssigneeName,
 		w.ReporterMemberID, w.ReporterName, w.ReporterEmail, w.DueDate, w.EstimatedPoints, w.RelatedTicketID,
 		createdByMemberID, createdByMemberID).Scan(&id)
 	if err != nil {
@@ -275,15 +277,16 @@ func (s *Store) UpdateTicket(ctx context.Context, id string, w TicketWrite, expe
 		business_impact = $7, expected_outcome = $8, is_core = $9,
 		acceptance_feedback = $10, actual_launched_at = NULLIF($11, '')::date,
 		assignee_type = $12, assignee_member_id = NULLIF($13, '')::uuid,
-		assignee_external_workspace_slug = NULLIF($14, ''), assignee_external_id = NULLIF($15, '')::uuid,
-		assignee_name = $16, reporter_member_id = NULLIF($17, '')::uuid,
-		reporter_name = $18, reporter_email = NULLIF($19, ''), due_date = NULLIF($20, '')::date,
-		estimated_points = $21, related_ticket_id = NULLIF($22, '')::uuid,
-		updated_by_member_id = $23::uuid, revision = revision + 1, updated_at = now()
+		assignee_agent_id = NULLIF($14, '')::uuid,
+		assignee_external_workspace_slug = NULLIF($15, ''), assignee_external_id = NULLIF($16, '')::uuid,
+		assignee_name = $17, reporter_member_id = NULLIF($18, '')::uuid,
+		reporter_name = $19, reporter_email = NULLIF($20, ''), due_date = NULLIF($21, '')::date,
+		estimated_points = $22, related_ticket_id = NULLIF($23, '')::uuid,
+		updated_by_member_id = $24::uuid, revision = revision + 1, updated_at = now()
 		WHERE id = $1::uuid`
 	args := []any{id, w.Title, w.Description, w.Type, w.Priority, w.Source, w.BusinessImpact,
 		w.ExpectedOutcome, w.IsCore, w.AcceptanceFeedback, w.ActualLaunchedAt, w.AssigneeType,
-		w.AssigneeMemberID, w.AssigneeExternalWorkspaceSlug, w.AssigneeExternalID, w.AssigneeName,
+		w.AssigneeMemberID, w.AssigneeAgentID, w.AssigneeExternalWorkspaceSlug, w.AssigneeExternalID, w.AssigneeName,
 		w.ReporterMemberID, w.ReporterName, w.ReporterEmail, w.DueDate, w.EstimatedPoints,
 		w.RelatedTicketID, w.UpdatedByMemberID}
 	if expectedRevision > 0 {
