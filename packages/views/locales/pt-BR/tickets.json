@@ -191,9 +191,7 @@
     "submit_manual": "Create ticket",
     "expand_tooltip": "Expand",
     "collapse_tooltip": "Collapse",
-    "expected_outcome_label": "Expected outcome",
-    "expected_outcome_placeholder": "What should the result look like?",
-    "expected_outcome_hint": "Paste or upload screenshots and files"
+    "description_template": "**1. Background & pain points (why do this)**\n- What is the current process, and where does it get stuck?\n- What is lost if we do nothing? (efficiency, error rate, compliance, customer complaints)\n- How often does this happen, and at what scale?\n\n**2. What we need (what to build)**\n- One-line request:\n- Input: where the data comes from, format, fields\n- Processing rules: validation, calculations, exception handling\n- Output: where results go and what they look like\n- Out of scope: boundaries for this iteration\n\n**3. Acceptance criteria (what done looks like)**\n- Verifiable items, e.g. \"Import 500 rows without errors\", \"Validation failures show a clear message with row numbers\"\n- Who accepts, and how\n\n**4. Beneficiaries & benefits**\n- Departments, number of users, usage frequency\n- Expected time saved and errors reduced (quantify where possible)\n\n**5. Current workarounds**\n- How people work around it today, and at what cost"
   },
   "detail": {
     "back": "All tickets",

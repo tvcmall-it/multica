@@ -130,7 +130,6 @@ export function CreateTicketDialog({
   const [hasTitle, setHasTitle] = useState(Boolean((defaults?.title ?? "").trim()));
   const [description, setDescription] = useState(defaults?.description ?? "");
   const [relatedTicketId, setRelatedTicketId] = useState(defaults?.relatedTicketId ?? "");
-  const [expectedOutcome, setExpectedOutcome] = useState("");
   const [source, setSource] = useState<TicketSource>("product");
   const [priority, setPriority] = useState<TicketPriority>("p2");
   const [type, setType] = useState<TicketType>(defaults?.type ?? "feature");
@@ -138,7 +137,6 @@ export function CreateTicketDialog({
   const promptEditorRef = useRef<ContentEditorRef>(null);
   const titleEditorRef = useRef<TitleEditorRef>(null);
   const descEditorRef = useRef<ContentEditorRef>(null);
-  const outcomeEditorRef = useRef<ContentEditorRef>(null);
   const [formResetKey, setFormResetKey] = useState(0);
   const submitManualRef = useRef<() => void>(() => {});
   const handleTitleChange = useCallback((value: string) => {
@@ -159,7 +157,6 @@ export function CreateTicketDialog({
     setHasTitle(Boolean((defaults?.title ?? "").trim()));
     setDescription(defaults?.description ?? "");
     setRelatedTicketId(defaults?.relatedTicketId ?? "");
-    setExpectedOutcome("");
     setSource("product");
     setActorId("");
     setPriority("p2");
@@ -188,7 +185,6 @@ export function CreateTicketDialog({
       setHasTitle(false);
       setDescription("");
       setRelatedTicketId("");
-      setExpectedOutcome("");
       setFormResetKey((key) => key + 1);
       return;
     }
@@ -205,7 +201,6 @@ export function CreateTicketDialog({
     if (!text || !selectedActor) return;
     const firstLine = text.split("\n")[0]?.trim() ?? text;
     const nextTitle = firstLine.length > 80 ? `${firstLine.slice(0, 80)}…` : firstLine;
-    const latestOutcome = latestEditorMarkdown(outcomeEditorRef, expectedOutcome);
     const created = addTicket({
       title: nextTitle,
       description: text,
@@ -216,7 +211,6 @@ export function CreateTicketDialog({
       reporterEmail: user?.email,
       assignee: selectedActor.name,
       status: "pending",
-      expectedOutcome: latestOutcome,
       relatedTicketId: relatedTicketId || undefined,
     });
     finishCreated(created);
@@ -232,7 +226,6 @@ export function CreateTicketDialog({
       descEditorRef.current?.getMarkdown() ??
       description
     ).trim();
-    const latestOutcome = latestEditorMarkdown(outcomeEditorRef, expectedOutcome);
     const created = addTicket({
       title: latestTitle,
       description: latestDescription,
@@ -243,7 +236,6 @@ export function CreateTicketDialog({
       reporterEmail: user?.email,
       assignee: assignee || "未分配",
       status: "pending",
-      expectedOutcome: latestOutcome,
       relatedTicketId: relatedTicketId || undefined,
     });
     finishCreated(created);
@@ -254,6 +246,34 @@ export function CreateTicketDialog({
   const changeSource = (next: TicketSource) => {
     setSource(next);
     setType(defaultTypeForSource(next));
+  };
+
+  const insertDescriptionTemplateIfEmpty = () => {
+    const pending = descEditorRef.current?.flushPendingUpdate?.();
+    const current = (
+      pending ??
+      descEditorRef.current?.getMarkdown() ??
+      description
+    ).trim();
+    if (current) return;
+    const template = t(($) => $.create.description_template);
+    descEditorRef.current?.insertMarkdownAtEnd(template);
+    setDescription(template);
+  };
+
+  const handleToggleExpanded = () => {
+    const next = !expanded;
+    setExpanded(next);
+    if (next && mode === "manual") {
+      insertDescriptionTemplateIfEmpty();
+    }
+  };
+
+  const switchToManualMode = () => {
+    setMode("manual");
+    if (expanded && !description.trim()) {
+      setDescription(t(($) => $.create.description_template));
+    }
   };
 
   return (
@@ -303,7 +323,7 @@ export function CreateTicketDialog({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setExpanded((value) => !value)}
+              onClick={handleToggleExpanded}
               aria-label={
                 expanded
                   ? t(($) => $.create.collapse_tooltip)
@@ -390,14 +410,6 @@ export function CreateTicketDialog({
                   className="min-h-[140px]"
                 />
               </div>
-              {expanded && (
-                <OutcomeField
-                  resetKey={formResetKey}
-                  editorRef={outcomeEditorRef}
-                  value={expectedOutcome}
-                  onChange={setExpectedOutcome}
-                />
-              )}
             </div>
 
             {/* Property toolbar */}
@@ -463,7 +475,7 @@ export function CreateTicketDialog({
               </div>
               <button
                 type="button"
-                onClick={() => setMode("manual")}
+                onClick={switchToManualMode}
                 className="flex shrink-0 cursor-pointer items-center gap-1.5 justify-self-end rounded-sm px-2 py-1 text-caption text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
               >
                 <ArrowLeftRight className="size-3.5" />
@@ -521,14 +533,6 @@ export function CreateTicketDialog({
                   className="min-h-24"
                 />
               </div>
-              {expanded && (
-                <OutcomeField
-                  resetKey={formResetKey}
-                  editorRef={outcomeEditorRef}
-                  value={expectedOutcome}
-                  onChange={setExpectedOutcome}
-                />
-              )}
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 py-2">
@@ -616,52 +620,6 @@ export function CreateTicketDialog({
         )}
       </DialogContent>
     </Dialog>
-  );
-}
-
-function OutcomeField({
-  resetKey,
-  editorRef,
-  value,
-  onChange,
-}: {
-  resetKey: number;
-  editorRef: RefObject<ContentEditorRef | null>;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  const { t } = useT("tickets");
-  return (
-    <div className="flex shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-background">
-      <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-1.5">
-        <span className="text-caption font-medium text-muted-foreground">
-          {t(($) => $.create.expected_outcome_label)}
-        </span>
-        <span className="text-caption text-faint-foreground">
-          {t(($) => $.create.expected_outcome_hint)}
-        </span>
-      </div>
-      <div className="flex min-h-24 flex-col px-3 py-2">
-        <ContentEditor
-          key={`ticket-outcome-${resetKey}`}
-          ref={editorRef}
-          defaultValue={value}
-          placeholder={t(($) => $.create.expected_outcome_placeholder)}
-          ariaLabel={t(($) => $.create.expected_outcome_label)}
-          onUpdate={onChange}
-          onUploadFile={uploadTicketEditorFile}
-          disableMentions
-          debounceMs={100}
-          className="min-h-24"
-        />
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2">
-        <FileUploadButton
-          multiple
-          onSelect={(file) => editorRef.current?.uploadFile(file)}
-        />
-      </div>
-    </div>
   );
 }
 

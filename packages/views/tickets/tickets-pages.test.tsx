@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../test/i18n";
@@ -383,16 +383,24 @@ describe("ticket workbench pages", () => {
 });
 
 describe("ticket create dialog", () => {
-  it("shows the paste/upload expected-outcome box when the create dialog is expanded", () => {
+  it("removes the expected outcome field and inserts a description template when expanded", async () => {
     renderPage(<TicketsWorkbenchPage />, "/tickets");
     fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
     expect(
       screen.queryByRole("textbox", { name: "Expected outcome" }),
     ).not.toBeInTheDocument();
+    const description = screen.getByRole("textbox", { name: "Description" });
+    expect(description.textContent).not.toContain("Background & pain points");
+
     fireEvent.click(screen.getByRole("button", { name: "Expand" }));
     expect(
-      screen.getByRole("textbox", { name: "Expected outcome" }),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText("Expected outcome").length).toBeGreaterThan(0);
+      screen.queryByRole("textbox", { name: "Expected outcome" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Expected outcome")).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByRole("textbox", { name: "Description" }).textContent,
+      ).toContain("Background & pain points");
+    });
   });
 });

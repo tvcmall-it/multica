@@ -191,9 +191,7 @@
     "submit_manual": "Create ticket",
     "expand_tooltip": "Expand",
     "collapse_tooltip": "Collapse",
-    "expected_outcome_label": "Expected outcome",
-    "expected_outcome_placeholder": "What should the result look like?",
-    "expected_outcome_hint": "Paste or upload screenshots and files"
+    "description_template": "**1. 業務背景與痛點（為什麼要做）**\n- 目前做法是什麼，在哪裡卡住\n- 不做的話會有什麼損失（人效、差錯率、合規、客戶投訴）\n- 這個問題多久出現一次、規模多大\n\n**2. 具體訴求（要做什麼）**\n- 一句話需求：\n- 輸入：資料從哪來、什麼格式、欄位有哪些\n- 處理規則：驗證規則、計算邏輯、異常怎麼處理\n- 輸出：結果落在哪、長什麼樣\n- 明確不做什麼：本期範圍邊界\n\n**3. 驗收標準（怎樣算做完）**\n- 可檢驗的條目，例：「能匯入 500 行不報錯」「驗證不通過時給出明確提示並標記行號」\n- 誰驗收、驗收方式\n\n**4. 受益範圍與收益**\n- 使用部門、人數、使用頻率\n- 預期節省的時間、減少的差錯（盡量量化）\n\n**5. 現有替代方案**\n- 現在臨時怎麼做、代價多大"
   },
   "detail": {
     "back": "All tickets",
