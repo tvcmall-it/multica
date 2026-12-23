@@ -103,6 +103,38 @@ function LoginPageContent() {
   const [desktopError, setDesktopError] = useState("");
   const desktopHandoffStartedRef = useRef(false);
   const hasOnboarded = useHasOnboarded();
+  const [dingtalkConfig, setDingtalkConfig] = useState<{
+    clientId: string;
+    redirectUri: string;
+  } | null>(null);
+
+  // Fetch the optional DingTalk login config after mount. Keep it non-fatal:
+  // older servers do not expose the route and simply leave DingTalk hidden.
+  useEffect(() => {
+    let cancelled = false;
+    const loadConfig = api.getDingTalkLoginConfig;
+    if (typeof loadConfig !== "function") return;
+    void loadConfig
+      .call(api)
+      .then((cfg) => {
+        if (cancelled) return;
+        if (!cfg.enabled || !cfg.client_id) {
+          setDingtalkConfig(null);
+          return;
+        }
+        setDingtalkConfig({
+          clientId: cfg.client_id,
+          redirectUri:
+            cfg.redirect_uri || `${window.location.origin}/auth/callback`,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setDingtalkConfig(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Latched once auth has been observed settled as logged-out on this page.
   // Any `user` that appears afterwards came from the login form in this
@@ -277,6 +309,14 @@ function LoginPageContent() {
           ? {
               clientId: googleClientId,
               redirectUri: `${window.location.origin}/auth/callback`,
+              statePayload: googleStatePayload,
+            }
+          : undefined
+      }
+      dingtalk={
+        dingtalkConfig
+          ? {
+              ...dingtalkConfig,
               statePayload: googleStatePayload,
             }
           : undefined

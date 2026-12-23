@@ -483,6 +483,69 @@ describe("LoginPage", () => {
     });
   });
 
+  it("renders DingTalk login button when dingtalk prop provided", () => {
+    renderWithI18n(
+      <LoginPage
+        onSuccess={onSuccess}
+        dingtalk={{ clientId: "ding-123", redirectUri: "http://localhost/auth/callback" }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: /continue with dingtalk/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides DingTalk login button when dingtalk prop omitted", () => {
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    expect(
+      screen.queryByRole("button", { name: /continue with dingtalk/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("stores DingTalk state metadata and redirects to the DingTalk authorization endpoint", async () => {
+    renderWithI18n(
+      <LoginPage
+        onSuccess={onSuccess}
+        dingtalk={{
+          clientId: "ding-123",
+          redirectUri: "http://localhost/auth/callback",
+          statePayload: {
+            next: "/invite/abc",
+            cliCallback: "http://127.0.0.1:46233/callback",
+            cliState: "cli-state-1",
+          },
+        }}
+      />,
+    );
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: /continue with dingtalk/i }),
+    );
+
+    expect(mockNavigateExternal).toHaveBeenCalledTimes(1);
+    const redirectUrl = new URL(mockNavigateExternal.mock.calls[0]![0] as string);
+    expect(redirectUrl.origin).toBe("https://login.dingtalk.com");
+    expect(redirectUrl.pathname).toBe("/oauth2/auth");
+    expect(redirectUrl.searchParams.get("client_id")).toBe("ding-123");
+    expect(redirectUrl.searchParams.get("redirect_uri")).toBe(
+      "http://localhost/auth/callback",
+    );
+    expect(redirectUrl.searchParams.get("response_type")).toBe("code");
+    expect(redirectUrl.searchParams.get("scope")).toBe("openid");
+    expect(redirectUrl.searchParams.get("prompt")).toBe("consent");
+    const stateParam = redirectUrl.searchParams.get("state");
+    expect(stateParam).toMatch(/^[0-9a-f]{48}$/);
+
+    const stored = consumeGoogleOAuthState(stateParam);
+    expect(stored).toMatchObject({
+      provider: "dingtalk",
+      cliCallback: "http://127.0.0.1:46233/callback",
+      cliState: "cli-state-1",
+      next: "/invite/abc",
+    });
+  });
+
   // -------------------------------------------------------------------------
   // CLI callback — existing session
   // -------------------------------------------------------------------------

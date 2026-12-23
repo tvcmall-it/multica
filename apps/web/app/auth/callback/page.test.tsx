@@ -16,6 +16,7 @@ const {
   mockRouter,
   mockSearchParams,
   mockLoginWithGoogle,
+  mockLoginWithDingTalk,
   mockListWorkspaces,
   mockListMyInvitations,
   mockSetQueryData,
@@ -28,6 +29,7 @@ const {
     mockRouter: { push: mockPush },
     mockSearchParams: new URLSearchParams(),
     mockLoginWithGoogle: vi.fn(),
+    mockLoginWithDingTalk: vi.fn(),
     mockListWorkspaces: vi.fn(),
     mockListMyInvitations: vi.fn(),
     mockSetQueryData,
@@ -88,7 +90,10 @@ vi.mock("@multica/core/auth", async () => {
   return {
     ...actual,
     useAuthStore: (selector: (s: unknown) => unknown) =>
-      selector({ loginWithGoogle: mockLoginWithGoogle }),
+      selector({
+        loginWithGoogle: mockLoginWithGoogle,
+        loginWithDingTalk: mockLoginWithDingTalk,
+      }),
   };
 });
 
@@ -109,6 +114,7 @@ vi.mock("@multica/core/api", async () => {
       listWorkspaces: mockListWorkspaces,
       listMyInvitations: mockListMyInvitations,
       googleLogin: vi.fn(),
+      dingtalkLogin: vi.fn(),
     },
   };
 });
@@ -154,6 +160,7 @@ describe("CallbackPage", () => {
     mockSearchParams.set("code", "test-code");
     seedOAuthState();
     mockLoginWithGoogle.mockResolvedValue(makeUser());
+    mockLoginWithDingTalk.mockResolvedValue(makeUser());
     mockListWorkspaces.mockResolvedValue([]);
     mockListMyInvitations.mockResolvedValue([]);
   });
@@ -251,6 +258,39 @@ describe("CallbackPage", () => {
     renderCallback("zh-Hans");
 
     expect(await screen.findByText("legacy client error")).toBeInTheDocument();
+  });
+
+  it("routes DingTalk state to the DingTalk exchange endpoint", async () => {
+    const { api: mockedApi } = await import("@multica/core/api");
+    seedOAuthState({ provider: "dingtalk", next: "/tickets" });
+
+    renderCallback();
+
+    await waitFor(() => {
+      expect(mockLoginWithDingTalk).toHaveBeenCalledWith(
+        "test-code",
+        `${window.location.origin}/auth/callback`,
+      );
+    });
+    expect(mockLoginWithGoogle).not.toHaveBeenCalled();
+    expect(mockedApi.googleLogin).not.toHaveBeenCalled();
+    expect(mockedApi.dingtalkLogin).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/tickets"));
+  });
+
+  it("localizes DingTalk login failures", async () => {
+    mockLoginWithDingTalk.mockRejectedValue(
+      new ApiError("DingTalk did not provide an email address", 400, "Bad Request", {
+        code: "dingtalk_account_no_email",
+      }),
+    );
+    seedOAuthState({ provider: "dingtalk" });
+
+    renderCallback("zh-Hans");
+
+    expect(
+      await screen.findByText("钉钉未提供本次登录所需的邮箱地址。"),
+    ).toBeInTheDocument();
   });
 
   it("retranslates a missing-email response without repeating the single-use code exchange", async () => {

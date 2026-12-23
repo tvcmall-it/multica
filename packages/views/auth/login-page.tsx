@@ -56,6 +56,13 @@ interface GoogleAuthConfig {
   statePayload?: GoogleOAuthStateMetadata;
 }
 
+interface DingTalkAuthConfig {
+  clientId: string;
+  redirectUri: string;
+  /** Metadata stored in browser sessionStorage bound to the random OAuth CSRF state. */
+  statePayload?: GoogleOAuthStateMetadata;
+}
+
 interface CliCallbackConfig {
   /** Validated localhost callback URL */
   url: string;
@@ -71,12 +78,16 @@ interface LoginPageProps {
   onSuccess: () => void;
   /** Google OAuth config. Omit to disable Google login. */
   google?: GoogleAuthConfig;
+  /** DingTalk OAuth config. Omit to disable DingTalk login. */
+  dingtalk?: DingTalkAuthConfig;
   /** CLI callback config for authorizing CLI tools. */
   cliCallback?: CliCallbackConfig;
   /** Called after a token is obtained (e.g. to set cookies). */
   onTokenObtained?: () => void;
   /** Override Google login handler (e.g. desktop opens browser externally). When provided, renders the Google button even if `google` config is omitted. */
   onGoogleLogin?: () => void;
+  /** Override DingTalk login handler; when provided renders the button even without `dingtalk` config. */
+  onDingtalkLogin?: () => void;
   /** Slot rendered at the bottom of the sign-in card, below the
    *  Google button. The web shell uses it for a "Prefer the desktop
    *  app?" prompt; desktop omits it (a download prompt inside the app
@@ -90,9 +101,11 @@ export function LoginPage({
   logo,
   onSuccess,
   google,
+  dingtalk,
   cliCallback,
   onTokenObtained,
   onGoogleLogin,
+  onDingtalkLogin,
   extra,
 }: LoginPageProps) {
   const { t } = useT("auth");
@@ -328,6 +341,27 @@ export function LoginPage({
     externalNavigation.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
   };
 
+  const handleDingTalkLogin = () => {
+    if (onDingtalkLogin) {
+      onDingtalkLogin();
+      return;
+    }
+    if (!dingtalk) return;
+    const state = createGoogleOAuthState({
+      ...dingtalk.statePayload,
+      provider: "dingtalk",
+    });
+    const params = new URLSearchParams({
+      redirect_uri: dingtalk.redirectUri,
+      response_type: "code",
+      client_id: dingtalk.clientId,
+      scope: "openid",
+      state,
+      prompt: "consent",
+    });
+    externalNavigation.assign(`https://login.dingtalk.com/oauth2/auth?${params}`);
+  };
+
   const activeStep =
     step === "cli_confirm" && existingUser && cliCallback
       ? "cli_confirm"
@@ -522,6 +556,29 @@ export function LoginPage({
                         />
                       </svg>
                       {t(($) => $.signin.google)}
+                    </Button>
+                  )}
+                  {(dingtalk || onDingtalkLogin) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full"
+                      size="lg"
+                      onClick={handleDingTalkLogin}
+                      disabled={loading}
+                    >
+                      <svg
+                        className="mr-2 h-4 w-4"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                      >
+                        <rect width="24" height="24" rx="6" fill="#0089FF" />
+                        <path
+                          d="M6.8 8.1h10.4l-1.3 2.8H8.1L6.8 8.1Zm1.7 4.2h7l-1.7 3.7H6.8l1.7-3.7Z"
+                          fill="#fff"
+                        />
+                      </svg>
+                      {t(($) => $.signin.dingtalk)}
                     </Button>
                   )}
                   {extra && <div className="w-full pt-1 text-center">{extra}</div>}
