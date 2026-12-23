@@ -415,7 +415,22 @@ async function hydrateInternal(): Promise<boolean> {
     hydratedOnce = true;
     return true;
   } catch (error) {
-    console.warn("[tickets] API hydrate failed; keeping local fallback data", error);
+    console.warn("[tickets] API hydrate failed; clearing local ticket cache", error);
+    replaceTicketDataFromApi({
+      projects: [],
+      tickets: [],
+      requirements: [],
+      workspaceIssues: [],
+      plans: [],
+      versions: [],
+      releases: [],
+    });
+    const emptyMatrix = {} as Record<PermissionRole, Record<PermissionId, boolean>>;
+    for (const role of PERMISSION_ROLES) {
+      emptyMatrix[role] = {} as Record<PermissionId, boolean>;
+      for (const permission of PERMISSION_IDS) emptyMatrix[role][permission] = false;
+    }
+    replacePermissionsFromApi([], emptyMatrix);
     return false;
   }
 }
