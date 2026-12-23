@@ -106,9 +106,7 @@ export function TicketsWorkbenchPage() {
   useEffect(() => {
     const params = new URLSearchParams(searchString);
     if (params.get("new") !== "1") return;
-    setCreateDefaults({
-      projectId: projectParam || undefined,
-    });
+    setCreateDefaults({});
     setCreateOpen(true);
     params.delete("new");
     const query = params.toString();
@@ -194,11 +192,7 @@ export function TicketsWorkbenchPage() {
         : t(($) => $.nav.all_tickets);
 
   const openCreate = (defaults?: CreateTicketDialogDefaults) => {
-    setCreateDefaults({
-      projectId:
-        projectFilter && projectFilter !== "__none__" ? projectFilter : undefined,
-      ...defaults,
-    });
+    setCreateDefaults({ ...defaults });
     setCreateOpen(true);
   };
 
@@ -412,7 +406,7 @@ export function TicketsWorkbenchPage() {
         ) : view === "board" ? (
           <TicketBoardView
             tickets={sortedTickets}
-            onCreate={(defaults) => openCreate({ status: defaults.status })}
+            onCreate={() => openCreate()}
             onMoveTicket={handleMoveTicket}
             hiddenStatuses={hiddenStatuses}
             showLinkedIssues={showLinkedIssues}

@@ -32,8 +32,6 @@ import {
   ChevronDown,
   ChevronRight,
   CircleUser,
-  FolderKanban,
-  Layers,
   Maximize2,
   Minimize2,
   MoreHorizontal,
@@ -53,24 +51,18 @@ import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import {
   InitialAvatar,
   PriorityIcon,
-  TicketStatusIcon,
   useTicketLabels,
 } from "../labels";
 import {
   addTicket,
-  assignTicketVersion,
   findMockTicket,
-  listProjects,
-  listVersions,
   MOCK_CURRENT_USER,
 } from "../mock-data";
 import type {
   Ticket,
   TicketPriority,
   TicketSource,
-  TicketStatus,
   TicketType,
-  ProjectVersion,
 } from "../types";
 import { PillButton } from "./pill-button";
 import { SearchablePicker } from "./searchable-picker";
@@ -79,8 +71,6 @@ import { MemoTitleEditor } from "./stable-editors";
 import { uploadTicketEditorFile } from "./ticket-editor-upload";
 
 export interface CreateTicketDialogDefaults {
-  status?: TicketStatus;
-  projectId?: string;
   title?: string;
   type?: TicketType;
   description?: string;
@@ -125,10 +115,6 @@ export function CreateTicketDialog({
   const { t } = useT("tickets");
   const labels = useTicketLabels();
   const user = useAuthStore((state) => state.user);
-  const projects = listProjects();
-  const initialProject = defaults?.projectId
-    ? projects.find((project) => project.id === defaults.projectId)
-    : undefined;
 
   const [mode, setMode] = useState<CreateMode>("manual");
   const [expanded, setExpanded] = useState(false);
@@ -143,12 +129,9 @@ export function CreateTicketDialog({
   const [relatedTicketId, setRelatedTicketId] = useState(defaults?.relatedTicketId ?? "");
   const [expectedOutcome, setExpectedOutcome] = useState("");
   const [source, setSource] = useState<TicketSource>("product");
-  const [projectId, setProjectId] = useState(initialProject?.id ?? "");
-  const [status, setStatus] = useState<TicketStatus>(defaults?.status ?? "pending");
   const [priority, setPriority] = useState<TicketPriority>("p2");
   const [type, setType] = useState<TicketType>(defaults?.type ?? "feature");
   const [assignee, setAssignee] = useState("");
-  const [versionId, setVersionId] = useState("");
   const promptEditorRef = useRef<ContentEditorRef>(null);
   const titleEditorRef = useRef<TitleEditorRef>(null);
   const descEditorRef = useRef<ContentEditorRef>(null);
@@ -165,9 +148,6 @@ export function CreateTicketDialog({
 
   useEffect(() => {
     if (!open) return;
-    const project = defaults?.projectId
-      ? projects.find((item) => item.id === defaults.projectId)
-      : undefined;
     setMode("manual");
     setFormResetKey((key) => key + 1);
     setPrompt(defaults?.title ?? "");
@@ -179,25 +159,18 @@ export function CreateTicketDialog({
     setExpectedOutcome("");
     setSource("product");
     setActorId("");
-    setProjectId(project?.id ?? "");
-    setStatus(defaults?.status ?? "pending");
     setPriority("p2");
     const requestedType = defaults?.type;
     setType(requestedType ?? "feature");
     setAssignee("");
-    setVersionId(listVersions(project?.id)[0]?.id ?? "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     open,
-    defaults?.projectId,
-    defaults?.status,
     defaults?.title,
     defaults?.type,
     defaults?.description,
     defaults?.relatedTicketId,
   ]);
 
-  const versions: ProjectVersion[] = projectId ? listVersions(projectId) : [];
   const typeOptions = ALL_TYPES;
   const selectedActor = MOCK_AGENTS.find((agent) => agent.id === actorId);
   const relatedTicket = relatedTicketId ? findMockTicket(relatedTicketId) : undefined;
@@ -235,12 +208,11 @@ export function CreateTicketDialog({
       description: text,
       type,
       priority,
-      projectId: projectId || undefined,
       source,
       reporterName: actorName,
       reporterEmail: user?.email,
       assignee: selectedActor.name,
-      status: defaults?.status ?? "pending",
+      status: "pending",
       expectedOutcome: latestOutcome,
       relatedTicketId: relatedTicketId || undefined,
     });
@@ -263,24 +235,19 @@ export function CreateTicketDialog({
       description: latestDescription,
       priority,
       type,
-      projectId: projectId || undefined,
       source,
       reporterName: actorName,
       reporterEmail: user?.email,
       assignee: assignee || "未分配",
-      status,
+      status: "pending",
       expectedOutcome: latestOutcome,
       relatedTicketId: relatedTicketId || undefined,
     });
-    if (versionId) assignTicketVersion(created.id, versionId);
     finishCreated(created);
   };
 
   submitManualRef.current = () => submitManual();
 
-  const projectName = projectId
-    ? (projects.find((project) => project.id === projectId)?.name ?? t(($) => $.common.no_project))
-    : t(($) => $.common.no_project);
   const changeSource = (next: TicketSource) => {
     setSource(next);
     setType(defaultTypeForSource(next));
@@ -289,11 +256,11 @@ export function CreateTicketDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        animateSize
         showCloseButton={false}
         className={cn(
           "flex flex-col gap-0 overflow-hidden",
           "!top-1/2 !left-1/2 !-translate-x-1/2",
-          "[interpolate-size:allow-keywords] [transition-property:width,max-width,height] [transition-duration:200ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] motion-reduce:[transition-duration:0ms]",
           "!w-full !max-w-[calc(100%-1.5rem)] p-0",
           expanded
             ? "!h-5/6 !-translate-y-1/2 sm:!max-w-4xl"
@@ -433,25 +400,6 @@ export function CreateTicketDialog({
             {/* Property toolbar */}
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pb-2">
               <PropertyPill
-                valueIcon={<FolderKanban className="size-3.5 text-muted-foreground" />}
-                label={t(($) => $.common.project)}
-                value={projectName}
-                searchPlaceholder={t(($) => $.detail.search_project)}
-                options={[
-                  {
-                    value: "",
-                    label: t(($) => $.common.no_project),
-                    icon: <FolderKanban className="size-3.5 text-muted-foreground" />,
-                  },
-                  ...projects.map((project) => ({
-                    value: project.id,
-                    label: project.name,
-                    icon: <FolderKanban className="size-3.5 text-muted-foreground" />,
-                  })),
-                ]}
-                onChange={setProjectId}
-              />
-              <PropertyPill
                 valueIcon={<TicketSourceIcon source={source} />}
                 label={t(($) => $.common.source)}
                 value={labels.source[source]}
@@ -582,25 +530,6 @@ export function CreateTicketDialog({
 
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 py-2">
               <PropertyPill
-                valueIcon={<FolderKanban className="size-3.5 text-muted-foreground" />}
-                label={t(($) => $.common.project)}
-                value={projectName}
-                searchPlaceholder={t(($) => $.detail.search_project)}
-                options={[
-                  {
-                    value: "",
-                    label: t(($) => $.common.no_project),
-                    icon: <FolderKanban className="size-3.5 text-muted-foreground" />,
-                  },
-                  ...projects.map((project) => ({
-                    value: project.id,
-                    label: project.name,
-                    icon: <FolderKanban className="size-3.5 text-muted-foreground" />,
-                  })),
-                ]}
-                onChange={setProjectId}
-              />
-              <PropertyPill
                 valueIcon={<TicketSourceIcon source={source} />}
                 label={t(($) => $.common.source)}
                 value={labels.source[source]}
@@ -623,20 +552,6 @@ export function CreateTicketDialog({
                 onChange={(value) => setType(value as TicketType)}
               />
               <>
-                  <PropertyPill
-                    iconStatus={status}
-                    label={t(($) => $.common.status)}
-                    value={labels.status[status]}
-                    searchPlaceholder={t(($) => $.detail.search_status)}
-                    options={(
-                      ["pending", "accepted", "scheduled", "in_progress"] as TicketStatus[]
-                    ).map((value) => ({
-                      value,
-                      label: labels.status[value],
-                      icon: <TicketStatusIcon status={value} className="size-3.5" />,
-                    }))}
-                    onChange={(value) => setStatus(value as TicketStatus)}
-                  />
                   <PropertyPill
                     iconPriority={priority}
                     label={t(($) => $.common.priority)}
@@ -663,27 +578,6 @@ export function CreateTicketDialog({
                       ),
                     }))}
                     onChange={setAssignee}
-                  />
-                  <PropertyPill
-                    valueIcon={<Layers className="size-3.5 text-muted-foreground" />}
-                    label={t(($) => $.common.version)}
-                    value={
-                      versions.find((version) => version.id === versionId)?.versionNumber ??
-                      t(($) => $.common.none)
-                    }
-                    options={[
-                      {
-                        value: "",
-                        label: t(($) => $.common.none),
-                        icon: <Layers className="size-3.5 text-muted-foreground" />,
-                      },
-                      ...versions.map((version) => ({
-                        value: version.id,
-                        label: version.versionNumber,
-                        icon: <Layers className="size-3.5 text-muted-foreground" />,
-                      })),
-                    ]}
-                    onChange={setVersionId}
                   />
                 </>
             </div>
@@ -777,7 +671,6 @@ function OutcomeField({
 function PropertyPill({
   icon: Icon,
   valueIcon,
-  iconStatus,
   iconPriority,
   label,
   value,
@@ -787,7 +680,6 @@ function PropertyPill({
 }: {
   icon?: IconComponent;
   valueIcon?: ReactNode;
-  iconStatus?: TicketStatus;
   iconPriority?: TicketPriority;
   label: string;
   value: string;
@@ -805,9 +697,7 @@ function PropertyPill({
       trigger={
         <PillButton>
           {valueIcon ??
-            (iconStatus ? (
-              <TicketStatusIcon status={iconStatus} className="size-3.5" />
-            ) : iconPriority ? (
+            (iconPriority ? (
               <PriorityIcon priority={iconPriority} className="size-3.5" />
             ) : Icon ? (
               <Icon className="size-3.5 text-muted-foreground" />
