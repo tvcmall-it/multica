@@ -152,6 +152,7 @@ export interface TicketActivity {
     | "comment"
     | "field_changed";
   detail?: string;
+  meta?: Record<string, unknown>;
   at: string;
 }
 

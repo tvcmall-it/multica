@@ -50,7 +50,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { issueRouteRef, paths } from "@multica/core/paths";
 import { ticketPaths } from "./routes";
 import { AppLink, useNavigation } from "../navigation";
-import { useLocale, useT } from "../i18n";
+import { useLocale, useT, useTimeAgo } from "../i18n";
 import {
   ContentEditor,
   ReadonlyContent,
@@ -113,6 +113,7 @@ import {
   removeRequirement,
   updateTicket,
 } from "./mock-data";
+import { listMembers } from "./permissions-data";
 import { getIssueProgress } from "./progress";
 import { TicketWorkbenchShell } from "./workbench-shell";
 import type {
@@ -155,18 +156,6 @@ function parseTimelineTime(value: string): number {
 }
 
 
-function formatTimelineTime(value: string, locale: string): string {
-  const parsed = new Date(value);
-  if (!Number.isNaN(parsed.getTime())) {
-    return parsed.toLocaleString(locale, {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  }
-  return value;
-}
 
 type RequirementRowProperty = "priority" | "dueDate" | "assignee";
 type RequirementRowProperties = Record<RequirementRowProperty, boolean>;
@@ -191,6 +180,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   const { t } = useT("tickets");
   const { t: tLayout } = useT("layout");
   const locale = useLocale();
+  const timeAgo = useTimeAgo();
   const navigation = useNavigation();
   const labels = useTicketLabels();
   const user = useAuthStore((state) => state.user);
@@ -536,7 +526,8 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
     requirements.length > 0 && selectedRequirementCount === requirements.length;
   const someRequirementsSelected =
     selectedRequirementCount > 0 && !allRequirementsSelected;
-  const timelineTotal = ticket.activities.length + ticket.messages.length;
+  const showTimelineFilter = ticket.messages.length > 0 && ticket.activities.length > 0;
+  const effectiveTimelineFilter = showTimelineFilter ? timelineFilter : "all";
   const timelineItems = [
     ...ticket.activities.map((activity) => ({
       kind: "activity" as const,
@@ -554,9 +545,9 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
       })),
   ]
     .filter((item) =>
-      timelineFilter === "all"
+      effectiveTimelineFilter === "all"
         ? true
-        : timelineFilter === "comments"
+        : effectiveTimelineFilter === "comments"
           ? item.kind === "comment"
           : item.kind === "activity",
     )
@@ -611,6 +602,47 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   if (ticketPlans.length === 0 && addablePlans.length === 0) {
     emptySidebarSections.add("planning");
   }
+
+  const membersByName = new Map(listMembers().map((member) => [member.name, member]));
+  const activityLead = (activity: TicketActivity) => {
+    const meta = activity.meta ?? {};
+    const fields = Array.isArray(meta.fields) ? (meta.fields as string[]) : [];
+    if (activity.action === "status_changed") {
+      const to = typeof meta.to === "string" ? meta.to : "";
+      if (STATUS_ORDER.includes(to as TicketStatus)) {
+        return <TicketStatusIcon status={to as TicketStatus} className="size-4" />;
+      }
+    }
+    if (activity.action === "field_changed") {
+      if (fields.includes("due_date") || /^\d{4}-\d{2}-\d{2}$/.test(activity.detail ?? "")) {
+        return <CalendarDays className="size-4 text-muted-foreground" />;
+      }
+      if (fields.includes("priority")) {
+        return <PriorityIcon priority={ticket.priority} className="size-4" />;
+      }
+    }
+    if (activity.action === "issue_done") {
+      return <IssueStatusIcon status="done" className="size-4" />;
+    }
+    const member = membersByName.get(activity.actor);
+    return (
+      <InitialAvatar
+        name={activity.actor}
+        avatarUrl={member?.avatarUrl}
+        className="size-5 text-micro"
+      />
+    );
+  };
+
+  const activityDetail = (activity: TicketActivity): string => {
+    if (activity.action === "status_changed" && !activity.detail) {
+      const to = activity.meta?.to;
+      if (typeof to === "string") {
+        return labels.status[to as TicketStatus] ?? to;
+      }
+    }
+    return activity.detail ?? "";
+  };
 
   const sidebarSettings = {
     order: sidebar.order,
@@ -964,55 +996,59 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2.5">
                       <h2 className="text-title-sm font-semibold">
-                        {t(($) => $.detail.timeline)}
+                        {t(($) => $.detail.timeline_activity)}
                       </h2>
-                      <div
-                        role="tablist"
-                        aria-label={t(($) => $.detail.timeline)}
-                        className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
-                      >
-                        {(
-                          [
-                            {
-                              value: "all" as const,
-                              label: t(($) => $.detail.timeline_all),
-                              count: timelineTotal,
-                            },
-                            {
-                              value: "comments" as const,
-                              label: t(($) => $.detail.timeline_comments),
-                              count: ticket.messages.length,
-                            },
-                            {
-                              value: "activity" as const,
-                              label: t(($) => $.detail.timeline_activity),
-                              count: ticket.activities.length,
-                            },
-                          ] as const
-                        ).map((tab) => {
-                          const active = timelineFilter === tab.value;
-                          return (
-                            <button
-                              key={tab.value}
-                              type="button"
-                              role="tab"
-                              aria-selected={active}
-                              onClick={() => setTimelineFilter(tab.value)}
-                              className={cn(
-                                "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                active
-                                  ? "bg-surface text-foreground shadow-surface"
-                                  : "text-muted-foreground hover:text-foreground",
-                              )}
-                            >
-                              <span>{tab.label}</span>
-                              <span className="text-micro tabular-nums text-muted-foreground">
-                                {tab.count}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
+                      {showTimelineFilter && (
+                        <div
+                          role="tablist"
+                          aria-label={t(($) => $.detail.timeline)}
+                          className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+                        >
+                          {(
+                            [
+                              {
+                                value: "all" as const,
+                                label: t(($) => $.detail.timeline_all),
+                                count: null,
+                              },
+                              {
+                                value: "comments" as const,
+                                label: t(($) => $.detail.timeline_comments),
+                                count: ticket.messages.length,
+                              },
+                              {
+                                value: "activity" as const,
+                                label: t(($) => $.detail.timeline_activity),
+                                count: ticket.activities.length,
+                              },
+                            ] as const
+                          ).map((tab) => {
+                            const active = effectiveTimelineFilter === tab.value;
+                            return (
+                              <button
+                                key={tab.value}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                onClick={() => setTimelineFilter(tab.value)}
+                                className={cn(
+                                  "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                  active
+                                    ? "bg-surface text-foreground shadow-surface"
+                                    : "text-muted-foreground hover:text-foreground",
+                                )}
+                              >
+                                <span>{tab.label}</span>
+                                {tab.count !== null && (
+                                  <span className="text-micro tabular-nums text-muted-foreground">
+                                    {tab.count}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1038,32 +1074,40 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                             }
                           />
                         ) : (
-                          <div key={item.id} className="flex items-start gap-2.5 px-1 py-1">
-                            <InitialAvatar
-                              name={item.activity.actor}
-                              className="size-6 text-micro"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <p className="text-body">
-                                <span className="font-medium text-foreground">
+                          <div key={item.id} className="text-label text-muted-foreground">
+                            <div className="flex items-center">
+                              <div className="relative z-10 mr-2 flex w-4 shrink-0 justify-center bg-background">
+                                {activityLead(item.activity)}
+                              </div>
+                              <div className="flex min-w-0 flex-1 items-center gap-1">
+                                <span className="shrink-0 font-medium text-foreground">
                                   {item.activity.actor}
-                                </span>{" "}
-                                <span className="text-muted-foreground">
-                                  {activityKey(item.activity.action)}
                                 </span>
-                                {item.activity.detail && (
-                                  <>
-                                    {" "}
-                                    <span className="text-foreground">
-                                      {item.activity.detail}
-                                    </span>
-                                  </>
-                                )}
-                              </p>
+                                <span className="truncate">
+                                  {activityKey(item.activity.action)}
+                                  {activityDetail(item.activity) && (
+                                    <>
+                                      {" "}
+                                      <span className="text-foreground">
+                                        {activityDetail(item.activity)}
+                                      </span>
+                                    </>
+                                  )}
+                                </span>
+                                <Tooltip>
+                                  <TooltipTrigger
+                                    render={
+                                      <span className="ml-auto shrink-0 cursor-default text-caption tabular-nums">
+                                        {timeAgo(item.activity.at)}
+                                      </span>
+                                    }
+                                  />
+                                  <TooltipContent side="top">
+                                    {new Date(item.activity.at).toLocaleString(locale)}
+                                  </TooltipContent>
+                                </Tooltip>
+                              </div>
                             </div>
-                            <span className="shrink-0 pt-0.5 text-label text-muted-foreground">
-                              {formatTimelineTime(item.activity.at, locale)}
-                            </span>
                           </div>
                         ),
                       )}

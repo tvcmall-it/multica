@@ -196,6 +196,7 @@ function mapActivity(dto: TicketActivityDTO): TicketActivity {
     actor: dto.actor_name || dto.actor_type || "system",
     action,
     detail,
+    meta: payload,
     at: dto.created_at,
   };
 }
