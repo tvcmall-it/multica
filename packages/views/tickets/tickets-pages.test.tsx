@@ -415,6 +415,7 @@ describe("ticket create dialog", () => {
       const text = screen.getByRole("textbox", { name: "Description" }).textContent ?? "";
       expect(text).toContain("Background & pain points");
       expect(text).toContain("Expected outcome");
+      expect(text).not.toContain("Acceptance criteria");
       expect(text).not.toContain("What is the current process");
     });
   });

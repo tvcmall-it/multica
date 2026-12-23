@@ -191,7 +191,7 @@
     "submit_manual": "Create ticket",
     "expand_tooltip": "Expand",
     "collapse_tooltip": "Collapse",
-    "description_template": "**1. Background & pain points**\n- Current process:\n- Key pain points:\n- Impact:\n\n**2. Requirements**\n- Request:\n- Scope boundaries:\n\n**3. Expected outcome**\n- Desired result:\n- Success metrics:\n\n**4. Acceptance criteria**\n- Acceptance conditions:\n- Verification method:\n\n**5. Beneficiaries & benefits**\n- Beneficiaries:\n- Expected benefits:\n\n**6. Current workarounds**\n- Current workaround:\n- Main cost:"
+    "description_template": "**1. Background & pain points**\n- Current process:\n- Key pain points:\n- Impact:\n\n**2. Requirements**\n- Request:\n- Scope boundaries:\n\n**3. Expected outcome**\n- Desired result:\n- Success metrics:\n\n**4. Beneficiaries & benefits**\n- Beneficiaries:\n- Expected benefits:\n\n**5. Current workarounds**\n- Current workaround:\n- Main cost:"
   },
   "detail": {
     "back": "All tickets",
