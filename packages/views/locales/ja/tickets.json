@@ -530,7 +530,10 @@
     "field_changed": "updated the ticket",
     "requirement_created": "created a task",
     "requirement_removed": "removed a task",
-    "online_fix_created": "created an online fix ticket"
+    "online_fix_created": "created an online fix ticket",
+    "activity_count_other": "アクティビティ {{count}} 件",
+    "show_more_activities_other": "アクティビティをさらに {{count}} 件表示",
+    "summary_status_to": "ステータスを {{status}} に変更"
   },
   "support_home": {
     "badge": "Customer request portal",

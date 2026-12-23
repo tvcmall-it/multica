@@ -530,7 +530,10 @@
     "field_changed": "updated the ticket",
     "requirement_created": "created a task",
     "requirement_removed": "removed a task",
-    "online_fix_created": "created an online fix ticket"
+    "online_fix_created": "created an online fix ticket",
+    "activity_count_other": "활동 {{count}}개",
+    "show_more_activities_other": "활동 {{count}}개 더 보기",
+    "summary_status_to": "상태: {{status}}"
   },
   "support_home": {
     "badge": "Customer request portal",

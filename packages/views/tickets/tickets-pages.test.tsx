@@ -157,6 +157,19 @@ describe("ticket workbench pages", () => {
     ).toBeInTheDocument();
   });
 
+  it("folds consecutive ticket activities into an expandable summary", () => {
+    renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
+    const summary = screen.getByRole("button", { name: /3 activities/ });
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    const group = summary.closest("[data-ticket-process-group]") as HTMLElement;
+    expect(within(group).queryByText(/created issue/)).not.toBeInTheDocument();
+
+    fireEvent.click(summary);
+    expect(summary).toHaveAttribute("aria-expanded", "true");
+    expect(within(group).getAllByText(/created issue/).length).toBeGreaterThan(0);
+    expect(within(group).getByText("MUL-118")).toBeInTheDocument();
+  });
+
   it("switches between manual and agent Issue creation modes", () => {
     renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
     fireEvent.click(screen.getAllByRole("button", { name: "Add task" })[0]!);

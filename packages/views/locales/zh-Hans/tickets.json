@@ -530,7 +530,10 @@
     "field_changed": "更新了工单",
     "requirement_created": "创建了任务",
     "requirement_removed": "移除了任务",
-    "online_fix_created": "创建了线上修复工单"
+    "online_fix_created": "创建了线上修复工单",
+    "activity_count_other": "{{count}} 条动态",
+    "show_more_activities_other": "展开更早 {{count}} 条动态",
+    "summary_status_to": "状态改为 {{status}}"
   },
   "support_home": {
     "badge": "客户需求门户",

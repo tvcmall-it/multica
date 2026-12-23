@@ -50,7 +50,6 @@ import { toast } from "sonner";
 import { useAuthStore } from "@multica/core/auth";
 import { issueRouteRef, paths } from "@multica/core/paths";
 import { ticketPaths } from "./routes";
-import { normalizeTicketTime } from "./time";
 import { AppLink, useNavigation } from "../navigation";
 import {
   AnimatedRightSidebar,
@@ -58,7 +57,7 @@ import {
   rightSidebarPanelMotionProps,
   useAnimatedRightSidebarState,
 } from "../layout/animated-right-sidebar";
-import { useLocale, useT, useTimeAgo } from "../i18n";
+import { useT } from "../i18n";
 import {
   ContentEditor,
   ReadonlyContent,
@@ -85,6 +84,10 @@ import {
 import { AddRequirementDialog } from "./components/add-requirement-dialog";
 import { CreateTicketDialog } from "./components/create-ticket-dialog";
 import { TicketCommentCard } from "./components/ticket-comment-card";
+import {
+  TicketActivityGroup,
+  TicketActivityRow,
+} from "./components/ticket-activity-timeline";
 import { TicketActionsMenu } from "./components/ticket-actions-menu";
 import { TicketPinnedComments } from "./components/ticket-pinned-comments";
 import { uploadTicketEditorFile } from "./components/ticket-editor-upload";
@@ -101,6 +104,7 @@ import {
 } from "./components/ticket-sidebar-settings";
 import { TicketSourceIcon, TicketTypeIcon } from "./components/ticket-icons";
 import { ticketPriorityToken } from "./components/view-config";
+import { groupTicketTimeline } from "./timeline-groups";
 import {
   PropRow,
   TicketSidebarCollapsible,
@@ -127,13 +131,12 @@ import {
   removeRequirement,
   updateTicket,
 } from "./mock-data";
-import { listMembers } from "./permissions-data";
 import { getIssueProgress } from "./progress";
 import { TicketWorkbenchShell } from "./workbench-shell";
 import type {
   Requirement,
   Ticket,
-  TicketActivity,
+  TicketMessage,
   TicketPriority,
   TicketStatus,
   TicketType,
@@ -193,8 +196,6 @@ function readRequirementRowProperties(): RequirementRowProperties {
 export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   const { t } = useT("tickets");
   const { t: tLayout } = useT("layout");
-  const locale = useLocale();
-  const timeAgo = useTimeAgo();
   const navigation = useNavigation();
   const labels = useTicketLabels();
   const user = useAuthStore((state) => state.user);
@@ -231,6 +232,11 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   const [fixDialogOpen, setFixDialogOpen] = useState(false);
   const [requirementDraftTitle, setRequirementDraftTitle] = useState("");
   const [timelineFilter, setTimelineFilter] = useState<"all" | "comments" | "activity">("all");
+  // Per-session activity fold overrides, matching Issues' timeline behavior.
+  const [expandedActivityIds, setExpandedActivityIds] = useState<Set<string>>(() => new Set());
+  const [collapsedActivityIds, setCollapsedActivityIds] = useState<Set<string>>(() => new Set());
+  const [showOlderActivityIds, setShowOlderActivityIds] = useState<Set<string>>(() => new Set());
+  const [preservedActivityIds, setPreservedActivityIds] = useState<Set<string>>(() => new Set());
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [workflowOpen, setWorkflowOpen] = useState(true);
   const [planningOpen, setPlanningOpen] = useState(true);
@@ -272,6 +278,11 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
     setDescriptionEditing(false);
     setFeedbackEditing(false);
     setCommentComposerActive(false);
+    setTimelineFilter("all");
+    setExpandedActivityIds(new Set());
+    setCollapsedActivityIds(new Set());
+    setShowOlderActivityIds(new Set());
+    setPreservedActivityIds(new Set());
   }, [ticketId]);
 
   useEffect(() => {
@@ -434,6 +445,9 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
       comment
     ).trim();
     if (!body) return;
+    // Keep the previously trailing activity block expanded (with its summary
+    // header) instead of collapsing it now that a comment sits below it.
+    preserveTrailingActivity();
     addTicketMessage(ticket.id, {
       author: "support",
       authorName: actorName,
@@ -601,49 +615,58 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
           : item.kind === "activity",
     )
     .sort((a, b) => parseTimelineTime(a.at) - parseTimelineTime(b.at));
-  const activityKey = (action: TicketActivity["action"]) => {
-    switch (action) {
-      case "created_ticket":
-        return t(($) => $.activity.created_ticket);
-      case "submitted":
-        return t(($) => $.activity.submitted);
-      case "triaged":
-        return t(($) => $.activity.triaged);
-      case "accepted":
-        return t(($) => $.activity.accepted);
-      case "rejected":
-        return t(($) => $.activity.rejected);
-      case "needs_info":
-        return t(($) => $.activity.needs_info);
-      case "mark_duplicate":
-        return t(($) => $.activity.mark_duplicate);
-      case "planned":
-        return t(($) => $.activity.planned);
-      case "scheduled":
-        return t(($) => $.activity.scheduled);
-      case "issue_created":
-        return t(($) => $.activity.issue_created);
-      case "issue_linked":
-        return t(($) => $.activity.issue_linked);
-      case "issue_done":
-        return t(($) => $.activity.issue_done);
-      case "status_changed":
-        return t(($) => $.activity.status_changed);
-      case "version_released":
-        return t(($) => $.activity.version_released);
-      case "accepted_by_reporter":
-        return t(($) => $.activity.accepted_by_reporter);
-      case "requirement_created":
-        return t(($) => $.activity.requirement_created);
-      case "requirement_removed":
-        return t(($) => $.activity.requirement_removed);
-      case "online_fix_created":
-        return t(($) => $.activity.online_fix_created);
-      case "comment":
-        return t(($) => $.activity.comment);
-      default:
-        return t(($) => $.activity.field_changed);
+  const timelineGroups =
+    effectiveTimelineFilter === "all" ? groupTicketTimeline(timelineItems) : [];
+  const lastTimelineGroup =
+    effectiveTimelineFilter === "all"
+      ? timelineGroups[timelineGroups.length - 1]
+      : undefined;
+  const trailingActivityGroupId =
+    lastTimelineGroup?.type === "activities" ? lastTimelineGroup.id : null;
+
+  const toggleActivityBlock = (id: string, currentlyExpanded: boolean) => {
+    if (currentlyExpanded) {
+      setCollapsedActivityIds((prev) => {
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      });
+      setExpandedActivityIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    } else {
+      setExpandedActivityIds((prev) => {
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      });
+      setCollapsedActivityIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
+  };
+  const showOlderActivities = (id: string) => {
+    setShowOlderActivityIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  };
+  const preserveTrailingActivity = () => {
+    if (!trailingActivityGroupId) return;
+    setPreservedActivityIds((prev) => {
+      if (prev.has(trailingActivityGroupId)) return prev;
+      const next = new Set(prev);
+      next.add(trailingActivityGroupId);
+      return next;
+    });
   };
 
   const emptySidebarSections = new Set<TicketSidebarSection>();
@@ -652,46 +675,19 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
     emptySidebarSections.add("planning");
   }
 
-  const membersByName = new Map(listMembers().map((member) => [member.name, member]));
-  const activityLead = (activity: TicketActivity) => {
-    const meta = activity.meta ?? {};
-    const fields = Array.isArray(meta.fields) ? (meta.fields as string[]) : [];
-    if (activity.action === "status_changed") {
-      const to = typeof meta.to === "string" ? meta.to : "";
-      if (STATUS_ORDER.includes(to as TicketStatus)) {
-        return <TicketStatusIcon status={to as TicketStatus} className="size-4" />;
-      }
-    }
-    if (activity.action === "field_changed") {
-      if (fields.includes("due_date") || /^\d{4}-\d{2}-\d{2}$/.test(activity.detail ?? "")) {
-        return <CalendarDays className="size-4 text-muted-foreground" />;
-      }
-      if (fields.includes("priority")) {
-        return <PriorityIcon priority={ticket.priority} className="size-4" />;
-      }
-    }
-    if (activity.action === "issue_done") {
-      return <IssueStatusIcon status="done" className="size-4" />;
-    }
-    const member = membersByName.get(activity.actor);
-    return (
-      <InitialAvatar
-        name={activity.actor}
-        avatarUrl={member?.avatarUrl}
-        size="sm"
-      />
-    );
-  };
-
-  const activityDetail = (activity: TicketActivity): string => {
-    if (activity.action === "status_changed" && !activity.detail) {
-      const to = activity.meta?.to;
-      if (typeof to === "string") {
-        return labels.status[to as TicketStatus] ?? to;
-      }
-    }
-    return activity.detail ?? "";
-  };
+  const renderCommentCard = (message: TicketMessage) => (
+    <TicketCommentCard
+      key={message.id}
+      ticketId={ticket.id}
+      message={message}
+      replies={ticket.messages.filter(
+        (item) => item.parentId === message.id,
+      )}
+      actorName={actorName}
+      onChanged={syncTicket}
+      onCreateRequirement={(draftTitle) => openRequirementDialog(draftTitle)}
+    />
+  );
 
   const sidebarSettings = {
     order: sidebar.order,
@@ -1117,60 +1113,47 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                     <p className="mt-4 text-body text-muted-foreground">
                       {t(($) => $.detail.conversation_empty)}
                     </p>
-                  ) : (
+                  ) : effectiveTimelineFilter === "all" ? (
+                    <div className="mt-4 space-y-3">
+                      {timelineGroups.map((group) =>
+                        group.type === "comment" ? (
+                          renderCommentCard(group.item.message)
+                        ) : (
+                          <TicketActivityGroup
+                            key={group.id}
+                            activities={group.activities}
+                            isTrailing={group.id === trailingActivityGroupId}
+                            preserveExpanded={preservedActivityIds.has(group.id)}
+                            ticketPriority={ticket.priority}
+                            manuallyExpanded={expandedActivityIds.has(group.id)}
+                            manuallyCollapsed={collapsedActivityIds.has(group.id)}
+                            showOlder={showOlderActivityIds.has(group.id)}
+                            onToggle={(currentlyExpanded) =>
+                              toggleActivityBlock(group.id, currentlyExpanded)
+                            }
+                            onToggleShowOlder={() => showOlderActivities(group.id)}
+                          />
+                        ),
+                      )}
+                    </div>
+                  ) : effectiveTimelineFilter === "comments" ? (
                     <div className="mt-4 space-y-3">
                       {timelineItems.map((item) =>
-                        item.kind === "comment" ? (
-                          <TicketCommentCard
+                        item.kind === "comment"
+                          ? renderCommentCard(item.message)
+                          : null,
+                      )}
+                    </div>
+                  ) : (
+                    <div className="mt-4 flex flex-col gap-2.5">
+                      {timelineItems.map((item) =>
+                        item.kind === "activity" ? (
+                          <TicketActivityRow
                             key={item.id}
-                            ticketId={ticket.id}
-                            message={item.message}
-                            replies={ticket.messages.filter(
-                              (message) => message.parentId === item.message.id,
-                            )}
-                            actorName={actorName}
-                            onChanged={syncTicket}
-                            onCreateRequirement={(draftTitle) =>
-                              openRequirementDialog(draftTitle)
-                            }
+                            activity={item.activity}
+                            ticketPriority={ticket.priority}
                           />
-                        ) : (
-                          <div key={item.id} className="text-label text-muted-foreground">
-                            <div className="flex items-center">
-                              <div className="relative z-10 mr-2 flex w-4 shrink-0 justify-center bg-background">
-                                {activityLead(item.activity)}
-                              </div>
-                              <div className="flex min-w-0 flex-1 items-center gap-1">
-                                <span className="shrink-0 font-medium text-foreground">
-                                  {item.activity.actor}
-                                </span>
-                                <span className="truncate">
-                                  {activityKey(item.activity.action)}
-                                  {activityDetail(item.activity) && (
-                                    <>
-                                      {" "}
-                                      <span className="text-foreground">
-                                        {activityDetail(item.activity)}
-                                      </span>
-                                    </>
-                                  )}
-                                </span>
-                                <Tooltip>
-                                  <TooltipTrigger
-                                    render={
-                                      <span className="ml-auto shrink-0 cursor-default text-caption tabular-nums">
-                                        {timeAgo(normalizeTicketTime(item.activity.at))}
-                                      </span>
-                                    }
-                                  />
-                                  <TooltipContent side="top">
-                                    {new Date(normalizeTicketTime(item.activity.at)).toLocaleString(locale)}
-                                  </TooltipContent>
-                                </Tooltip>
-                              </div>
-                            </div>
-                          </div>
-                        ),
+                        ) : null,
                       )}
                     </div>
                   )}

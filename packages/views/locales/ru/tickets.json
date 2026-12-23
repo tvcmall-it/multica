@@ -530,7 +530,16 @@
     "field_changed": "updated the ticket",
     "requirement_created": "created a task",
     "requirement_removed": "removed a task",
-    "online_fix_created": "created an online fix ticket"
+    "online_fix_created": "created an online fix ticket",
+    "activity_count_one": "{{count}} событие",
+    "activity_count_few": "{{count}} события",
+    "activity_count_many": "{{count}} событий",
+    "activity_count_other": "{{count}} события",
+    "show_more_activities_one": "Показать ещё {{count}} событие",
+    "show_more_activities_few": "Показать ещё {{count}} события",
+    "show_more_activities_many": "Показать ещё {{count}} событий",
+    "show_more_activities_other": "Показать ещё {{count}} события",
+    "summary_status_to": "Статус: {{status}}"
   },
   "support_home": {
     "badge": "Customer request portal",
