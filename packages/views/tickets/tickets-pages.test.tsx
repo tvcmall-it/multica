@@ -397,15 +397,19 @@ describe("ticket workbench pages", () => {
 });
 
 describe("ticket create dialog", () => {
-  it("offers business as a ticket source", () => {
+  it("defaults to the business source and offers other sources", () => {
     renderPage(<TicketsWorkbenchPage />, "/tickets");
     fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
     const dialog = screen.getByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: /Source.*Product/ }));
-    expect(screen.getByRole("menuitem", { name: /Business/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("menuitem", { name: /Business/ }));
     expect(
       within(dialog).getByRole("button", { name: /Source.*Business/ }),
+    ).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Source.*Business/ }));
+    expect(screen.getByRole("menuitem", { name: /^Product$/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Developer$/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Product$/ }));
+    expect(
+      within(dialog).getByRole("button", { name: /Source.*Product/ }),
     ).toBeInTheDocument();
   });
 
@@ -414,8 +418,6 @@ describe("ticket create dialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
     const dialog = screen.getByRole("dialog");
 
-    fireEvent.click(within(dialog).getByRole("button", { name: /Source.*Product/ }));
-    fireEvent.click(screen.getByRole("menuitem", { name: /^Business$/ }));
     expect(within(dialog).getByRole("button", { name: /Type.*Feature/ })).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: /Type/ }));
     expect(screen.getByRole("menuitem", { name: /^Feature$/ })).toBeInTheDocument();
@@ -423,9 +425,16 @@ describe("ticket create dialog", () => {
     expect(screen.getByRole("menuitem", { name: /^Improvement$/ })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /^Tech debt$/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /^Research$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Task$/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: /^Improvement$/ }));
 
+    // Compatible type survives a source change; incompatible type resets to the
+    // new source's default.
     fireEvent.click(within(dialog).getByRole("button", { name: /Source.*Business/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Product$/ }));
+    expect(within(dialog).getByRole("button", { name: /Type.*Improvement/ })).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /Source.*Product/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: /^Developer$/ }));
     expect(within(dialog).getByRole("button", { name: /Type.*Tech debt/ })).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: /Type/ }));

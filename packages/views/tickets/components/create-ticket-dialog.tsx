@@ -123,13 +123,13 @@ export function CreateTicketDialog({
   const [hasTitle, setHasTitle] = useState(Boolean((defaults?.title ?? "").trim()));
   const [description, setDescription] = useState(defaults?.description ?? "");
   const [relatedTicketId, setRelatedTicketId] = useState(defaults?.relatedTicketId ?? "");
-  const [source, setSource] = useState<TicketSource>("product");
+  const [source, setSource] = useState<TicketSource>("business");
   const [priority, setPriority] = useState<TicketPriority>("p2");
   const [type, setType] = useState<TicketType>(() => {
     const requested = defaults?.type;
-    return requested && isTicketTypeAllowedForSource("product", requested)
+    return requested && isTicketTypeAllowedForSource("business", requested)
       ? requested
-      : defaultTicketTypeForSource("product");
+      : defaultTicketTypeForSource("business");
   });
   const [assignee, setAssignee] = useState("");
   const promptEditorRef = useRef<ContentEditorRef>(null);
@@ -155,14 +155,14 @@ export function CreateTicketDialog({
     setHasTitle(Boolean((defaults?.title ?? "").trim()));
     setDescription(defaults?.description ?? "");
     setRelatedTicketId(defaults?.relatedTicketId ?? "");
-    setSource("product");
+    setSource("business");
     setActorId("");
     setPriority("p2");
     const requestedType = defaults?.type;
     setType(
-      requestedType && isTicketTypeAllowedForSource("product", requestedType)
+      requestedType && isTicketTypeAllowedForSource("business", requestedType)
         ? requestedType
-        : defaultTicketTypeForSource("product"),
+        : defaultTicketTypeForSource("business"),
     );
     setAssignee("");
   }, [
