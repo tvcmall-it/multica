@@ -40,6 +40,7 @@ type PlanInput struct {
 	StartDate     string `json:"start_date"`
 	EndDate       string `json:"end_date"`
 	Objective     string `json:"objective"`
+	Status        string `json:"status"`
 	OwnerMemberID string `json:"owner_member_id"`
 }
 
@@ -103,7 +104,14 @@ func (s *Service) CreatePlan(ctx context.Context, p Principal, in PlanInput) (Pl
 	if in.OwnerMemberID == "" {
 		in.OwnerMemberID = p.Member.ID
 	}
-	w := PlanWrite{ProjectID: in.ProjectID, Name: in.Name, PlanType: in.PlanType, StartDate: in.StartDate, EndDate: in.EndDate, Objective: in.Objective, Status: "draft", OwnerMemberID: in.OwnerMemberID, CreatedByMemberID: p.Member.ID}
+	status := strings.TrimSpace(in.Status)
+	if status == "" {
+		status = "draft"
+	}
+	if status != "draft" && status != "approved" && status != "active" {
+		return Plan{}, badRequest("invalid_plan_status", "initial plan status must be draft, approved or active")
+	}
+	w := PlanWrite{ProjectID: in.ProjectID, Name: in.Name, PlanType: in.PlanType, StartDate: in.StartDate, EndDate: in.EndDate, Objective: in.Objective, Status: status, OwnerMemberID: in.OwnerMemberID, CreatedByMemberID: p.Member.ID}
 	var out Plan
 	err := s.withTx(ctx, func(st *Store) error {
 		if err := s.validatePlanWrite(ctx, p, st, w); err != nil {

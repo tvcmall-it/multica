@@ -39,6 +39,7 @@ import {
   StatusBadge,
   useTicketLabels,
 } from "./labels";
+import { PlanStatusIcon, PlanTypeIcon } from "./plan-icons";
 import { CreatePlanDialog } from "./components/create-plan-dialog";
 import { TicketRow } from "./components/ticket-list";
 import {
@@ -84,7 +85,7 @@ export function TicketsPlanningPage() {
   return (
     <TicketWorkbenchShell active="planning">
       <div className="flex min-h-0 flex-1">
-        <aside className="flex w-[min(320px,36vw)] shrink-0 flex-col border-r border-border">
+        <aside className="flex w-[clamp(200px,var(--sidebar-panel-width,280px),320px)] shrink-0 flex-col border-r border-border">
           <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-5">
             <div className="flex items-center gap-2">
               <Milestone className="size-4 text-muted-foreground" />
@@ -128,13 +129,20 @@ export function TicketsPlanningPage() {
                             {plan.name}
                           </span>
                           <StatusBadge tone={PLAN_TONE[plan.status]}>
+                            <PlanStatusIcon
+                              status={plan.status}
+                              className="size-3"
+                            />
                             {labels.planStatus[plan.status]}
                           </StatusBadge>
                         </span>
                         <span className="flex items-center gap-2 text-caption text-muted-foreground">
                           <span>{project?.name}</span>
                           <span>·</span>
-                          <span>{labels.planType[plan.planType]}</span>
+                          <span className="inline-flex items-center gap-1">
+                            <PlanTypeIcon type={plan.planType} className="size-3" />
+                            {labels.planType[plan.planType]}
+                          </span>
                           <span className="ml-auto tabular-nums">{progress.committedPercent}%</span>
                         </span>
                       </button>
@@ -242,7 +250,10 @@ function PlanDetail({
             <Milestone aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <span className="truncate">{plan.name}</span>
           </h1>
-          <StatusBadge tone={PLAN_TONE[plan.status]}>{labels.planStatus[plan.status]}</StatusBadge>
+          <StatusBadge tone={PLAN_TONE[plan.status]}>
+            <PlanStatusIcon status={plan.status} className="size-3" />
+            {labels.planStatus[plan.status]}
+          </StatusBadge>
           <span className="hidden px-1 text-caption text-muted-foreground lg:inline">
             {plan.startDate} - {plan.endDate}
           </span>
@@ -256,6 +267,7 @@ function PlanDetail({
             <DropdownMenuTrigger
               render={
                 <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-muted-foreground">
+                  <PlanStatusIcon status={plan.status} className="size-3.5" />
                   {labels.planStatus[plan.status]}
                   <ChevronDown className="size-3" />
                 </Button>
@@ -272,7 +284,10 @@ function PlanDetail({
                     }}
                     className="justify-between"
                   >
-                    {labels.planStatus[status]}
+                    <span className="flex items-center gap-2">
+                      <PlanStatusIcon status={status} className="size-3.5" />
+                      {labels.planStatus[status]}
+                    </span>
                     {status === plan.status && <Check />}
                   </DropdownMenuItem>
                 ))}
@@ -401,6 +416,7 @@ function PlanDetail({
                     <TicketRow
                       key={item.ticketId}
                       ticket={ticket}
+                      parity={index % 2 === 0 ? "even" : "odd"}
                       showProject={false}
                       trailing={
                         <>

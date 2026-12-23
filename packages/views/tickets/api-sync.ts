@@ -16,6 +16,7 @@ import { replaceTicketDataFromApi, setTicketMutationSync } from "./mock-data";
 import {
   setPermissionMutationSync,
   replacePermissionsFromApi,
+  listMembers,
   PERMISSION_IDS,
   PERMISSION_ROLES,
   type PermissionId,
@@ -585,6 +586,7 @@ export function registerTicketSyncHandlers(): void {
     },
     onCreatePlan(plan) {
       if (!isUUID(plan.projectId)) return;
+      const owner = listMembers().find((member) => member.name === plan.owner);
       void ticketApi
         .createPlan({
           project_id: plan.projectId,
@@ -593,7 +595,8 @@ export function registerTicketSyncHandlers(): void {
           start_date: plan.startDate,
           end_date: plan.endDate,
           objective: plan.objective,
-          ...(currentMemberId ? { owner_member_id: currentMemberId } : {}),
+          status: plan.status,
+          ...(owner?.id || currentMemberId ? { owner_member_id: owner?.id || currentMemberId } : {}),
         })
         .catch(ignoreError("create plan"));
     },
@@ -603,6 +606,7 @@ export function registerTicketSyncHandlers(): void {
         void ticketApi.transitionPlan(plan.id, plan.status).catch(ignoreError("transition plan"));
         return;
       }
+      const owner = listMembers().find((member) => member.name === plan.owner);
       void ticketApi
         .updatePlan(plan.id, {
           name: plan.name,
@@ -610,6 +614,7 @@ export function registerTicketSyncHandlers(): void {
           start_date: plan.startDate,
           end_date: plan.endDate,
           objective: plan.objective,
+          ...(owner ? { owner_member_id: owner.id } : {}),
         })
         .catch(ignoreError("update plan"));
     },

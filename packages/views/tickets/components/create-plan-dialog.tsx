@@ -19,15 +19,14 @@ import {
   CalendarClock,
   CalendarDays,
   ChevronRight,
-  CircleUser,
   FolderKanban,
   Maximize2,
   Minimize2,
-  Target,
   X,
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { createShortcutChord } from "@multica/core/shortcuts";
+import { useAuthStore } from "@multica/core/auth";
 import {
   ContentEditor,
   TitleEditor,
@@ -36,8 +35,10 @@ import {
 } from "../../editor";
 import { useT } from "../../i18n";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
-import { useTicketLabels } from "../labels";
+import { InitialAvatar, useTicketLabels } from "../labels";
 import { createPlan, listProjects } from "../mock-data";
+import { listMembers, type PermissionRole } from "../permissions-data";
+import { PlanStatusIcon, PlanTypeIcon } from "../plan-icons";
 import type { PlanStatus, PlanType, ProductPlan } from "../types";
 import { DateOnlyPicker } from "./date-only-picker";
 import { SearchablePicker } from "./searchable-picker";
@@ -50,7 +51,7 @@ export interface CreatePlanDialogDefaults {
 
 const PLAN_STATUSES: PlanStatus[] = ["draft", "approved", "active"];
 const PLAN_TYPES: PlanType[] = ["monthly", "quarterly"];
-const OWNERS = ["陈安", "林可", "周远"];
+const OWNER_ROLES: PermissionRole[] = ["owner", "admin", "product", "developer"];
 
 const SEND_SHORTCUT = createShortcutChord("Enter", { primary: true });
 
@@ -73,7 +74,25 @@ export function CreatePlanDialog({
 }) {
   const { t } = useT("tickets");
   const labels = useTicketLabels();
+  const authUser = useAuthStore((state) => state.user);
   const projects = listProjects();
+  const members = listMembers();
+  const currentMember =
+    members.find(
+      (member) =>
+        (authUser?.email && member.email.toLowerCase() === authUser.email.toLowerCase()) ||
+        (authUser?.name && member.name === authUser.name),
+    ) ?? null;
+  const currentUserName =
+    currentMember?.name || authUser?.name || authUser?.email || "";
+  const canPickOwner = Boolean(currentMember && OWNER_ROLES.includes(currentMember.role));
+  const ownerOptions = members
+    .filter((member) => member.status === "active" && OWNER_ROLES.includes(member.role))
+    .map((member) => ({
+      value: member.name,
+      label: member.name,
+      icon: <InitialAvatar name={member.name} className="size-5 text-[10px]" />,
+    }));
   const [expanded, setExpanded] = useState(false);
   const [keepOpen, setKeepOpen] = useState(false);
   const [nameSeed, setNameSeed] = useState("");
@@ -83,7 +102,7 @@ export function CreatePlanDialog({
   const [projectId, setProjectId] = useState(defaults?.projectId ?? projects[0]?.id ?? "");
   const [planType, setPlanType] = useState<PlanType>("monthly");
   const [status, setStatus] = useState<PlanStatus>("draft");
-  const [owner, setOwner] = useState(OWNERS[0]!);
+  const [owner, setOwner] = useState(() => currentUserName);
   const [startDate, setStartDate] = useState("2026-12-01");
   const [endDate, setEndDate] = useState("2026-12-31");
   const [formResetKey, setFormResetKey] = useState(0);
@@ -101,7 +120,7 @@ export function CreatePlanDialog({
     setProjectId(project?.id ?? "");
     setPlanType("monthly");
     setStatus("draft");
-    setOwner(OWNERS[0]!);
+    setOwner(currentUserName);
     const dates = defaultDates("monthly");
     setStartDate(dates.start);
     setEndDate(dates.end);
@@ -152,11 +171,11 @@ export function CreatePlanDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        animateSize
         showCloseButton={false}
         className={cn(
           "flex flex-col gap-0 overflow-hidden",
           "!top-1/2 !left-1/2 !-translate-x-1/2",
-          "[interpolate-size:allow-keywords] [transition-property:width,max-width,height] [transition-duration:200ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] motion-reduce:[transition-duration:0ms]",
           "!w-full !max-w-[calc(100%-1.5rem)] p-0",
           expanded
             ? "!h-5/6 !-translate-y-1/2 sm:!max-w-4xl"
@@ -246,38 +265,62 @@ export function CreatePlanDialog({
               onChange={setProjectId}
             />
             <PlanPill
-              valueIcon={<CalendarDays className="size-3.5 text-muted-foreground" />}
+              valueIcon={<PlanTypeIcon type={planType} />}
               label={t(($) => $.common.type)}
               value={labels.planType[planType]}
               options={PLAN_TYPES.map((value) => ({
                 value,
                 label: labels.planType[value],
-                icon: <CalendarDays className="size-3.5 text-muted-foreground" />,
+                icon: <PlanTypeIcon type={value} />,
               }))}
               onChange={(value) => changeType(value as PlanType)}
             />
             <PlanPill
-              valueIcon={<Target className="size-3.5 text-muted-foreground" />}
+              valueIcon={<PlanStatusIcon status={status} />}
               label={t(($) => $.common.status)}
               value={labels.planStatus[status]}
               options={PLAN_STATUSES.map((value) => ({
                 value,
                 label: labels.planStatus[value],
-                icon: <Target className="size-3.5 text-muted-foreground" />,
+                icon: <PlanStatusIcon status={value} />,
               }))}
               onChange={(value) => setStatus(value as PlanStatus)}
             />
-            <PlanPill
-              valueIcon={<CircleUser className="size-3.5 text-muted-foreground" />}
-              label={t(($) => $.planning.owner)}
-              value={owner}
-              options={OWNERS.map((value) => ({
-                value,
-                label: value,
-                icon: <CircleUser className="size-3.5 text-muted-foreground" />,
-              }))}
-              onChange={setOwner}
-            />
+            {canPickOwner ? (
+              <SearchablePicker
+                title={t(($) => $.planning.owner)}
+                searchPlaceholder={t(($) => $.detail.search_assignee)}
+                groups={[
+                  {
+                    label: t(($) => $.detail.members_label),
+                    options: ownerOptions,
+                  },
+                ]}
+                selected={owner}
+                onSelect={setOwner}
+                trigger={
+                  <PillButton>
+                    <InitialAvatar name={owner || "?"} className="size-5 text-[10px]" />
+                    <span className="max-w-32 truncate">
+                      <span className="text-muted-foreground">
+                        {t(($) => $.planning.owner)}
+                      </span>
+                      <span className="text-foreground"> · {owner}</span>
+                    </span>
+                  </PillButton>
+                }
+              />
+            ) : (
+              <PillButton disabled className="cursor-default opacity-100">
+                <InitialAvatar name={owner || "?"} className="size-5 text-[10px]" />
+                <span className="max-w-32 truncate">
+                  <span className="text-muted-foreground">
+                    {t(($) => $.planning.owner)}
+                  </span>
+                  <span className="text-foreground"> · {owner}</span>
+                </span>
+              </PillButton>
+            )}
             <DateOnlyPicker
               label={t(($) => $.planning.start_date)}
               value={startDate || null}
@@ -337,7 +380,8 @@ function PlanPill({
   options: { value: string; label: string; icon?: ReactNode }[];
   onChange: (value: string) => void;
 }) {
-  const selected = options.find((option) => option.label === value)?.value ?? value;
+  const selectedOption = options.find((option) => option.label === value);
+  const selected = selectedOption?.value ?? value;
   return (
     <SearchablePicker
       title={label}
@@ -346,7 +390,7 @@ function PlanPill({
       onSelect={onChange}
       trigger={
         <PillButton>
-          {valueIcon}
+          {selectedOption?.icon ?? valueIcon}
           <span className="max-w-32 truncate">
             <span className="text-muted-foreground">{label}</span>
             {value ? <span className="text-foreground"> · {value}</span> : null}

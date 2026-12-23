@@ -98,6 +98,24 @@ describe("ticket workbench pages", () => {
     expect(screen.getByText("Dec 31")).toBeInTheDocument();
   });
 
+  it("defaults plan owner to the current user and restricts owner choices by role", () => {
+    renderPage(<TicketsPlanningPage />, "/tickets/planning");
+    fireEvent.click(screen.getAllByRole("button", { name: "New plan" })[0]!);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getAllByText(/Owner|负责人/).length).toBeGreaterThan(0);
+    expect(within(dialog).getAllByText(/林可/).length).toBeGreaterThan(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: /Owner.*林可|负责人.*林可/ }));
+    expect(screen.getByRole("menuitem", { name: /陈安/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /孙悦/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /李娜/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /周远/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /王敏/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /刘洋/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /吴桐/ })).not.toBeInTheDocument();
+    expect(document.querySelector('svg[data-status="plan-type:monthly"]')).toBeTruthy();
+    expect(document.querySelector('svg[data-status="plan:draft"]')).toBeTruthy();
+  });
+
   it("renders product planning with committed progress", () => {
     renderPage(<TicketsPlanningPage />, "/tickets/planning");
     expect(screen.getAllByText("2026 年 12 月规划").length).toBeGreaterThan(0);
@@ -115,13 +133,13 @@ describe("ticket workbench pages", () => {
     renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
     expect(screen.getAllByText("订单明细批量导出与异步下载").length).toBeGreaterThan(0);
     expect(screen.getAllByText("MUL-118").length).toBeGreaterThan(0);
-    expect(screen.getByText("Requirements")).toBeInTheDocument();
+    expect(screen.getByText("Tasks")).toBeInTheDocument();
     expect(screen.getAllByText("导出 API：流式生成订单明细").length).toBeGreaterThan(0);
     expect(screen.getAllByText("MUL-146").length).toBeGreaterThan(0);
-    fireEvent.click(screen.getAllByRole("button", { name: "Add requirement" })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: "Add task" })[0]!);
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getAllByText("Select a project").length).toBeGreaterThan(0);
-    expect(within(dialog).getByText(/Requirement of TKT-101/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Task of TKT-101/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: /工单平台/ }));
     expect(within(dialog).getAllByText("Create manually").length).toBeGreaterThan(0);
     expect(
@@ -131,7 +149,7 @@ describe("ticket workbench pages", () => {
     fireEvent.click(
       within(dialog).getByRole("button", { name: "More options" }),
     );
-    fireEvent.click(screen.getByText("Choose from existing Issues"));
+    fireEvent.click(screen.getByText("Choose from existing tasks"));
     expect(
       within(screen.getByRole("dialog")).getByText("MUL-130"),
     ).toBeInTheDocument();
@@ -139,7 +157,7 @@ describe("ticket workbench pages", () => {
 
   it("switches between manual and agent Issue creation modes", () => {
     renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
-    fireEvent.click(screen.getAllByRole("button", { name: "Add requirement" })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: "Add task" })[0]!);
     const dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: /工单平台/ }));
     fireEvent.click(
@@ -176,7 +194,7 @@ describe("ticket workbench pages", () => {
     expect(screen.getByText("Add reaction")).toBeInTheDocument();
     expect(screen.getByText("Edit")).toBeInTheDocument();
     expect(screen.getByText("Unpin")).toBeInTheDocument();
-    expect(screen.getByText("Create requirement from comment")).toBeInTheDocument();
+    expect(screen.getByText("Create task from comment")).toBeInTheDocument();
     expect(screen.getByText("Copy link")).toBeInTheDocument();
     expect(screen.getByText("Delete")).toBeInTheDocument();
   });
@@ -188,9 +206,9 @@ describe("ticket workbench pages", () => {
       screen.getAllByText("This ticket is waiting for ITBP acceptance").length,
     ).toBeGreaterThan(0);
     expect(screen.queryByText("Acceptance criteria")).not.toBeInTheDocument();
-    expect(screen.queryByText("Requirements")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tasks")).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Add requirement" }),
+      screen.queryByRole("button", { name: "Add task" }),
     ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Customize sidebar" }));
     expect(screen.getByText("Sidebar")).toBeInTheDocument();
@@ -223,9 +241,12 @@ describe("ticket workbench pages", () => {
   it("opens the create dialog in manual mode by default and switches to agent mode", () => {
     renderPage(<TicketsWorkbenchPage />, "/tickets");
     fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Ticket title" })).toBeInTheDocument();
-    expect(screen.getAllByText("No project").length).toBeGreaterThan(0);
+    expect(within(dialog).queryByText("No project")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Project")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Version")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Switch to agent/ }));
     expect(screen.getAllByText("Create with agent").length).toBeGreaterThan(0);
     expect(screen.getByText("Pick an agent...")).toBeInTheDocument();
