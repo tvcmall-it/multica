@@ -37,6 +37,7 @@ export interface TicketMemberDTO {
   manager_member_id?: string;
   status: string;
   project_ids: string[];
+  last_active_at?: string;
   joined_at: string;
   revision: number;
 }
@@ -86,6 +87,12 @@ export interface TicketTaskDTO {
   assignee_id?: string;
   assignee_name: string;
   due_date?: string;
+  created_at: string;
+  updated_at: string;
+  run_status?: string;
+  pull_request_number?: number;
+  pull_request_state?: string;
+  ci_status?: string;
   sync_status: string;
   last_synced_at?: string;
   linked_at: string;
@@ -185,6 +192,9 @@ export interface ReleaseDTO {
   environment: string;
   status: string;
   release_notes: string;
+  approved_by_member_id?: string;
+  deployed_by_member_id?: string;
+  deployed_at?: string;
   deployment_url: string;
   result_summary: string;
   created_at: string;
