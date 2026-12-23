@@ -36,7 +36,6 @@ import {
   GitPullRequest,
   Layers,
   Link2,
-  PanelRight,
   Plus,
   SlidersHorizontal,
   SquarePen,
@@ -51,7 +50,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { issueRouteRef, paths } from "@multica/core/paths";
 import { ticketPaths } from "./routes";
 import { AppLink, useNavigation } from "../navigation";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
 import {
   ContentEditor,
   ReadonlyContent,
@@ -59,6 +58,7 @@ import {
   type ContentEditorRef,
 } from "../editor";
 import { BreadcrumbHeader } from "../layout/breadcrumb-header";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { READING_COLUMN } from "../layout/reading-column";
 import {
   InitialAvatar,
@@ -72,6 +72,7 @@ import {
 import { AddRequirementDialog } from "./components/add-requirement-dialog";
 import { CreateTicketDialog } from "./components/create-ticket-dialog";
 import { TicketCommentCard } from "./components/ticket-comment-card";
+import { TicketActionsMenu } from "./components/ticket-actions-menu";
 import { uploadTicketEditorFile } from "./components/ticket-editor-upload";
 import { DateOnlyPicker } from "./components/date-only-picker";
 import { SearchablePicker } from "./components/searchable-picker";
@@ -140,6 +141,8 @@ function addDaysIso(date: string, days: number): string {
 }
 
 function parseTimelineTime(value: string): number {
+  const iso = Date.parse(value);
+  if (!Number.isNaN(iso)) return iso;
   const match = value.match(/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2})/);
   if (!match) return 0;
   return new Date(
@@ -151,6 +154,19 @@ function parseTimelineTime(value: string): number {
   ).getTime();
 }
 
+
+function formatTimelineTime(value: string, locale: string): string {
+  const parsed = new Date(value);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toLocaleString(locale, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+  return value;
+}
 
 type RequirementRowProperty = "priority" | "dueDate" | "assignee";
 type RequirementRowProperties = Record<RequirementRowProperty, boolean>;
@@ -174,6 +190,7 @@ function readRequirementRowProperties(): RequirementRowProperties {
 export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   const { t } = useT("tickets");
   const { t: tLayout } = useT("layout");
+  const locale = useLocale();
   const navigation = useNavigation();
   const labels = useTicketLabels();
   const user = useAuthStore((state) => state.user);
@@ -197,6 +214,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   const [intakeOpen, setIntakeOpen] = useState(true);
   const [reporterOpen, setReporterOpen] = useState(true);
   const sidebar = useTicketSidebarSections();
+  const titleWrapRef = useRef<HTMLDivElement>(null);
   const commentRef = useRef<ContentEditorRef>(null);
   const descriptionRef = useRef<ContentEditorRef>(null);
   const feedbackRef = useRef<ContentEditorRef>(null);
@@ -275,6 +293,59 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   const patchTicket = (patch: Partial<Ticket>) => {
     const updated = updateTicket(ticket.id, patch);
     if (updated) setTicket(updated);
+  };
+
+  const focusTicketTitle = () => {
+    const editor = titleWrapRef.current?.querySelector<HTMLElement>('[contenteditable="true"]');
+    if (!editor) return;
+    editor.focus();
+    const selection = window.getSelection();
+    if (selection) {
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+  };
+
+  const changeTicketDueDate = (value: string) => {
+    if (!ticket) return;
+    updateTicket(ticket.id, { dueDate: value });
+    appendTicketEvent(ticket.id, {
+      actor: actorName,
+      action: "field_changed",
+      detail: value || t(($) => $.actions.due_clear),
+    });
+    syncTicket();
+  };
+
+  const locateSidebar = () => {
+    setSidebarOpen(true);
+    setPropertiesOpen(true);
+    window.requestAnimationFrame(() => {
+      document
+        .querySelector('[data-mc="issue-properties"]')
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
+
+  const viewTasks = () => {
+    setRequirementsCollapsed(false);
+    window.requestAnimationFrame(() => {
+      document
+        .getElementById("ticket-tasks-section")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
+
+  const viewPlanning = () => {
+    setSidebarOpen(true);
+    setPlanningOpen(true);
+    window.requestAnimationFrame(() => {
+      document
+        .querySelector('[data-ticket-sidebar-section="planning"]')
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
   };
 
   const changeStatus = (next: TicketStatus) => {
@@ -589,14 +660,38 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                   <SquarePen />
                 </IconButton>
               )}
+              <TicketActionsMenu
+                ticket={ticket}
+                canAddTask={canSplitRequirements}
+                onRename={focusTicketTitle}
+                onAddTask={() => openRequirementDialog()}
+                onStatusChange={changeStatus}
+                onPriorityChange={(priority) => {
+                  updateTicket(ticket.id, { priority });
+                  syncTicket();
+                }}
+                onAssigneeChange={(assignee) => {
+                  updateTicket(ticket.id, { assignee: assignee || "未分配" });
+                  syncTicket();
+                }}
+                onDueDateChange={changeTicketDueDate}
+                onLocateSidebar={locateSidebar}
+                onViewTasks={viewTasks}
+                onViewPlanning={viewPlanning}
+                onOpenFixTicket={
+                  ticket.status === "launched" ? () => setFixDialogOpen(true) : undefined
+                }
+              />
               <IconButton
                 label={tLayout(($) => $.object_page.toggle_panel)}
                 tooltipSide="bottom"
-                variant={sidebarOpen ? "secondary" : "ghost"}
-                className={sidebarOpen ? "" : "text-muted-foreground"}
+                aria-expanded={sidebarOpen}
+                data-sidebar-open={sidebarOpen ? "true" : "false"}
+                variant="ghost"
+                className={sidebarOpen ? "text-foreground" : "text-muted-foreground"}
                 onClick={() => setSidebarOpen((open) => !open)}
               >
-                <PanelRight />
+                <SidebarToggleIcon side="right" open={sidebarOpen} />
               </IconButton>
             </>
           }
@@ -611,7 +706,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                   "flex min-h-full flex-col px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] md:px-[max(3.5rem,var(--space-xl,2rem))] md:py-[var(--space-xl,2rem)]",
                 )}
               >
-                <div data-mc="issue-title">
+                <div data-mc="issue-title" ref={titleWrapRef}>
                   <div className="flex items-start gap-2">
                     <div className="min-w-0 flex-1">
                       <TitleEditor
@@ -764,7 +859,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
 
                 {canSplitRequirements && (
                   requirements.length === 0 ? (
-                    <section className="mt-10">
+                    <section id="ticket-tasks-section" className="mt-10">
                       <button
                         type="button"
                         className="inline-flex items-center gap-1.5 text-label text-muted-foreground transition-colors hover:text-foreground"
@@ -775,7 +870,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                       </button>
                     </section>
                   ) : (
-                    <section className="group/requirements mt-10">
+                    <section id="ticket-tasks-section" className="group/requirements mt-10">
                       <div className="mb-2 flex items-center gap-2">
                         <button
                           type="button"
@@ -967,7 +1062,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                               </p>
                             </div>
                             <span className="shrink-0 pt-0.5 text-label text-muted-foreground">
-                              {item.activity.at}
+                              {formatTimelineTime(item.activity.at, locale)}
                             </span>
                           </div>
                         ),

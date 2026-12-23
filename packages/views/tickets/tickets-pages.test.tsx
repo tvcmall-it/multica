@@ -189,7 +189,8 @@ describe("ticket workbench pages", () => {
   it("exposes Multica-style comment actions on ticket comments", () => {
     renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
     const moreButtons = screen.getAllByRole("button", { name: "More" });
-    fireEvent.click(moreButtons[0]!);
+    expect(moreButtons.length).toBeGreaterThan(1);
+    fireEvent.click(moreButtons[1]!);
     expect(screen.getByText("Reply")).toBeInTheDocument();
     expect(screen.getByText("Add reaction")).toBeInTheDocument();
     expect(screen.getByText("Edit")).toBeInTheDocument();
@@ -197,6 +198,20 @@ describe("ticket workbench pages", () => {
     expect(screen.getByText("Create task from comment")).toBeInTheDocument();
     expect(screen.getByText("Copy link")).toBeInTheDocument();
     expect(screen.getByText("Delete")).toBeInTheDocument();
+  });
+
+  it("shows the ticket actions menu in the detail header", () => {
+    renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
+    const moreButtons = screen.getAllByRole("button", { name: "More" });
+    fireEvent.click(moreButtons[0]!);
+    expect(screen.getByText("Rename ticket")).toBeInTheDocument();
+    expect(screen.getByText("Open in new tab")).toBeInTheDocument();
+    expect(screen.getByText("Pin to sidebar")).toBeInTheDocument();
+    expect(screen.getByText("Locate in sidebar")).toBeInTheDocument();
+    expect(screen.getByText("Copy link")).toBeInTheDocument();
+    expect(screen.getByText("Copy title as link")).toBeInTheDocument();
+    expect(screen.getByText("Copy ticket number")).toBeInTheDocument();
+    expect(screen.getByText("Relations")).toBeInTheDocument();
   });
 
   it("moves the review status into the sidebar and customizes sidebar sections", () => {
