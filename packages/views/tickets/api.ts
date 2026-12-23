@@ -141,6 +141,12 @@ export interface TicketDTO {
   is_subscribed?: boolean;
 }
 
+export interface TicketMessageReactionDTO {
+  emoji: string;
+  count: number;
+  reacted: boolean;
+}
+
 export interface TicketMessageDTO {
   id: string;
   ticket_id: string;
@@ -151,6 +157,7 @@ export interface TicketMessageDTO {
   body: string;
   pinned: boolean;
   resolved: boolean;
+  reactions?: TicketMessageReactionDTO[];
   created_at: string;
   updated_at: string;
 }
@@ -309,6 +316,12 @@ export const ticketApi = {
     id: string,
     body: { body?: string; pinned?: boolean; resolved?: boolean },
   ) => jsonRequest<TicketMessageDTO>("PATCH", `/messages/${encodeURIComponent(id)}`, body),
+  setMessageReaction: (id: string, emoji: string, reacted: boolean) =>
+    jsonRequest<{ reactions: TicketMessageReactionDTO[] }>(
+      "PUT",
+      `/messages/${encodeURIComponent(id)}/reactions`,
+      { emoji, reacted },
+    ),
   deleteMessage: (id: string) => request<void>(`/messages/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   listTasks: (ref: string) => listItems<TicketTaskDTO>(`/tickets/${encodeURIComponent(ref)}/tasks`),

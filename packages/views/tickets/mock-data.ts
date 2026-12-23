@@ -2353,6 +2353,7 @@ export interface TicketMutationSync {
   onRemoveRequirement?: (ticket: Ticket, requirement: Requirement) => void;
   onAddMessage?: (ticket: Ticket, message: TicketMessage) => void;
   onUpdateMessage?: (ticket: Ticket, message: TicketMessage, patch: Partial<Omit<TicketMessage, "id" | "parentId">>) => void;
+  onToggleMessageReaction?: (ticket: Ticket, messageId: string, emoji: string, reacted: boolean) => void;
   onRemoveMessage?: (ticket: Ticket, message: TicketMessage) => void;
   onCreatePlan?: (plan: ProductPlan) => void;
   onUpdatePlan?: (plan: ProductPlan, previous: ProductPlan) => void;
@@ -2900,7 +2901,19 @@ export function toggleTicketMessageReaction(
     if (nextCount === 0) reactions.splice(index, 1);
     else reactions[index] = { ...current, count: nextCount, reacted: !current.reacted };
   }
-  return updateTicketMessage(ticketId, messageId, { reactions });
+  const nextReacted = reactions.some(
+    (reaction) => reaction.emoji === emoji && reaction.reacted,
+  );
+  const updated = updateTicketMessage(ticketId, messageId, { reactions });
+  if (updated) {
+    mutationSync?.onToggleMessageReaction?.(
+      updated,
+      messageId,
+      emoji,
+      nextReacted,
+    );
+  }
+  return updated;
 }
 
 export function listPlans(projectId?: string): ProductPlan[] {

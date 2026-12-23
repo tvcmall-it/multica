@@ -358,6 +358,36 @@ func mustWorkspaceSlug(t *testing.T, workspaceID string) string {
 	return slug
 }
 
+func TestMessageReactionPersistence(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{Title: "Reaction ticket", Type: "feature", Priority: "p2", Source: "product"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := env.svc.CreateMessage(ctx, env.owner, ticket.ID, MessageInput{Body: "react to me"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reactions, err := env.svc.SetMessageReaction(ctx, env.owner, msg.ID, "👍", true)
+	if err != nil || len(reactions) != 1 || reactions[0].Emoji != "👍" || reactions[0].Count != 1 || !reactions[0].Reacted {
+		t.Fatalf("add reaction: reactions=%+v err=%v", reactions, err)
+	}
+	// Idempotent re-add must not double-count.
+	reactions, err = env.svc.SetMessageReaction(ctx, env.owner, msg.ID, "👍", true)
+	if err != nil || len(reactions) != 1 || reactions[0].Count != 1 {
+		t.Fatalf("idempotent add: reactions=%+v err=%v", reactions, err)
+	}
+	messages, _, err := env.svc.Timeline(ctx, env.owner, ticket.ID, "comments")
+	if err != nil || len(messages) != 1 || len(messages[0].Reactions) != 1 || !messages[0].Reactions[0].Reacted || messages[0].Reactions[0].Count != 1 {
+		t.Fatalf("timeline reactions: messages=%+v err=%v", messages, err)
+	}
+	reactions, err = env.svc.SetMessageReaction(ctx, env.owner, msg.ID, "👍", false)
+	if err != nil || len(reactions) != 0 {
+		t.Fatalf("remove reaction: reactions=%+v err=%v", reactions, err)
+	}
+}
+
 func TestHandlerAuthAndTicketAPI(t *testing.T) {
 	env := newTestEnv(t)
 	router := chi.NewRouter()

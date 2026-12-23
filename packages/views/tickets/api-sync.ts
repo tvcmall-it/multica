@@ -211,6 +211,11 @@ function mapMessage(dto: TicketMessageDTO): TicketMessage {
     parentId: dto.parent_id || undefined,
     pinned: dto.pinned,
     resolved: dto.resolved,
+    reactions: (dto.reactions ?? []).map((reaction) => ({
+      emoji: reaction.emoji,
+      count: reaction.count,
+      reacted: reaction.reacted,
+    })),
   };
 }
 
@@ -623,6 +628,12 @@ export function registerTicketSyncHandlers(): void {
       if (typeof patch.resolved === "boolean") body.resolved = patch.resolved;
       if (Object.keys(body).length === 0) return;
       void ticketApi.updateMessage(message.id, body).catch(ignoreError("update message"));
+    },
+    onToggleMessageReaction(_ticket, messageId, emoji, reacted) {
+      if (!isUUID(messageId)) return;
+      void ticketApi
+        .setMessageReaction(messageId, emoji, reacted)
+        .catch(ignoreError("set message reaction"));
     },
     onRemoveMessage(_ticket, message) {
       if (!isUUID(message.id)) return;

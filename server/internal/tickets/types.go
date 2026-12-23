@@ -302,20 +302,27 @@ type Task struct {
 }
 
 type Message struct {
-	ID             string `json:"id"`
-	TicketID       string `json:"ticket_id"`
-	ParentID       string `json:"parent_id,omitempty"`
-	AuthorType     string `json:"author_type"`
-	AuthorMemberID string `json:"author_member_id,omitempty"`
-	AuthorName     string `json:"author_name"`
-	AuthorEmail    string `json:"author_email,omitempty"`
-	Body           string `json:"body"`
-	Pinned         bool   `json:"pinned"`
-	Resolved       bool   `json:"resolved"`
-	EditedAt       string `json:"edited_at,omitempty"`
-	DeletedAt      string `json:"deleted_at,omitempty"`
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
+	ID             string            `json:"id"`
+	TicketID       string            `json:"ticket_id"`
+	ParentID       string            `json:"parent_id,omitempty"`
+	AuthorType     string            `json:"author_type"`
+	AuthorMemberID string            `json:"author_member_id,omitempty"`
+	AuthorName     string            `json:"author_name"`
+	AuthorEmail    string            `json:"author_email,omitempty"`
+	Body           string            `json:"body"`
+	Pinned         bool              `json:"pinned"`
+	Resolved       bool              `json:"resolved"`
+	Reactions      []MessageReaction `json:"reactions"`
+	EditedAt       string            `json:"edited_at,omitempty"`
+	DeletedAt      string            `json:"deleted_at,omitempty"`
+	CreatedAt      string            `json:"created_at"`
+	UpdatedAt      string            `json:"updated_at"`
+}
+
+type MessageReaction struct {
+	Emoji   string `json:"emoji"`
+	Count   int    `json:"count"`
+	Reacted bool   `json:"reacted"`
 }
 
 type Activity struct {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -1190,6 +1191,17 @@ func (s *Service) Timeline(ctx context.Context, p Principal, ref, kind string) (
 		if err != nil {
 			return nil, nil, err
 		}
+		reactionRows, err := s.store.ListMessageReactionsByTicket(ctx, t.ID, p.Member.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		for i := range messages {
+			if reactions, ok := reactionRows[messages[i].ID]; ok {
+				messages[i].Reactions = reactions
+			} else {
+				messages[i].Reactions = []MessageReaction{}
+			}
+		}
 	}
 	if kind != "comments" {
 		activities, err = s.store.ListActivities(ctx, t.ID, 100)
@@ -1289,6 +1301,42 @@ func (s *Service) UpdateMessage(ctx context.Context, p Principal, id string, in 
 		return Message{}, badRequest("message_update_empty", "no message fields to update")
 	}
 	return s.store.UpdateMessage(ctx, id, MessageUpdate{Body: body, Pinned: in.Pinned, Resolved: in.Resolved})
+}
+
+// SetMessageReaction adds or removes the caller's reaction to a message and
+// returns the full aggregated reaction list for that message.
+func (s *Service) SetMessageReaction(ctx context.Context, p Principal, id, emoji string, reacted bool) ([]MessageReaction, error) {
+	if !looksLikeUUID(id) {
+		return nil, badRequest("invalid_message_id", "invalid message id")
+	}
+	emoji = strings.TrimSpace(emoji)
+	if emoji == "" || utf8.RuneCountInString(emoji) > 32 {
+		return nil, badRequest("invalid_emoji", "emoji must be 1-32 characters")
+	}
+	existing, err := s.store.GetMessage(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && existing.DeletedAt != "") {
+		return nil, notFound("message_not_found", "message not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	t, err := s.store.GetTicketByID(ctx, existing.TicketID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.mustViewTicket(ctx, p, t); err != nil {
+		return nil, err
+	}
+	if reacted {
+		if err := s.store.AddMessageReaction(ctx, id, p.Member.ID, emoji); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := s.store.RemoveMessageReaction(ctx, id, p.Member.ID, emoji); err != nil {
+			return nil, err
+		}
+	}
+	return s.store.ListMessageReactions(ctx, id, p.Member.ID)
 }
 
 func (s *Service) DeleteMessage(ctx context.Context, p Principal, id string) error {

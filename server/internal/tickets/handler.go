@@ -100,6 +100,7 @@ func RegisterRoutes(r chi.Router, h *Handler) {
 		r.Put("/tickets/{ref}/subscription", h.handleSetSubscription)
 		r.Post("/tickets/{ref}/messages", h.handleCreateMessage)
 		r.Patch("/messages/{id}", h.handleUpdateMessage)
+		r.Put("/messages/{id}/reactions", h.handleSetMessageReaction)
 		r.Delete("/messages/{id}", h.handleDeleteMessage)
 		r.Get("/tickets/{ref}/tasks", h.handleListTasks)
 		r.Post("/tickets/{ref}/tasks/from-issues", h.handleAddTasks)
@@ -465,6 +466,29 @@ func (h *Handler) handleUpdateMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, m)
+}
+
+func (h *Handler) handleSetMessageReaction(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Emoji   string `json:"emoji"`
+		Reacted bool   `json:"reacted"`
+	}
+	if err := decodeBody(r, &in); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	reactions, err := h.svc.SetMessageReaction(
+		r.Context(),
+		principalFrom(r.Context()),
+		chi.URLParam(r, "id"),
+		in.Emoji,
+		in.Reacted,
+	)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"reactions": reactions})
 }
 
 func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {

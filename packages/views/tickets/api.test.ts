@@ -36,6 +36,15 @@ describe("ticketApi", () => {
     expect(JSON.parse(String(init.body))).toEqual({ project_id: "p1", title: "Build" });
   });
 
+  it("persists message reactions with PUT", async () => {
+    requestMock.mockResolvedValue({ reactions: [{ emoji: "👍", count: 1, reacted: true }] });
+    await ticketApi.setMessageReaction("msg-1", "👍", true);
+    const [path, init] = requestMock.mock.calls[0] as [string, RequestInit];
+    expect(path).toBe("/api/tickets/v1/messages/msg-1/reactions");
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(String(init.body))).toEqual({ emoji: "👍", reacted: true });
+  });
+
   it("unwraps list responses", async () => {
     requestMock.mockResolvedValue({ items: [{ id: "p1" }] });
     await expect(ticketApi.listProjects()).resolves.toEqual([{ id: "p1" }]);

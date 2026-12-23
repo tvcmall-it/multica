@@ -452,6 +452,70 @@ func (s *Store) UpdateMessage(ctx context.Context, id string, in MessageUpdate) 
 	return s.GetMessage(ctx, id)
 }
 
+func (s *Store) AddMessageReaction(ctx context.Context, messageID, memberID, emoji string) error {
+	_, err := s.q.Exec(ctx, `INSERT INTO tk.ticket_message_reaction (message_id, member_id, emoji)
+		VALUES ($1::uuid, $2::uuid, $3) ON CONFLICT DO NOTHING`, messageID, memberID, emoji)
+	return err
+}
+
+func (s *Store) RemoveMessageReaction(ctx context.Context, messageID, memberID, emoji string) error {
+	_, err := s.q.Exec(ctx, `DELETE FROM tk.ticket_message_reaction
+		WHERE message_id = $1::uuid AND member_id = $2::uuid AND emoji = $3`, messageID, memberID, emoji)
+	return err
+}
+
+type messageReactionRow struct {
+	MessageID string `json:"message_id"`
+	Emoji     string `json:"emoji"`
+	Count     int    `json:"count"`
+	Reacted   bool   `json:"reacted"`
+}
+
+func (s *Store) ListMessageReactions(ctx context.Context, messageID, memberID string) ([]MessageReaction, error) {
+	var rows []messageReactionRow
+	err := s.listJSON(ctx, &rows, `SELECT row_to_json(t) FROM (
+		SELECT r.emoji,
+		       count(*)::int AS count,
+		       COALESCE(bool_or(r.member_id = $2::uuid), false) AS reacted
+		FROM tk.ticket_message_reaction r
+		WHERE r.message_id = $1::uuid
+		GROUP BY r.emoji
+		ORDER BY min(r.created_at) ASC, r.emoji ASC
+	) t`, messageID, memberID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MessageReaction, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, MessageReaction{Emoji: row.Emoji, Count: row.Count, Reacted: row.Reacted})
+	}
+	return out, nil
+}
+
+func (s *Store) ListMessageReactionsByTicket(ctx context.Context, ticketID, memberID string) (map[string][]MessageReaction, error) {
+	var rows []messageReactionRow
+	err := s.listJSON(ctx, &rows, `SELECT row_to_json(t) FROM (
+		SELECT r.message_id::text AS message_id, r.emoji,
+		       count(*)::int AS count,
+		       COALESCE(bool_or(r.member_id = $2::uuid), false) AS reacted
+		FROM tk.ticket_message_reaction r
+		JOIN tk.ticket_message m ON m.id = r.message_id
+		WHERE m.ticket_id = $1::uuid AND m.deleted_at IS NULL
+		GROUP BY r.message_id, r.emoji
+		ORDER BY min(r.created_at) ASC, r.emoji ASC
+	) t`, ticketID, memberID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]MessageReaction{}
+	for _, row := range rows {
+		out[row.MessageID] = append(out[row.MessageID], MessageReaction{
+			Emoji: row.Emoji, Count: row.Count, Reacted: row.Reacted,
+		})
+	}
+	return out, nil
+}
+
 func (s *Store) DeleteMessage(ctx context.Context, id string) error {
 	tag, err := s.q.Exec(ctx, `UPDATE tk.ticket_message SET deleted_at = now(), updated_at = now()
 		WHERE id = $1::uuid AND deleted_at IS NULL`, id)
