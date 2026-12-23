@@ -25,6 +25,7 @@ const {
   mockIssueCliToken,
   mockListWorkspaces,
   mockListMyInvitations,
+  mockGetDingTalkLoginConfig,
   mockPush,
   mockReplace,
   searchParamsState,
@@ -33,6 +34,7 @@ const {
   mockIssueCliToken: vi.fn(),
   mockListWorkspaces: vi.fn(),
   mockListMyInvitations: vi.fn(),
+  mockGetDingTalkLoginConfig: vi.fn(),
   mockPush: vi.fn(),
   mockReplace: vi.fn(),
   searchParamsState: { params: new URLSearchParams() },
@@ -85,6 +87,7 @@ vi.mock("@multica/core/api", () => ({
     setToken: vi.fn(),
     getMe: vi.fn().mockRejectedValue(new Error("unauthenticated")),
     issueCliToken: mockIssueCliToken,
+    getDingTalkLoginConfig: mockGetDingTalkLoginConfig,
   },
 }));
 
@@ -103,6 +106,7 @@ describe("LoginPage", () => {
     authStateRef.state.isLoading = false;
     mockListWorkspaces.mockResolvedValue([]);
     mockListMyInvitations.mockResolvedValue([]);
+    mockGetDingTalkLoginConfig.mockResolvedValue({ enabled: false });
   });
 
   it.each([null, { id: "u1", email: "test@multica.ai" }])(
@@ -163,6 +167,20 @@ describe("LoginPage", () => {
     render(<LoginPage />, { wrapper: createWrapper() });
     expect(screen.queryByText("CLI authorization incomplete")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Email")).toBeInTheDocument();
+  });
+
+  it("renders the DingTalk button when the server advertises DingTalk login", async () => {
+    mockGetDingTalkLoginConfig.mockResolvedValue({
+      enabled: true,
+      client_id: "ding-123",
+      redirect_uri: "http://localhost:3000/auth/callback",
+    });
+
+    render(<LoginPage />, { wrapper: createWrapper() });
+
+    expect(
+      await screen.findByRole("button", { name: /continue with dingtalk/i }),
+    ).toBeInTheDocument();
   });
 
   it("forwards desktop_nonce in the multica:// deep link when already signed in", async () => {

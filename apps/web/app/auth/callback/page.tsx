@@ -51,6 +51,7 @@ function CallbackContent() {
   const searchParams = useSearchParams();
   const qc = useQueryClient();
   const loginWithGoogle = useAuthStore((s) => s.loginWithGoogle);
+  const loginWithDingTalk = useAuthStore((s) => s.loginWithDingTalk);
   const allowPrivateCliCallback = useConfigStore(
     (s) => s.allowPrivateCliCallback,
   );
@@ -134,12 +135,20 @@ function CallbackContent() {
     }
 
     const redirectUri = `${window.location.origin}/auth/callback`;
+    const provider = oauthState.provider ?? "google";
+    const exchangeCode = (c: string, uri: string) =>
+      provider === "dingtalk"
+        ? api.dingtalkLogin(c, uri)
+        : api.googleLogin(c, uri);
+    const loginWithProvider = (c: string, uri: string) =>
+      provider === "dingtalk"
+        ? loginWithDingTalk(c, uri)
+        : loginWithGoogle(c, uri);
 
     if (cliCallback) {
-      // CLI login flow: exchange the Google code for a JWT, then require
+      // CLI login flow: exchange the OAuth code for a JWT, then require
       // explicit user confirmation showing the callback host before redirecting.
-      api
-        .googleLogin(code, redirectUri)
+      exchangeCode(code, redirectUri)
         .then(({ token, user }) => {
           setPendingCliAuth({
             token,
@@ -149,24 +158,23 @@ function CallbackContent() {
           });
         })
         .catch((err) => {
-          authLogger.error("CLI Google OAuth callback failed", err);
+          authLogger.error("CLI OAuth callback failed", err);
           setError(callbackErrorFrom(err));
         });
     } else if (isDesktop) {
       // Desktop flow: exchange code for token, then redirect via deep link
-      api
-        .googleLogin(code, redirectUri)
+      exchangeCode(code, redirectUri)
         .then(({ token }) => {
           setDesktopHandoff({ token, nonce: desktopNonce });
           window.location.href = buildDesktopCallbackUrl(token, desktopNonce);
         })
         .catch((err) => {
-          authLogger.error("Desktop Google OAuth callback failed", err);
+          authLogger.error("Desktop OAuth callback failed", err);
           setError(callbackErrorFrom(err));
         });
     } else {
       // Normal web flow
-      loginWithGoogle(code, redirectUri)
+      loginWithProvider(code, redirectUri)
         .then(async (loggedInUser) => {
           const wsList = await api.listWorkspaces();
           qc.setQueryData(workspaceKeys.list(), wsList);
@@ -212,13 +220,14 @@ function CallbackContent() {
           router.push(resolvePostAuthDestination(wsList, onboarded));
         })
         .catch((err) => {
-          authLogger.error("Web Google OAuth callback failed", err);
+          authLogger.error("Web OAuth callback failed", err);
           setError(callbackErrorFrom(err));
         });
     }
   }, [
     searchParams,
     loginWithGoogle,
+    loginWithDingTalk,
     router,
     qc,
     allowPrivateCliCallback,
@@ -248,6 +257,12 @@ function CallbackContent() {
         return t(($) => $.web.callback.email_not_allowed);
       case "google_account_no_email":
         return t(($) => $.web.callback.google_account_no_email);
+      case "dingtalk_account_no_email":
+        return t(($) => $.web.callback.dingtalk_account_no_email);
+      case "dingtalk_corp_not_allowed":
+        return t(($) => $.web.callback.dingtalk_corp_not_allowed);
+      case "dingtalk_login_not_configured":
+        return t(($) => $.web.callback.dingtalk_login_not_configured);
       case "oauth_code_invalid":
         return t(($) => $.web.callback.oauth_code_invalid);
     }

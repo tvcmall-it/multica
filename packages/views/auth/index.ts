@@ -26,6 +26,7 @@ export {
 } from "./google-oauth-state";
 export type {
   GoogleOAuthStateMetadata,
+  OAuthStateProvider,
   StoredGoogleOAuthState,
 } from "./google-oauth-state";
 export { useLogout } from "./use-logout";

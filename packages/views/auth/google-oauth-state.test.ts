@@ -68,6 +68,15 @@ describe("google-oauth-state", () => {
     expect(consumeGoogleOAuthState(s2)?.next).toBe("/second");
   });
 
+  it("preserves the OAuth provider metadata", () => {
+    const state = createGoogleOAuthState({ provider: "dingtalk", next: "/tickets" });
+    expect(peekGoogleOAuthState(state)).toMatchObject({
+      provider: "dingtalk",
+      next: "/tickets",
+    });
+    expect(consumeGoogleOAuthState(state)?.provider).toBe("dingtalk");
+  });
+
   it("builds Desktop callback URLs with optional nonce", () => {
     expect(buildDesktopCallbackUrl("jwt-1")).toBe(
       "multica://auth/callback?token=jwt-1",

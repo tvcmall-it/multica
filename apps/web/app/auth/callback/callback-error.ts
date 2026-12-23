@@ -12,6 +12,9 @@ export type CallbackError =
         | "signup_prohibited"
         | "email_not_allowed"
         | "google_account_no_email"
+        | "dingtalk_account_no_email"
+        | "dingtalk_corp_not_allowed"
+        | "dingtalk_login_not_configured"
         | "oauth_code_invalid";
     }
   | { kind: "raw"; text: string };
@@ -32,6 +35,12 @@ export function callbackErrorFrom(err: unknown): CallbackError {
       return { kind: "email_not_allowed" };
     case "google_account_no_email":
       return { kind: "google_account_no_email" };
+    case "dingtalk_account_no_email":
+      return { kind: "dingtalk_account_no_email" };
+    case "dingtalk_corp_not_allowed":
+      return { kind: "dingtalk_corp_not_allowed" };
+    case "dingtalk_login_not_configured":
+      return { kind: "dingtalk_login_not_configured" };
     case "oauth_code_invalid":
       return { kind: "oauth_code_invalid" };
     default:

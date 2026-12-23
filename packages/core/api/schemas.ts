@@ -1592,6 +1592,22 @@ export const EMPTY_APP_CONFIG: AppConfigResponse = {
   feature_flags: {},
 };
 
+export const DingTalkLoginConfigSchema = z.object({
+  enabled: BooleanWithDefaultSchema(false),
+  client_id: OptionalStringSchema,
+  redirect_uri: OptionalStringSchema,
+}).loose();
+
+export interface DingTalkLoginConfigResponse {
+  enabled: boolean;
+  client_id?: string;
+  redirect_uri?: string;
+}
+
+export const EMPTY_DINGTALK_LOGIN_CONFIG: DingTalkLoginConfigResponse = {
+  enabled: false,
+};
+
 export type StoreThemeMode = "light" | "dark";
 
 /** A theme of the community registry, as /api/theme-store lists it. */

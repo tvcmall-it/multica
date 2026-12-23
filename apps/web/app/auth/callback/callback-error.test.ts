@@ -10,6 +10,9 @@ describe("callbackErrorFrom", () => {
     "signup_prohibited",
     "email_not_allowed",
     "google_account_no_email",
+    "dingtalk_account_no_email",
+    "dingtalk_corp_not_allowed",
+    "dingtalk_login_not_configured",
     "oauth_code_invalid",
   ] as const)("keeps the stable %s error kind for localization", (code) => {
     const err = new ApiError("English fallback", 403, "Forbidden", { code });
