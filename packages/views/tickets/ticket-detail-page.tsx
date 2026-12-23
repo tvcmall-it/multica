@@ -629,77 +629,77 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
         data-status={ticket.status}
         data-priority={ticketPriorityToken(ticket.priority)}
         data-view="page"
-        className="relative flex h-full min-w-0 flex-1 flex-col"
+        className="relative flex h-full min-w-0 flex-1"
       >
-        <BreadcrumbHeader
-          segments={[
-            { href: ticketPaths.tickets(), label: t(($) => $.nav.tickets) },
-            ...(project
-              ? [
-                  {
-                    href: `${ticketPaths.tickets()}?project=${encodeURIComponent(project.id)}`,
-                    label: project.name,
-                  },
-                ]
-              : []),
-          ]}
-          leaf={
-            <span className="truncate font-medium text-foreground">
-              {ticket.ticketNumber} {ticket.title}
-            </span>
-          }
-          actions={
-            <>
-              {canSplitRequirements && (
-                <IconButton
-                  label={t(($) => $.detail.requirement_create)}
-                  tooltipSide="bottom"
-                  className="text-muted-foreground"
-                  onClick={() => openRequirementDialog()}
-                >
-                  <SquarePen />
-                </IconButton>
-              )}
-              <TicketActionsMenu
-                ticket={ticket}
-                canAddTask={canSplitRequirements}
-                onRename={focusTicketTitle}
-                onAddTask={() => openRequirementDialog()}
-                onStatusChange={changeStatus}
-                onPriorityChange={(priority) => {
-                  updateTicket(ticket.id, { priority });
-                  syncTicket();
-                }}
-                onAssigneeChange={(assignee) => {
-                  updateTicket(ticket.id, { assignee: assignee || "未分配" });
-                  syncTicket();
-                }}
-                onDueDateChange={changeTicketDueDate}
-                onLocateSidebar={locateSidebar}
-                onViewTasks={viewTasks}
-                onViewPlanning={viewPlanning}
-                onOpenFixTicket={
-                  ticket.status === "launched" ? () => setFixDialogOpen(true) : undefined
-                }
-              />
-              <IconButton
-                label={tLayout(($) => $.object_page.toggle_panel)}
-                tooltipSide="bottom"
-                aria-expanded={sidebarOpen}
-                data-sidebar-open={sidebarOpen ? "true" : "false"}
-                variant="ghost"
-                className={sidebarOpen ? "text-foreground" : "text-muted-foreground"}
-                onClick={() => setSidebarOpen((open) => !open)}
-              >
-                <SidebarToggleIcon side="right" open={sidebarOpen} />
-              </IconButton>
-            </>
-          }
-        />
 
-        <div className="flex min-h-0 flex-1">
-          <div className="flex min-w-0 flex-1 flex-col">
-            <div className="@container relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <BreadcrumbHeader
+            segments={[
+              { href: ticketPaths.tickets(), label: t(($) => $.nav.tickets) },
+              ...(project
+                ? [
+                    {
+                      href: `${ticketPaths.tickets()}?project=${encodeURIComponent(project.id)}`,
+                      label: project.name,
+                    },
+                  ]
+                : []),
+            ]}
+            leaf={
+              <span className="truncate font-medium text-foreground">
+                {ticket.ticketNumber} {ticket.title}
+              </span>
+            }
+            actions={
+              <>
+                {canSplitRequirements && (
+                  <IconButton
+                    label={t(($) => $.detail.requirement_create)}
+                    tooltipSide="bottom"
+                    className="text-muted-foreground"
+                    onClick={() => openRequirementDialog()}
+                  >
+                    <SquarePen />
+                  </IconButton>
+                )}
+                <TicketActionsMenu
+                  ticket={ticket}
+                  canAddTask={canSplitRequirements}
+                  onRename={focusTicketTitle}
+                  onAddTask={() => openRequirementDialog()}
+                  onStatusChange={changeStatus}
+                  onPriorityChange={(priority) => {
+                    updateTicket(ticket.id, { priority });
+                    syncTicket();
+                  }}
+                  onAssigneeChange={(assignee) => {
+                    updateTicket(ticket.id, { assignee: assignee || "未分配" });
+                    syncTicket();
+                  }}
+                  onDueDateChange={changeTicketDueDate}
+                  onLocateSidebar={locateSidebar}
+                  onViewTasks={viewTasks}
+                  onViewPlanning={viewPlanning}
+                  onOpenFixTicket={
+                    ticket.status === "launched" ? () => setFixDialogOpen(true) : undefined
+                  }
+                />
+                <IconButton
+                  label={tLayout(($) => $.object_page.toggle_panel)}
+                  tooltipSide="bottom"
+                  aria-expanded={sidebarOpen}
+                  data-sidebar-open={sidebarOpen ? "true" : "false"}
+                  variant="ghost"
+                  className={sidebarOpen ? "text-foreground" : "text-muted-foreground"}
+                  onClick={() => setSidebarOpen((open) => !open)}
+                >
+                  <SidebarToggleIcon side="right" open={sidebarOpen} />
+                </IconButton>
+              </>
+            }
+          />
+          <div className="@container relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
               <div
                 className={cn(
                   READING_COLUMN,
@@ -1683,14 +1683,12 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
               </div>
             </aside>
           )}
-        </div>
 
         <CreateTicketDialog
           open={fixDialogOpen}
           onOpenChange={setFixDialogOpen}
           defaults={{
             type: "bug",
-            status: "accepted",
             title: t(($) => $.detail.online_fix_title, { title: ticket.title }),
             description: t(($) => $.detail.online_fix_description, {
               ticket: `${ticket.ticketNumber} ${ticket.title}`,
