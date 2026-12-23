@@ -35,14 +35,18 @@ import {
 } from "../../editor";
 import { useT } from "../../i18n";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
-import { InitialAvatar, useTicketLabels } from "../labels";
+import { useTicketLabels } from "../labels";
 import { createPlan, listProjects } from "../mock-data";
-import { listMembers, type PermissionRole } from "../permissions-data";
+import { listMembers } from "../permissions-data";
 import { PlanStatusIcon, PlanTypeIcon } from "../plan-icons";
 import type { PlanStatus, PlanType, ProductPlan } from "../types";
 import { DateOnlyPicker } from "./date-only-picker";
 import { SearchablePicker } from "./searchable-picker";
 import { PillButton } from "./pill-button";
+import {
+  ASSIGNABLE_MEMBER_ROLES,
+  TicketMemberPicker,
+} from "./ticket-member-picker";
 import { uploadTicketEditorFile } from "./ticket-editor-upload";
 
 export interface CreatePlanDialogDefaults {
@@ -51,7 +55,6 @@ export interface CreatePlanDialogDefaults {
 
 const PLAN_STATUSES: PlanStatus[] = ["draft", "approved", "active"];
 const PLAN_TYPES: PlanType[] = ["monthly", "quarterly"];
-const OWNER_ROLES: PermissionRole[] = ["owner", "admin", "product", "developer"];
 
 const SEND_SHORTCUT = createShortcutChord("Enter", { primary: true });
 
@@ -85,21 +88,9 @@ export function CreatePlanDialog({
     ) ?? null;
   const currentUserName =
     currentMember?.name || authUser?.name || authUser?.email || "";
-  const canPickOwner = Boolean(currentMember && OWNER_ROLES.includes(currentMember.role));
-  const ownerMembers = members.filter(
-    (member) => member.status === "active" && OWNER_ROLES.includes(member.role),
+  const canPickOwner = Boolean(
+    currentMember && ASSIGNABLE_MEMBER_ROLES.includes(currentMember.role),
   );
-  const ownerOptions = ownerMembers.map((member) => ({
-    value: member.name,
-    label: member.name,
-    icon: (
-      <InitialAvatar
-        name={member.name}
-        avatarUrl={member.avatarUrl}
-        className="size-5 text-[10px]"
-      />
-    ),
-  }));
   const [expanded, setExpanded] = useState(false);
   const [keepOpen, setKeepOpen] = useState(false);
   const [nameSeed, setNameSeed] = useState("");
@@ -110,7 +101,6 @@ export function CreatePlanDialog({
   const [planType, setPlanType] = useState<PlanType>("monthly");
   const [status, setStatus] = useState<PlanStatus>("draft");
   const [owner, setOwner] = useState(() => currentUserName);
-  const selectedOwnerMember = members.find((member) => member.name === owner);
   const [startDate, setStartDate] = useState("2026-12-01");
   const [endDate, setEndDate] = useState("2026-12-31");
   const [formResetKey, setFormResetKey] = useState(0);
@@ -294,49 +284,16 @@ export function CreatePlanDialog({
               }))}
               onChange={(value) => setStatus(value as PlanStatus)}
             />
-            {canPickOwner ? (
-              <SearchablePicker
-                title={t(($) => $.planning.owner)}
-                searchPlaceholder={t(($) => $.detail.search_assignee)}
-                groups={[
-                  {
-                    label: t(($) => $.detail.members_label),
-                    options: ownerOptions,
-                  },
-                ]}
-                selected={owner}
-                onSelect={setOwner}
-                trigger={
-                  <PillButton>
-                    <InitialAvatar
-                      name={owner || "?"}
-                      avatarUrl={selectedOwnerMember?.avatarUrl}
-                      className="size-5 text-[10px]"
-                    />
-                    <span className="max-w-32 truncate">
-                      <span className="text-muted-foreground">
-                        {t(($) => $.planning.owner)}
-                      </span>
-                      <span className="text-foreground"> · {owner}</span>
-                    </span>
-                  </PillButton>
-                }
-              />
-            ) : (
-              <PillButton disabled className="cursor-default opacity-100">
-                <InitialAvatar
-                  name={owner || "?"}
-                  avatarUrl={selectedOwnerMember?.avatarUrl}
-                  className="size-5 text-[10px]"
-                />
-                <span className="max-w-32 truncate">
-                  <span className="text-muted-foreground">
-                    {t(($) => $.planning.owner)}
-                  </span>
-                  <span className="text-foreground"> · {owner}</span>
-                </span>
-              </PillButton>
-            )}
+            <TicketMemberPicker
+              value={owner}
+              onChange={setOwner}
+              allowedRoles={ASSIGNABLE_MEMBER_ROLES}
+              disabled={!canPickOwner}
+              label={t(($) => $.planning.owner)}
+              placeholder={currentUserName || t(($) => $.common.unassigned)}
+              searchPlaceholder={t(($) => $.detail.search_assignee)}
+              triggerVariant="pill"
+            />
             <DateOnlyPicker
               label={t(($) => $.planning.start_date)}
               value={startDate || null}

@@ -31,7 +31,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  CircleUser,
   Maximize2,
   Minimize2,
   MoreHorizontal,
@@ -66,6 +65,10 @@ import type {
 } from "../types";
 import { PillButton } from "./pill-button";
 import { SearchablePicker } from "./searchable-picker";
+import {
+  ASSIGNABLE_MEMBER_ROLES,
+  TicketMemberPicker,
+} from "./ticket-member-picker";
 import { TicketSourceIcon, TicketTypeIcon } from "./ticket-icons";
 import { MemoTitleEditor } from "./stable-editors";
 import { uploadTicketEditorFile } from "./ticket-editor-upload";
@@ -563,21 +566,15 @@ export function CreateTicketDialog({
                     }))}
                     onChange={(value) => setPriority(value as TicketPriority)}
                   />
-                  <PropertyPill
-                    icon={CircleUser}
-                    label={t(($) => $.common.assignee)}
-                    value={assignee || t(($) => $.common.unassigned)}
-                    searchPlaceholder={t(($) => $.detail.search_assignee)}
-                    options={["", "陈安", "周远", "林可"].map((value) => ({
-                      value,
-                      label: value || t(($) => $.common.unassigned),
-                      icon: value ? (
-                        <InitialAvatar name={value} className="size-5 text-micro" />
-                      ) : (
-                        <CircleUser className="size-3.5 text-muted-foreground" />
-                      ),
-                    }))}
+                  <TicketMemberPicker
+                    value={assignee}
                     onChange={setAssignee}
+                    allowedRoles={ASSIGNABLE_MEMBER_ROLES}
+                    allowUnassigned
+                    label={t(($) => $.common.assignee)}
+                    placeholder={t(($) => $.common.unassigned)}
+                    searchPlaceholder={t(($) => $.detail.search_assignee)}
+                    triggerVariant="pill"
                   />
                 </>
             </div>

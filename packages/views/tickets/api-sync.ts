@@ -77,6 +77,7 @@ function mapTaskPriority(priority: string): TicketPriority | undefined {
 function mapMember(dto: TicketMemberDTO): TeamMember {
   return {
     id: dto.id,
+    userId: dto.user_id,
     name: dto.name || dto.email,
     email: dto.email,
     avatarUrl: dto.avatar_url ?? "",
@@ -493,6 +494,13 @@ export function registerTicketSyncHandlers(): void {
       };
       if (input.dueDate) body.due_date = input.dueDate;
       if (input.relatedTicketId) body.related_ticket_id = input.relatedTicketId;
+      const assigneeMember = input.assignee
+        ? listMembers().find((member) => member.name === input.assignee)
+        : undefined;
+      if (assigneeMember) {
+        body.assignee_type = "member";
+        body.assignee_member_id = assigneeMember.id;
+      }
       const idem = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : undefined;
       void ticketApi.createTicket(body as never, idem).then((created) => {
         // Keep the local cache aligned with the backend-assigned id/number.
@@ -532,6 +540,16 @@ export function registerTicketSyncHandlers(): void {
       ];
       for (const [key, wire] of map) {
         if (key in patch) body[wire] = patch[key];
+      }
+      if ("assignee" in patch) {
+        const assigneeName = patch.assignee ?? "";
+        const member = listMembers().find((item) => item.name === assigneeName);
+        if (member) {
+          body.assignee_type = "member";
+          body.assignee_member_id = member.id;
+        } else if (!assigneeName || assigneeName === "未分配" || assigneeName === "待分配") {
+          body.assignee_type = "none";
+        }
       }
       if (Object.keys(body).length > 0) {
         void ticketApi.updateTicket(ref, body).catch(ignoreError("update ticket"));

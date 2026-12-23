@@ -87,6 +87,11 @@ import {
 } from "../workspace-issues";
 import { PillButton } from "./pill-button";
 import { SearchablePicker } from "./searchable-picker";
+import {
+  ASSIGNABLE_MEMBER_ROLES,
+  TicketMemberPicker,
+} from "./ticket-member-picker";
+import { listMembers } from "../permissions-data";
 import { uploadTicketEditorFile } from "./ticket-editor-upload";
 
 export interface AddRequirementDialogDefaults {
@@ -118,7 +123,6 @@ const PRIORITY_TO_TICKET: Record<CoreIssuePriority, TicketPriority> = {
   low: "p3",
   none: "p2",
 };
-const MOCK_ASSIGNEES = ["陈安", "周远", "林可"];
 
 type Step = "project" | "existing" | "create";
 
@@ -141,6 +145,7 @@ export function AddRequirementDialog({
   const labels = useTicketLabels();
   const user = useAuthStore((state) => state.user);
   const projects = listProjects();
+  const members = listMembers();
 
   const [step, setStep] = useState<Step>("project");
   const [createMode, setCreateMode] = useState<"manual" | "agent">("manual");
@@ -264,37 +269,18 @@ export function AddRequirementDialog({
     selectedIds.includes(issue.id),
   );
 
-  const realMember =
-    activeWorkspace && user
-      ? remoteMembers.find(
+  const currentTicketMember =
+    user
+      ? members.find(
           (member) =>
-            member.user_id === user.id ||
             (Boolean(user.email) &&
-              member.email?.toLowerCase() === user.email.toLowerCase()),
+              member.email.toLowerCase() === user.email.toLowerCase()) ||
+            member.name === user.name,
         )
       : undefined;
-  const mockDefaultAssignee = actor || user?.name || user?.email || "未分配";
-  const defaultAssigneeValue = activeWorkspace
-    ? (realMember?.user_id ?? "")
-    : mockDefaultAssignee;
+  const defaultAssigneeValue =
+    currentTicketMember?.name || actor || user?.name || user?.email || "";
   const effectiveAssignee = assigneeSelection ?? defaultAssigneeValue;
-  const assigneeOptions: { value: string; label: string }[] = activeWorkspace
-    ? [
-        { value: "", label: t(($) => $.common.unassigned) },
-        ...remoteMembers.map((member) => ({
-          value: member.user_id,
-          label: member.name || member.email,
-        })),
-      ]
-    : [
-        { value: "", label: t(($) => $.common.unassigned) },
-        ...Array.from(
-          new Set([mockDefaultAssignee, ...MOCK_ASSIGNEES].filter(Boolean)),
-        ).map((name) => ({ value: name, label: name })),
-      ];
-  const assigneeLabel =
-    assigneeOptions.find((option) => option.value === effectiveAssignee)
-      ?.label ?? t(($) => $.common.unassigned);
   const workspaceInitial = (
     activeWorkspace?.name ??
     project?.workspaceName ??
@@ -380,19 +366,36 @@ export function AddRequirementDialog({
     try {
       if (activeWorkspace) {
         const client = getApi();
-        const realAssignee = remoteMembers.some(
-          (member) => member.user_id === effectiveAssignee,
+        const selectedTicketMember = members.find(
+          (member) =>
+            member.name === effectiveAssignee ||
+            member.email === effectiveAssignee,
         );
+        const remoteAssignee = selectedTicketMember?.userId
+          ? remoteMembers.find(
+              (member) => member.user_id === selectedTicketMember.userId,
+            )
+          : remoteMembers.find(
+              (member) =>
+                (member.name || member.email) === effectiveAssignee ||
+                (Boolean(member.email) &&
+                  member.email?.toLowerCase() === effectiveAssignee.toLowerCase()),
+            );
+        const realAssigneeID =
+          remoteAssignee?.user_id ??
+          (remoteMembers.some((member) => member.user_id === effectiveAssignee)
+            ? effectiveAssignee
+            : "");
         const created = await client.createIssue(
           {
             title: latestTitle,
             description: latestDescription || undefined,
             status: issueStatus,
             priority: issuePriority,
-            ...(realAssignee
+            ...(realAssigneeID
               ? {
                   assignee_type: "member" as const,
-                  assignee_id: effectiveAssignee,
+                  assignee_id: realAssigneeID,
                 }
               : {}),
           },
@@ -752,43 +755,16 @@ export function AddRequirementDialog({
                   </PillButton>
                 }
               />
-              <SearchablePicker
-                title={tIssues(($) => $.detail.prop_assignee)}
+              <TicketMemberPicker
+                value={effectiveAssignee}
+                onChange={setAssigneeSelection}
+                allowedRoles={ASSIGNABLE_MEMBER_ROLES}
+                allowUnassigned
+                placeholder={t(($) => $.common.unassigned)}
                 searchPlaceholder={tIssues(
                   ($) => $.pickers.assignee.search_placeholder,
                 )}
-                groups={[
-                  {
-                    options: assigneeOptions.map((option) => ({
-                      value: option.value,
-                      label: option.label,
-                      icon:
-                        option.value === "" ? (
-                          <CircleUser className="size-3.5 text-muted-foreground" />
-                        ) : (
-                          <InitialAvatar
-                            name={option.label}
-                            className="size-5 text-micro"
-                          />
-                        ),
-                    })),
-                  },
-                ]}
-                selected={effectiveAssignee}
-                onSelect={setAssigneeSelection}
-                trigger={
-                  <PillButton>
-                    {effectiveAssignee === "" ? (
-                      <CircleUser className="size-3.5 text-muted-foreground" />
-                    ) : (
-                      <InitialAvatar
-                        name={assigneeLabel}
-                        className="size-5 text-micro"
-                      />
-                    )}
-                    <span className="max-w-28 truncate">{assigneeLabel}</span>
-                  </PillButton>
-                }
+                triggerVariant="pill"
               />
               <StaticPill>
                 <Tag className="size-3.5 text-muted-foreground" />
@@ -819,7 +795,7 @@ export function AddRequirementDialog({
                       disabled={creating}
                       className="group relative flex shrink-0 cursor-pointer items-center gap-1.5 justify-self-end rounded-sm bg-brand/5 px-2 py-1 text-caption text-muted-foreground transition-colors hover:bg-brand/10 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      <ArrowLeftRight className="size-3.5 text-brand transition-transform duration-300 group-hover:rotate-180" />
+                      <ArrowLeftRight className="size-3.5 text-brand transition-transform duration-150 ease-ui-out group-hover:rotate-180 motion-reduce:transition-none" />
                       {tModals(($) => $.create_issue.switch_to_agent)}
                     </button>
                   }

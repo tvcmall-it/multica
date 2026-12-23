@@ -41,6 +41,7 @@ export type PermissionGroup = "tickets" | "planning" | "delivery" | "admin";
 
 export interface TeamMember {
   id: string;
+  userId?: string;
   name: string;
   email: string;
   avatarUrl?: string;

@@ -76,11 +76,16 @@ import { uploadTicketEditorFile } from "./components/ticket-editor-upload";
 import { DateOnlyPicker } from "./components/date-only-picker";
 import { SearchablePicker } from "./components/searchable-picker";
 import {
+  ASSIGNABLE_MEMBER_ROLES,
+  TicketMemberPicker,
+} from "./components/ticket-member-picker";
+import {
   TicketSidebarSettings,
   useTicketSidebarSections,
   type TicketSidebarSection,
 } from "./components/ticket-sidebar-settings";
 import { TicketSourceIcon, TicketTypeIcon } from "./components/ticket-icons";
+import { ticketPriorityToken } from "./components/view-config";
 import {
   PropRow,
   TicketSidebarCollapsible,
@@ -146,7 +151,6 @@ function parseTimelineTime(value: string): number {
   ).getTime();
 }
 
-const ASSIGNEES = ["未分配", "陈安", "周远", "林可"];
 
 type RequirementRowProperty = "priority" | "dueDate" | "assignee";
 type RequirementRowProperties = Record<RequirementRowProperty, boolean>;
@@ -552,7 +556,8 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
       <div
         data-mc="issue-detail"
         data-status={ticket.status}
-        data-priority={ticket.priority}
+        data-priority={ticketPriorityToken(ticket.priority)}
+        data-view="page"
         className="relative flex h-full min-w-0 flex-1 flex-col"
       >
         <BreadcrumbHeader
@@ -667,7 +672,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                         setDescriptionEditing(true);
                       }
                     }}
-                    className="mt-5 min-h-16 cursor-text rounded-md text-body leading-relaxed text-foreground outline-none transition-colors hover:bg-surface-hover/30 focus-visible:ring-3 focus-visible:ring-ring/50"
+                    className="mt-5 min-h-16 cursor-text rounded-md text-body leading-relaxed text-foreground outline-none transition-colors hover:bg-surface-hover/30 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
                   >
                     {ticket.description ? (
                       <ReadonlyContent content={ticket.description} />
@@ -999,7 +1004,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                       <button
                         type="button"
                         onClick={() => setCommentComposerActive(true)}
-                        className="flex min-h-9 w-full items-start px-3 py-2 text-left text-body leading-relaxed text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                        className="flex min-h-9 w-full items-start px-3 py-2 text-left text-body leading-relaxed text-muted-foreground outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
                       >
                         {t(($) => $.detail.comment_placeholder)}
                       </button>
@@ -1026,7 +1031,10 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
           </div>
 
           {sidebarOpen && (
-            <aside className="relative hidden w-[320px] shrink-0 overflow-y-auto border-l border-border [scrollbar-gutter:stable] lg:block">
+            <aside
+              data-mc="issue-properties"
+              className="relative hidden w-[320px] shrink-0 overflow-y-auto border-l border-border [scrollbar-gutter:stable] lg:block"
+            >
               <div className="px-2 pt-2.5 pb-4">
               <div className="relative">
                 <TicketSidebarSettings
@@ -1087,26 +1095,23 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                       />
                     </PropRow>
                     <PropRow label={t(($) => $.common.assignee)}>
-                      <SidebarDropdown
-                        title={t(($) => $.common.assignee)}
-                        searchPlaceholder={t(($) => $.detail.search_assignee)}
-                        trigger={
-                          <>
-                            <InitialAvatar name={ticket.assignee} className="size-4.5 text-micro" />
-                            <span className="truncate">{ticket.assignee}</span>
-                            <ChevronDown className="size-3 text-muted-foreground" />
-                          </>
+                      <TicketMemberPicker
+                        value={
+                          ticket.assignee &&
+                          ticket.assignee !== "未分配" &&
+                          ticket.assignee !== "待分配"
+                            ? ticket.assignee
+                            : ""
                         }
-                        options={ASSIGNEES.map((name) => ({
-                          value: name,
-                          label: name,
-                          selected: name === ticket.assignee,
-                          icon: <InitialAvatar name={name} className="size-5 text-micro" />,
-                        }))}
-                        onSelect={(value) => {
-                          updateTicket(ticket.id, { assignee: value });
+                        onChange={(value) => {
+                          updateTicket(ticket.id, { assignee: value || "未分配" });
                           syncTicket();
                         }}
+                        allowedRoles={ASSIGNABLE_MEMBER_ROLES}
+                        allowUnassigned
+                        placeholder={t(($) => $.common.unassigned)}
+                        searchPlaceholder={t(($) => $.detail.search_assignee)}
+                        triggerVariant="inline"
                       />
                     </PropRow>
                     <PropRow label={t(($) => $.common.priority)}>
@@ -1478,7 +1483,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                               setFeedbackEditing(true);
                             }
                           }}
-                          className="mt-1.5 min-h-20 cursor-text rounded-md border border-input px-3 py-2 text-body leading-relaxed text-foreground outline-none transition-colors hover:bg-surface-hover/30 focus-visible:ring-3 focus-visible:ring-ring/50"
+                          className="mt-1.5 min-h-20 cursor-text rounded-md border border-input px-3 py-2 text-body leading-relaxed text-foreground outline-none transition-colors hover:bg-surface-hover/30 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
                         >
                           {ticket.acceptanceFeedback ? (
                             <ReadonlyContent content={ticket.acceptanceFeedback} />
@@ -1589,7 +1594,6 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
           open={fixDialogOpen}
           onOpenChange={setFixDialogOpen}
           defaults={{
-            projectId: ticket.projectId,
             type: "bug",
             status: "accepted",
             title: t(($) => $.detail.online_fix_title, { title: ticket.title }),
@@ -1870,7 +1874,7 @@ function SidebarDropdown({
       trigger={
         <button
           type="button"
-          className="-mx-1 inline-flex h-6 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-body text-foreground transition-colors outline-none hover:bg-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:bg-accent"
+          className="-mx-1 inline-flex h-6 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-body text-foreground transition-colors outline-none hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring data-popup-open:bg-accent"
         >
           {trigger}
         </button>

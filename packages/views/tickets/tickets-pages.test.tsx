@@ -238,6 +238,18 @@ describe("ticket workbench pages", () => {
     expect(screen.getByRole("table")).toBeInTheDocument();
   });
 
+  it("uses the unified member picker for ticket assignee with role filtering", () => {
+    renderPage(<TicketsWorkbenchPage />, "/tickets");
+    fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Assignee.*Unassigned/ }));
+    expect(screen.getByRole("menuitem", { name: /Unassigned/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /陈安/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /孙悦/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /周远/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /王敏/ })).not.toBeInTheDocument();
+  });
+
   it("opens the create dialog in manual mode by default and switches to agent mode", () => {
     renderPage(<TicketsWorkbenchPage />, "/tickets");
     fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
