@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { Button } from "@multica/ui/components/ui/button";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import {
@@ -50,6 +51,12 @@ import { useAuthStore } from "@multica/core/auth";
 import { issueRouteRef, paths } from "@multica/core/paths";
 import { ticketPaths } from "./routes";
 import { AppLink, useNavigation } from "../navigation";
+import {
+  AnimatedRightSidebar,
+  getAnimatedRightSidebarInitialOpen,
+  rightSidebarPanelMotionProps,
+  useAnimatedRightSidebarState,
+} from "../layout/animated-right-sidebar";
 import { useLocale, useT, useTimeAgo } from "../i18n";
 import {
   ContentEditor,
@@ -59,6 +66,11 @@ import {
 } from "../editor";
 import { BreadcrumbHeader } from "../layout/breadcrumb-header";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "@multica/ui/components/ui/resizable";
 import { READING_COLUMN } from "../layout/reading-column";
 import {
   InitialAvatar,
@@ -186,7 +198,27 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   const user = useAuthStore((state) => state.user);
   const actorName = user?.name || user?.email || MOCK_CURRENT_USER;
   const [ticket, setTicket] = useState<Ticket | undefined>(() => findMockTicket(ticketId));
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: "ticket-detail-sidebar-layout" });
+  const sidebarPanelRef = usePanelRef();
+  const {
+    open: sidebarOpen,
+    visualOpen: sidebarVisualOpen,
+    motionEnabled: sidebarMotionEnabled,
+    beginToggle: beginSidebarToggle,
+    handleResize: handleSidebarResize,
+  } = useAnimatedRightSidebarState(
+    getAnimatedRightSidebarInitialOpen(true, defaultLayout),
+  );
+  const toggleSidebar = () => {
+    const panel = sidebarPanelRef.current;
+    if (!panel) return;
+    const nextOpen = panel.isCollapsed();
+    beginSidebarToggle(nextOpen);
+    window.requestAnimationFrame(() => {
+      if (nextOpen) panel.expand();
+      else panel.collapse();
+    });
+  };
   const [comment, setComment] = useState("");
   const [requirementsCollapsed, setRequirementsCollapsed] = useState(false);
   const [selectedRequirementIds, setSelectedRequirementIds] = useState<Set<string>>(new Set());
@@ -310,7 +342,11 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   };
 
   const locateSidebar = () => {
-    setSidebarOpen(true);
+    const panel = sidebarPanelRef.current;
+    if (panel?.isCollapsed()) {
+      beginSidebarToggle(true);
+      panel.expand();
+    }
     setPropertiesOpen(true);
     window.requestAnimationFrame(() => {
       document
@@ -665,7 +701,14 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
       >
 
 
-        <div className="flex min-w-0 flex-1 flex-col">
+        <ResizablePanelGroup
+          orientation="horizontal"
+          className="min-h-0 flex-1"
+          defaultLayout={defaultLayout}
+          onLayoutChanged={onLayoutChanged}
+        >
+          <ResizablePanel id="content" minSize="50%">
+        <div className="flex h-full min-w-0 flex-col">
           <BreadcrumbHeader
             segments={[
               { href: ticketPaths.tickets(), label: t(($) => $.nav.tickets) },
@@ -724,7 +767,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                   data-sidebar-open={sidebarOpen ? "true" : "false"}
                   variant="ghost"
                   className={sidebarOpen ? "text-foreground" : "text-muted-foreground"}
-                  onClick={() => setSidebarOpen((open) => !open)}
+                  onClick={toggleSidebar}
                 >
                   <SidebarToggleIcon side="right" open={sidebarOpen} />
                 </IconButton>
@@ -1168,13 +1211,26 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
               </div>
             </div>
           </div>
+          </ResizablePanel>
 
-          {sidebarOpen && (
-            <aside
-              data-mc="issue-properties"
-              className="relative hidden w-[320px] shrink-0 overflow-y-auto border-l border-border [scrollbar-gutter:stable] lg:block"
+          <ResizableHandle />
+          <ResizablePanel
+            id="sidebar"
+            {...rightSidebarPanelMotionProps}
+            data-right-sidebar-motion={sidebarMotionEnabled ? "enabled" : undefined}
+            defaultSize={sidebarOpen ? 320 : 0}
+            minSize={260}
+            maxSize={420}
+            collapsible
+            groupResizeBehavior="preserve-pixel-size"
+            panelRef={sidebarPanelRef}
+            onResize={handleSidebarResize}
+          >
+            <AnimatedRightSidebar
+              open={sidebarVisualOpen}
+              motionEnabled={sidebarMotionEnabled}
             >
-              <div className="px-2 pt-2.5 pb-4">
+              <div data-mc="issue-properties" className="px-2 pt-2.5 pb-4">
               <div className="relative">
                 <TicketSidebarSettings
                   {...sidebarSettings}
@@ -1725,8 +1781,9 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                 </div>
               )}
               </div>
-            </aside>
-          )}
+            </AnimatedRightSidebar>
+          </ResizablePanel>
+        </ResizablePanelGroup>
 
         <CreateTicketDialog
           open={fixDialogOpen}

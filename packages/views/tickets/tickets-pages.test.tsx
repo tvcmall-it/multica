@@ -131,6 +131,7 @@ describe("ticket workbench pages", () => {
 
   it("renders a ticket detail with linked issues and sidebar", () => {
     renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
+    expect(document.querySelector('[data-slot="resizable-handle"]')).toBeInTheDocument();
     expect(screen.getAllByText("订单明细批量导出与异步下载").length).toBeGreaterThan(0);
     expect(screen.getAllByText("MUL-118").length).toBeGreaterThan(0);
     expect(screen.getByText("Tasks")).toBeInTheDocument();
