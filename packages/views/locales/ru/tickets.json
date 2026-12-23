@@ -23,6 +23,8 @@
     "all_plans": "All plans",
     "all_versions": "All versions",
     "permissions": "Permissions",
+    "settings": "Settings",
+    "section_settings": "Settings",
     "section_permissions": "Permissions",
     "search_tickets": "Search tickets",
     "enter_issues": "Enter Issues"
@@ -555,6 +557,27 @@
     "removed_assignee": "removed the assignee",
     "type_set": "set type to {{type}}"
   },
+  "settings": {
+    "title": "Ticket agent settings",
+    "description": "Configure the fixed Multica workspace, service account, and allowed agents used by ticket agents.",
+    "read_only": "Only ticket owners or admins can change agent settings.",
+    "workspace_label": "Agent workspace",
+    "workspace_unset": "Not configured",
+    "workspace_hint": "All ticket agent conversations run in this Multica workspace.",
+    "actor_label": "Service account",
+    "actor_unset": "Not configured (falls back to agent owner)",
+    "actor_hint": "Workspace member used to run ticket agent chats. Prefer a dedicated account so ticket chats stay out of personal Chat lists.",
+    "allowlist_label": "Allowed agents",
+    "allowlist_hint": "Leave empty to allow every active agent in the workspace.",
+    "select_workspace_first": "Select a workspace first.",
+    "loading_agents": "Loading agents...",
+    "no_agents": "No active agents in this workspace.",
+    "saving": "Saving...",
+    "saved": "Agent settings saved",
+    "save_failed": "Failed to save agent settings",
+    "options_failed": "Failed to load workspace options"
+  },
+
   "support_home": {
     "badge": "Customer request portal",
     "title": "Have a request or a problem? Tell us.",

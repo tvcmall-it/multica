@@ -25,7 +25,9 @@
     "permissions": "Permissions",
     "section_permissions": "Permissions",
     "search_tickets": "Search tickets",
-    "enter_issues": "Enter Issues"
+    "enter_issues": "Enter Issues",
+    "settings": "設定",
+    "section_settings": "設定"
   },
   "common": {
     "all": "All",
@@ -549,6 +551,27 @@
     "removed_assignee": "移除了負責人",
     "type_set": "類型設為 {{type}}"
   },
+  "settings": {
+    "title": "工單智慧體設定",
+    "description": "設定工單智慧體使用的固定 Multica 工作區、服務帳號以及允許使用的智慧體。",
+    "read_only": "只有工單擁有者或管理員可以修改智慧體設定。",
+    "workspace_label": "智慧體工作區",
+    "workspace_unset": "未設定",
+    "workspace_hint": "工單智慧體會話統一在該 Multica 工作區執行。",
+    "actor_label": "服務帳號",
+    "actor_unset": "未設定（使用 Agent 擁有者身分）",
+    "actor_hint": "用於觸發工單智慧體會話的工作區成員；建議使用專用帳號，避免工單會話出現在個人聊天列表。",
+    "allowlist_label": "允許的智慧體",
+    "allowlist_hint": "不勾選表示允許工作區內全部啟用的智慧體。",
+    "select_workspace_first": "請先選擇智慧體工作區。",
+    "loading_agents": "正在載入智慧體...",
+    "no_agents": "該工作區暫無啟用的智慧體。",
+    "saving": "儲存中...",
+    "saved": "智慧體設定已儲存",
+    "save_failed": "儲存智慧體設定失敗",
+    "options_failed": "載入工作區選項失敗"
+  },
+
   "support_home": {
     "badge": "Customer request portal",
     "title": "Have a request or a problem? Tell us.",

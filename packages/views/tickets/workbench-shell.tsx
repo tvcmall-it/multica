@@ -12,6 +12,7 @@ import {
   Milestone,
   Search,
   Send,
+  Settings as SettingsIcon,
   Shield,
   SquarePen,
   Users,
@@ -53,7 +54,8 @@ export type WorkbenchSection =
   | "planning"
   | "tickets"
   | "versions"
-  | "permissions";
+  | "permissions"
+  | "settings";
 
 export function TicketWorkbenchShell({
   children,
@@ -92,7 +94,9 @@ export function TicketWorkbenchShell({
           ? t(($) => $.nav.versions)
           : active === "permissions"
             ? t(($) => $.nav.permissions)
-            : t(($) => $.nav.tickets);
+            : active === "settings"
+              ? t(($) => $.nav.settings)
+              : t(($) => $.nav.tickets);
 
   const railItems: Array<{
     id: WorkbenchSection;
@@ -130,6 +134,12 @@ export function TicketWorkbenchShell({
       href: ticketPaths.ticketPermissions(),
       icon: Shield,
       label: t(($) => $.nav.permissions),
+    },
+    {
+      id: "settings",
+      href: ticketPaths.ticketSettings(),
+      icon: SettingsIcon,
+      label: t(($) => $.nav.settings),
     },
   ];
 
@@ -403,6 +413,19 @@ export function TicketWorkbenchShell({
                     </PanelList>
                   </PanelSection>
                 </>
+              )}
+
+              {active === "settings" && (
+                <PanelSection label={t(($) => $.nav.section_settings)}>
+                  <PanelList>
+                    <PanelLink
+                      href={ticketPaths.ticketSettings()}
+                      label={t(($) => $.nav.settings)}
+                      active
+                      icon={<SettingsIcon />}
+                    />
+                  </PanelList>
+                </PanelSection>
               )}
 
               {active === "permissions" && (

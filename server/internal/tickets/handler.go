@@ -91,6 +91,10 @@ func RegisterRoutes(r chi.Router, h *Handler) {
 
 		r.Get("/projects", h.handleListProjects)
 
+		r.Get("/settings/agent", h.handleGetAgentSettings)
+		r.Put("/settings/agent", h.handleUpdateAgentSettings)
+		r.Get("/settings/agent/options", h.handleGetAgentSettingOptions)
+
 		r.Get("/tickets", h.handleListTickets)
 		r.Post("/tickets", h.handleCreateTicket)
 		r.Get("/tickets/{ref}", h.handleGetTicket)
@@ -341,6 +345,42 @@ func (h *Handler) handleListProjects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) handleGetAgentSettings(w http.ResponseWriter, r *http.Request) {
+	settings, err := h.svc.GetAgentSettings(r.Context(), principalFrom(r.Context()))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func (h *Handler) handleUpdateAgentSettings(w http.ResponseWriter, r *http.Request) {
+	var in AgentSettingsInput
+	if err := decodeBody(r, &in); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	settings, err := h.svc.UpdateAgentSettings(r.Context(), principalFrom(r.Context()), in)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func (h *Handler) handleGetAgentSettingOptions(w http.ResponseWriter, r *http.Request) {
+	options, err := h.svc.GetAgentSettingOptions(
+		r.Context(),
+		principalFrom(r.Context()),
+		r.URL.Query().Get("workspace_id"),
+	)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, options)
 }
 
 func (h *Handler) handleListTickets(w http.ResponseWriter, r *http.Request) {

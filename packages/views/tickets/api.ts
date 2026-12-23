@@ -99,6 +99,37 @@ export interface TicketTaskDTO {
   linked_at: string;
 }
 
+export interface AgentSettingWorkspaceDTO {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export interface AgentSettingMemberDTO {
+  user_id: string;
+  name: string;
+  email: string;
+}
+
+export interface AgentSettingAgentDTO {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface AgentSettingsDTO {
+  workspace_id: string;
+  workspace_name?: string;
+  allowlist: string[];
+  actor_user_id: string;
+  actor_name?: string;
+  actor_email?: string;
+  can_manage: boolean;
+  workspaces: AgentSettingWorkspaceDTO[];
+  members: AgentSettingMemberDTO[];
+  agents: AgentSettingAgentDTO[];
+}
+
 export interface TicketSubscriberDTO {
   member_id: string;
   name: string;
@@ -304,6 +335,16 @@ export const ticketApi = {
     jsonRequest<TicketDTO>("POST", `/tickets/${encodeURIComponent(ref)}/transitions`, body),
   getTimeline: (ref: string, kind?: "all" | "comments" | "activity") =>
     request<{ messages: TicketMessageDTO[]; activities: TicketActivityDTO[] }>(withQuery(`/tickets/${encodeURIComponent(ref)}/timeline`, { kind })),
+  getAgentSettings: () => request<AgentSettingsDTO>("/settings/agent"),
+  updateAgentSettings: (body: {
+    workspace_id: string;
+    allowlist: string[];
+    actor_user_id: string;
+  }) => jsonRequest<AgentSettingsDTO>("PUT", "/settings/agent", body),
+  getAgentSettingOptions: (workspaceId: string) =>
+    request<{ members: AgentSettingMemberDTO[]; agents: AgentSettingAgentDTO[] }>(
+      withQuery("/settings/agent/options", { workspace_id: workspaceId }),
+    ),
   setSubscription: (ref: string, subscribed: boolean, memberId?: string) =>
     jsonRequest<{ subscribers: TicketSubscriberDTO[]; is_subscribed: boolean }>(
       "PUT",

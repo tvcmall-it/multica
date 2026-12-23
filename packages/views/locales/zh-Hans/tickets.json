@@ -23,6 +23,8 @@
     "all_plans": "全部规划",
     "all_versions": "全部版本",
     "permissions": "权限",
+    "settings": "设置",
+    "section_settings": "设置",
     "section_permissions": "权限",
     "search_tickets": "搜索工单",
     "enter_issues": "进入任务"
@@ -549,6 +551,27 @@
     "removed_assignee": "移除了负责人",
     "type_set": "类型设为 {{type}}"
   },
+  "settings": {
+    "title": "工单智能体设置",
+    "description": "配置工单智能体使用的固定 Multica 工作区、服务账号以及允许使用的智能体。",
+    "read_only": "只有工单所有者或管理员可以修改智能体设置。",
+    "workspace_label": "智能体工作区",
+    "workspace_unset": "未配置",
+    "workspace_hint": "工单智能体会话统一在该 Multica 工作区运行。",
+    "actor_label": "服务账号",
+    "actor_unset": "未配置（使用 Agent 所有者身份）",
+    "actor_hint": "用于触发工单智能体会话的工作区成员；建议使用专用账号，避免工单会话出现在个人聊天列表中。",
+    "allowlist_label": "允许的智能体",
+    "allowlist_hint": "不勾选表示允许工作区内的全部启用智能体。",
+    "select_workspace_first": "请先选择智能体工作区。",
+    "loading_agents": "正在加载智能体...",
+    "no_agents": "该工作区暂无启用的智能体。",
+    "saving": "保存中...",
+    "saved": "智能体设置已保存",
+    "save_failed": "保存智能体设置失败",
+    "options_failed": "加载工作区选项失败"
+  },
+
   "support_home": {
     "badge": "客户需求门户",
     "title": "有需求或遇到问题？告诉我们",

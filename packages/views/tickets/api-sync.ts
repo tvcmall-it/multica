@@ -1,4 +1,5 @@
 import { ticketApi, subscribeTicketEvents } from "./api";
+import { mapAgentSettings } from "./agent-settings";
 import { createTtlCache } from "./project-cache";
 import type {
   DepartmentDTO,
@@ -12,7 +13,11 @@ import type {
   TicketTaskDTO,
   VersionDTO,
 } from "./api";
-import { replaceTicketDataFromApi, setTicketMutationSync } from "./mock-data";
+import {
+  replaceTicketAgentSettings,
+  replaceTicketDataFromApi,
+  setTicketMutationSync,
+} from "./mock-data";
 import {
   setPermissionMutationSync,
   replacePermissionsFromApi,
@@ -374,12 +379,16 @@ async function hydrateInternal(forceProjects: boolean): Promise<boolean> {
   try {
     const me = await ticketApi.me();
     currentMemberId = me.member.id;
-    const [projectDtos, memberDtos, permissionDto, ticketList] = await Promise.all([
+    const [projectDtos, memberDtos, permissionDto, ticketList, agentSettingsDto] = await Promise.all([
       loadProjectsCached(me.member.id, forceProjects),
       ticketApi.listMembers(),
       ticketApi.getPermissions(),
       ticketApi.listTickets({ limit: 100 }),
+      ticketApi.getAgentSettings().catch(() => null),
     ]);
+    if (agentSettingsDto) {
+      replaceTicketAgentSettings(mapAgentSettings(agentSettingsDto));
+    }
     const members = memberDtos.map(mapMember);
     const membersById = new Map(members.map((m) => [m.id, m]));
     const projects = projectDtos.map((p) => mapProject(p, membersById));

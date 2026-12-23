@@ -483,6 +483,67 @@ func TestTicketSubscriptionStateAndToggle(t *testing.T) {
 	}
 }
 
+func TestAgentSettingsConfigPersistence(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	initial, err := env.svc.GetAgentSettings(ctx, env.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if initial.WorkspaceID != "" || len(initial.Allowlist) != 0 || !initial.CanManage {
+		t.Fatalf("unexpected initial agent settings: %+v", initial)
+	}
+	saved, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
+		WorkspaceID: env.workspaceID,
+		ActorUserID: env.userID,
+		Allowlist:   []string{},
+	})
+	if err != nil {
+		t.Fatalf("save agent settings: %v", err)
+	}
+	if saved.WorkspaceID != env.workspaceID || saved.ActorUserID != env.userID || saved.WorkspaceName == "" || len(saved.Allowlist) != 0 {
+		t.Fatalf("unexpected saved settings: %+v", saved)
+	}
+	if len(saved.Members) == 0 {
+		t.Fatalf("expected workspace members in settings response: %+v", saved)
+	}
+	agentID := env.fx.Agent(t, "需求澄清专家", "")
+	t.Cleanup(func() { _, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1::uuid`, agentID) })
+	withAgent, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
+		WorkspaceID: env.workspaceID,
+		ActorUserID: env.userID,
+		Allowlist:   []string{agentID},
+	})
+	if err != nil || len(withAgent.Allowlist) != 1 || withAgent.Allowlist[0] != agentID {
+		t.Fatalf("save allowlist: %+v err=%v", withAgent, err)
+	}
+	if len(withAgent.Agents) == 0 || withAgent.Agents[0].Name != "需求澄清专家" {
+		t.Fatalf("expected workspace agents in settings response: %+v", withAgent)
+	}
+	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
+		WorkspaceID: env.workspaceID,
+		ActorUserID: env.userID,
+		Allowlist:   []string{},
+	}); err != nil {
+		t.Fatalf("clear allowlist: %v", err)
+	}
+	reloaded, err := env.svc.GetAgentSettings(ctx, env.owner)
+	if err != nil || reloaded.WorkspaceID != env.workspaceID || reloaded.ActorUserID != env.userID {
+		t.Fatalf("settings did not persist: %+v err=%v", reloaded, err)
+	}
+	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
+		WorkspaceID: env.workspaceID,
+		Allowlist:   []string{uuid.NewString()},
+	}); err == nil {
+		t.Fatal("expected unknown allowlist agent to be rejected")
+	}
+	cleared, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{})
+	if err != nil || cleared.WorkspaceID != "" || cleared.ActorUserID != "" || len(cleared.Allowlist) != 0 {
+		t.Fatalf("clear settings: %+v err=%v", cleared, err)
+	}
+}
+
 func TestTicketListFiltersTasksAndDashboard(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()

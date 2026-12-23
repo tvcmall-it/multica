@@ -10,6 +10,9 @@ import { TicketsPlanningPage } from "./tickets-planning-page";
 import { TicketsPermissionsPage } from "./tickets-permissions-page";
 import { TicketsVersionsPage } from "./tickets-versions-page";
 import { TicketDetailPage } from "./ticket-detail-page";
+import { TicketsSettingsPage } from "./tickets-settings-page";
+import { replaceTicketAgentSettings } from "./mock-data";
+import { ticketApi } from "./api";
 import { TicketActivityRow } from "./components/ticket-activity-timeline";
 
 const auth = vi.hoisted(() => ({
@@ -470,5 +473,67 @@ describe("ticket create dialog", () => {
       expect(text).not.toContain("Acceptance criteria");
       expect(text).not.toContain("What is the current process");
     });
+  });
+});
+
+
+describe("ticket settings page", () => {
+  it("loads agent workspace settings and saves the allowlist", async () => {
+    const dto = {
+      workspace_id: "ws-1",
+      workspace_name: "tvc_v0",
+      allowlist: ["agent-1", "agent-2"],
+      actor_user_id: "user-1",
+      actor_name: "Alfred",
+      actor_email: "alfred@example.com",
+      can_manage: true,
+      workspaces: [{ id: "ws-1", name: "tvc_v0", slug: "tvc-v0" }],
+      members: [{ user_id: "user-1", name: "Alfred", email: "alfred@example.com" }],
+      agents: [
+        { id: "agent-1", name: "需求澄清专家", description: "需求澄清" },
+        { id: "agent-2", name: "业务咖", description: "业务分析" },
+      ],
+    };
+    replaceTicketAgentSettings({
+      workspaceId: "ws-1",
+      workspaceName: "tvc_v0",
+      allowlist: ["agent-1"],
+      actorUserId: "user-1",
+      actorName: "Alfred",
+      actorEmail: "alfred@example.com",
+      canManage: true,
+      workspaces: dto.workspaces,
+      members: [
+        { userId: "user-1", name: "Alfred", email: "alfred@example.com" },
+      ],
+      agents: [
+        { id: "agent-1", name: "需求澄清专家", description: "需求澄清" },
+        { id: "agent-2", name: "业务咖", description: "业务分析" },
+      ],
+    });
+    const updateSpy = vi
+      .spyOn(ticketApi, "updateAgentSettings")
+      .mockResolvedValue(dto);
+    try {
+      renderPage(<TicketsSettingsPage />, "/tickets/settings");
+      expect(
+        screen.getAllByText("Ticket agent settings").length,
+      ).toBeGreaterThan(0);
+      expect(screen.getByText("需求澄清专家")).toBeInTheDocument();
+      const save = screen.getByRole("button", { name: "Save" });
+      expect(save).toBeDisabled();
+      fireEvent.click(screen.getByText("业务咖"));
+      expect(save).toBeEnabled();
+      fireEvent.click(save);
+      await waitFor(() => {
+        expect(updateSpy).toHaveBeenCalledWith({
+          workspace_id: "ws-1",
+          allowlist: ["agent-1", "agent-2"],
+          actor_user_id: "user-1",
+        });
+      });
+    } finally {
+      updateSpy.mockRestore();
+    }
   });
 });

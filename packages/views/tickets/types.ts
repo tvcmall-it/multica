@@ -183,6 +183,37 @@ export interface TicketSubscriber {
   avatarUrl?: string;
 }
 
+export interface TicketAgentSettingWorkspace {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export interface TicketAgentSettingMember {
+  userId: string;
+  name: string;
+  email: string;
+}
+
+export interface TicketAgentSettingAgent {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface TicketAgentSettings {
+  workspaceId: string;
+  workspaceName?: string;
+  allowlist: string[];
+  actorUserId: string;
+  actorName?: string;
+  actorEmail?: string;
+  canManage: boolean;
+  workspaces: TicketAgentSettingWorkspace[];
+  members: TicketAgentSettingMember[];
+  agents: TicketAgentSettingAgent[];
+}
+
 export interface Ticket {
   id: string;
   projectId?: string;

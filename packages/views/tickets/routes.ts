@@ -11,4 +11,5 @@ export const ticketPaths = {
   ticketsPlanning: () => "/tickets/planning",
   ticketVersions: () => "/tickets/versions",
   ticketPermissions: () => "/tickets/permissions",
+  ticketSettings: () => "/tickets/settings",
 };

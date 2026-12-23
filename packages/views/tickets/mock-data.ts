@@ -11,6 +11,7 @@ import type {
   ReleaseStatus,
   Ticket,
   TicketActivity,
+  TicketAgentSettings,
   TicketMessage,
   TicketPriority,
   TicketSource,
@@ -2417,6 +2418,26 @@ const workspaceIssueStore = new Map<string, LinkedIssue>(
 const planStore = new Map<string, ProductPlan>(seedPlans.map((plan) => [plan.id, plan]));
 const versionStore = new Map<string, ProjectVersion>(seedVersions.map((version) => [version.id, version]));
 const releaseStore = new Map<string, Release>(seedReleases.map((release) => [release.id, release]));
+
+const EMPTY_AGENT_SETTINGS: TicketAgentSettings = {
+  workspaceId: "",
+  allowlist: [],
+  actorUserId: "",
+  canManage: false,
+  workspaces: [],
+  members: [],
+  agents: [],
+};
+
+let agentSettings: TicketAgentSettings = { ...EMPTY_AGENT_SETTINGS };
+
+export function getTicketAgentSettings(): TicketAgentSettings {
+  return agentSettings;
+}
+
+export function replaceTicketAgentSettings(settings: TicketAgentSettings): void {
+  agentSettings = settings;
+}
 
 export function listProjects(): Project[] {
   return projects;
