@@ -1,0 +1,680 @@
+import { ticketApi, subscribeTicketEvents } from "./api";
+import type {
+  DepartmentDTO,
+  PlanDTO,
+  ProjectDTO,
+  ReleaseDTO,
+  TicketActivityDTO,
+  TicketDTO,
+  TicketMemberDTO,
+  TicketMessageDTO,
+  TicketTaskDTO,
+  VersionDTO,
+} from "./api";
+import { replaceTicketDataFromApi, setTicketMutationSync } from "./mock-data";
+import {
+  setPermissionMutationSync,
+  replacePermissionsFromApi,
+  PERMISSION_IDS,
+  PERMISSION_ROLES,
+  type PermissionId,
+  type PermissionRole,
+  type TeamMember,
+} from "./permissions-data";
+import type {
+  IssueStatus,
+  LinkedIssue,
+  ProductPlan,
+  Project,
+  ProjectVersion,
+  Release,
+  Requirement,
+  Ticket,
+  TicketActivity,
+  TicketMessage,
+  TicketPriority,
+} from "./types";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUUID(value: string | undefined | null): value is string {
+  return Boolean(value && UUID_RE.test(value));
+}
+
+function mapIssueStatus(status: string): IssueStatus {
+  switch (status) {
+    case "in_progress":
+    case "blocked":
+      return "in_progress";
+    case "in_review":
+      return "in_review";
+    case "done":
+      return "done";
+    case "cancelled":
+      return "cancelled";
+    default:
+      return "todo";
+  }
+}
+
+function mapTaskPriority(priority: string): TicketPriority | undefined {
+  switch (priority) {
+    case "urgent":
+      return "p0";
+    case "high":
+      return "p1";
+    case "medium":
+      return "p2";
+    case "low":
+      return "p3";
+    default:
+      return undefined;
+  }
+}
+
+function mapMember(dto: TicketMemberDTO): TeamMember {
+  return {
+    id: dto.id,
+    name: dto.name || dto.email,
+    email: dto.email,
+    role: (dto.role as PermissionRole) ?? "viewer",
+    department: dto.department_name ?? "",
+    projectIds: dto.project_ids ?? [],
+    status: dto.status === "suspended" ? "suspended" : "active",
+    lastActiveAt: dto.last_active_at ?? "",
+    joinedAt: dto.joined_at ?? "",
+  };
+}
+
+function memberName(membersById: Map<string, TeamMember>, memberId?: string): string {
+  if (!memberId) return "";
+  return membersById.get(memberId)?.name ?? "";
+}
+
+function mapProject(dto: ProjectDTO, membersById: Map<string, TeamMember>): Project {
+  return {
+    id: dto.id,
+    key: dto.key,
+    name: dto.name,
+    description: dto.description,
+    status: dto.status as Project["status"],
+    owner: memberName(membersById, dto.owner_member_id) || "未分配",
+    workspaceSlug: dto.workspace_slug,
+    workspaceName: dto.workspace_name || dto.workspace_slug,
+  };
+}
+
+function mapLinkedIssue(
+  task: TicketTaskDTO,
+  project: Project | undefined,
+  version: ProjectVersion | undefined,
+): LinkedIssue {
+  return {
+    id: task.issue_id,
+    issueId: task.issue_id,
+    identifier: task.issue_identifier || task.issue_id.slice(0, 8),
+    title: task.title,
+    description: task.description || undefined,
+    workspaceSlug: task.workspace_slug,
+    workspaceName: task.workspace_name || task.workspace_slug,
+    projectId: task.ticket_project_id,
+    projectName: project?.name ?? task.ticket_project_id,
+    versionId: version?.id,
+    versionName: version?.versionNumber,
+    status: mapIssueStatus(task.status),
+    priority: mapTaskPriority(task.priority),
+    assignee: task.assignee_name || "未分配",
+    role: "development",
+    isPrimary: true,
+    syncStatus: task.sync_status === "failed" ? "failed" : task.sync_status === "pending" ? "pending" : "synced",
+    lastSyncedAt: task.last_synced_at ?? "",
+    run: task.run_status
+      ? {
+          status: task.run_status as NonNullable<LinkedIssue["run"]>["status"],
+          summary: undefined,
+        }
+      : undefined,
+    pullRequest:
+      task.pull_request_number
+        ? {
+            number: task.pull_request_number,
+            title: "",
+            state: (task.pull_request_state as NonNullable<NonNullable<LinkedIssue["pullRequest"]>["state"]>) || "open",
+            ci: (task.ci_status as NonNullable<NonNullable<LinkedIssue["pullRequest"]>["ci"]>) || "pending",
+          }
+        : undefined,
+  };
+}
+
+function mapRequirement(
+  task: TicketTaskDTO,
+  ticketId: string,
+  project: Project | undefined,
+  version: ProjectVersion | undefined,
+): Requirement {
+  return {
+    id: task.id,
+    ticketId,
+    priority: mapTaskPriority(task.priority),
+    status: mapIssueStatus(task.status),
+    projectId: task.ticket_project_id,
+    title: task.title,
+    description: task.description || "",
+    assignee: task.assignee_name || "未分配",
+    dueDate: task.due_date || undefined,
+    linkedIssues: [mapLinkedIssue(task, project, version)],
+    createdAt: task.linked_at || task.created_at,
+    updatedAt: task.last_synced_at || task.updated_at,
+  };
+}
+
+function mapActivity(dto: TicketActivityDTO): TicketActivity {
+  const knownActions = new Set<string>([
+    "created_ticket", "submitted", "triaged", "accepted", "rejected", "needs_info",
+    "mark_duplicate", "planned", "scheduled", "issue_created", "issue_linked",
+    "issue_done", "status_changed", "version_released", "accepted_by_reporter",
+    "requirement_created", "requirement_removed", "online_fix_created", "comment",
+    "field_changed",
+  ]);
+  const remap: Record<string, TicketActivity["action"]> = {
+    comment_added: "comment",
+    task_created: "issue_created",
+    task_linked: "issue_linked",
+    task_removed: "requirement_removed",
+    task_status_changed: "issue_done",
+    task_issue_deleted: "issue_linked",
+  };
+  const action = remap[dto.action] ?? (knownActions.has(dto.action) ? (dto.action as TicketActivity["action"]) : "field_changed");
+  const payload = dto.payload ?? {};
+  const detail = typeof payload.reason === "string" ? payload.reason : undefined;
+  return {
+    id: dto.id,
+    actor: dto.actor_name || dto.actor_type || "system",
+    action,
+    detail,
+    at: dto.created_at,
+  };
+}
+
+function mapMessage(dto: TicketMessageDTO): TicketMessage {
+  return {
+    id: dto.id,
+    author: dto.author_type === "customer" ? "customer" : "support",
+    authorName: dto.author_name || "成员",
+    body: dto.body,
+    at: dto.created_at,
+    parentId: dto.parent_id || undefined,
+    pinned: dto.pinned,
+    resolved: dto.resolved,
+  };
+}
+
+function mapPlan(
+  dto: PlanDTO,
+  items: Array<Record<string, unknown>>,
+  membersById: Map<string, TeamMember>,
+): ProductPlan {
+  return {
+    id: dto.id,
+    projectId: dto.project_id,
+    name: dto.name,
+    planType: dto.plan_type as ProductPlan["planType"],
+    startDate: dto.start_date,
+    endDate: dto.end_date,
+    objective: dto.objective,
+    keyResults: [],
+    status: dto.status as ProductPlan["status"],
+    owner: memberName(membersById, dto.owner_member_id) || "未分配",
+    items: items.map((item) => ({
+      planId: String(item.plan_id ?? dto.id),
+      ticketId: String(item.ticket_id ?? ""),
+      priorityOrder: Number(item.priority_order ?? 0),
+      commitment: Boolean(item.commitment),
+      note: typeof item.note === "string" && item.note ? item.note : undefined,
+      addedAt: String(item.added_at ?? ""),
+    })),
+  };
+}
+
+function mapVersion(
+  dto: VersionDTO,
+  ticketIds: string[],
+  membersById: Map<string, TeamMember>,
+): ProjectVersion {
+  return {
+    id: dto.id,
+    projectId: dto.project_id,
+    versionNumber: dto.version_number,
+    name: dto.name,
+    description: dto.description,
+    startDate: dto.start_date,
+    targetDate: dto.target_date,
+    releasedAt: dto.released_at || undefined,
+    status: dto.status as ProjectVersion["status"],
+    owner: memberName(membersById, dto.owner_member_id) || "未分配",
+    ticketIds,
+    releaseNotes: dto.release_notes,
+  };
+}
+
+function mapRelease(dto: ReleaseDTO, membersById: Map<string, TeamMember>): Release {
+  return {
+    id: dto.id,
+    projectId: dto.project_id,
+    versionId: dto.version_id,
+    releaseNumber: dto.release_number,
+    environment: dto.environment as Release["environment"],
+    status: dto.status as Release["status"],
+    releaseNotes: dto.release_notes,
+    approvedBy: memberName(membersById, dto.approved_by_member_id) || undefined,
+    deployedBy: memberName(membersById, dto.deployed_by_member_id) || undefined,
+    deployedAt: dto.deployed_at || undefined,
+    deploymentUrl: dto.deployment_url || undefined,
+    resultSummary: dto.result_summary || undefined,
+    createdAt: dto.created_at,
+  };
+}
+
+function mapTicket(
+  dto: TicketDTO,
+  detail: TicketDTO,
+  timeline: { messages: TicketMessageDTO[]; activities: TicketActivityDTO[] } | null,
+  projectsById: Map<string, Project>,
+  membersById: Map<string, TeamMember>,
+): { ticket: Ticket; requirements: Requirement[]; issues: LinkedIssue[] } {
+  const tasks = detail.tasks ?? [];
+  const primaryProjectId = dto.project_ids?.[0] ?? tasks[0]?.ticket_project_id;
+  const requirements: Requirement[] = [];
+  const issues: LinkedIssue[] = [];
+  for (const task of tasks) {
+    const project = projectsById.get(task.ticket_project_id);
+    const requirement = mapRequirement(task, dto.id, project, undefined);
+    requirements.push(requirement);
+    issues.push(requirement.linkedIssues[0]!);
+  }
+  const assigneeName = dto.assignee_name || memberName(membersById, dto.assignee_member_id) || "未分配";
+  const ticket: Ticket = {
+    id: dto.id,
+    projectId: primaryProjectId,
+    ticketNumber: dto.ticket_number,
+    title: dto.title,
+    description: dto.description,
+    type: dto.type as Ticket["type"],
+    priority: dto.priority as TicketPriority,
+    status: dto.status as Ticket["status"],
+    source: dto.source as Ticket["source"],
+    businessImpact: dto.business_impact,
+    expectedOutcome: dto.expected_outcome,
+    isCore: dto.is_core,
+    acceptanceFeedback: dto.acceptance_feedback,
+    actualLaunchedAt: dto.actual_launched_at || undefined,
+    assignee: assigneeName,
+    reporterId: dto.reporter_member_id || undefined,
+    reporterName: dto.reporter_name || "成员",
+    reporterEmail: dto.reporter_email || undefined,
+    dueDate: dto.due_date || "",
+    estimatedPoints: dto.estimated_points,
+    createdAt: dto.created_at,
+    updatedAt: dto.updated_at,
+    planIds: [],
+    versionId: undefined,
+    relatedTicketId: dto.related_ticket_id || undefined,
+    activities: (timeline?.activities ?? []).map(mapActivity),
+    messages: (timeline?.messages ?? []).map(mapMessage),
+    attachments: [],
+  };
+  return { ticket, requirements, issues };
+}
+
+let hydratePromise: Promise<boolean> | null = null;
+let hydratedOnce = false;
+let currentMemberId: string | null = null;
+
+async function hydrateInternal(): Promise<boolean> {
+  try {
+    const me = await ticketApi.me();
+    currentMemberId = me.member.id;
+    const [projectDtos, memberDtos, permissionDto, ticketList] = await Promise.all([
+      ticketApi.listProjects(),
+      ticketApi.listMembers(),
+      ticketApi.getPermissions(),
+      ticketApi.listTickets({ limit: 100 }),
+    ]);
+    const members = memberDtos.map(mapMember);
+    const membersById = new Map(members.map((m) => [m.id, m]));
+    const projects = projectDtos.map((p) => mapProject(p, membersById));
+    const projectsById = new Map(projects.map((p) => [p.id, p]));
+
+    const planDtos = await ticketApi.listPlans();
+    const planDetails = await Promise.all(planDtos.map((plan) => ticketApi.getPlan(plan.id).catch(() => ({ plan, items: [] }))));
+    const plans = planDetails.map((detail) => mapPlan(detail.plan, detail.items, membersById));
+
+    const versionDtos = await ticketApi.listVersions();
+    const versionDetails = await Promise.all(
+      versionDtos.map(async (version) => {
+        const [detail, releases] = await Promise.all([
+          ticketApi.getVersion(version.id).catch(() => ({ version, ticket_ids: [] })),
+          ticketApi.listReleases(version.id).catch(() => []),
+        ]);
+        return { version: detail.version, ticketIds: detail.ticket_ids, releases };
+      }),
+    );
+    const versions = versionDetails.map((detail) => mapVersion(detail.version, detail.ticketIds, membersById));
+
+    const ticketsWithDetails = await Promise.all(
+      ticketList.items.map(async (dto) => {
+        const [detail, timeline] = await Promise.all([
+          ticketApi.getTicket(dto.ticket_number || dto.id).catch(() => dto),
+          ticketApi.getTimeline(dto.ticket_number || dto.id).catch(() => null),
+        ]);
+        return mapTicket(dto, detail, timeline, projectsById, membersById);
+      }),
+    );
+    const tickets = ticketsWithDetails.map((entry) => entry.ticket);
+    const ticketById = new Map(tickets.map((t) => [t.id, t]));
+    const ticketByNumber = new Map(tickets.map((t) => [t.ticketNumber, t]));
+    const requirements = ticketsWithDetails.flatMap((entry) => entry.requirements);
+    const issues = ticketsWithDetails.flatMap((entry) => entry.issues);
+
+    // Wire plan/version links back into ticket view models.
+    for (const plan of plans) {
+      for (const item of plan.items) {
+        const ticket = ticketById.get(item.ticketId) ?? ticketByNumber.get(item.ticketId);
+        if (ticket && !ticket.planIds.includes(plan.id)) ticket.planIds.push(plan.id);
+      }
+    }
+    for (const version of versions) {
+      for (const ticketId of version.ticketIds) {
+        const ticket = ticketById.get(ticketId) ?? ticketByNumber.get(ticketId);
+        if (ticket) ticket.versionId = version.id;
+        for (const req of requirements) {
+          if (req.ticketId === ticketId || req.ticketId === ticket?.id) {
+            for (const linked of req.linkedIssues) {
+              linked.versionId = version.id;
+              linked.versionName = version.versionNumber;
+            }
+          }
+        }
+      }
+    }
+    const releases = versionDetails.flatMap((detail) =>
+      detail.releases.map((release) => mapRelease(release, membersById)),
+    );
+    // Workspace issues available for linking: linked tasks plus (if the backend
+    // later exposes workspace issue search) any extra issues can be appended here.
+    replaceTicketDataFromApi({ projects, tickets, requirements, workspaceIssues: issues, plans, versions, releases });
+
+    const matrix = {} as Record<PermissionRole, Record<PermissionId, boolean>>;
+    for (const role of PERMISSION_ROLES) {
+      matrix[role] = {} as Record<PermissionId, boolean>;
+      for (const permission of PERMISSION_IDS) {
+        matrix[role][permission] = Boolean(permissionDto.matrix?.[role]?.[permission]);
+      }
+    }
+    replacePermissionsFromApi(members, matrix);
+    hydratedOnce = true;
+    return true;
+  } catch (error) {
+    console.warn("[tickets] API hydrate failed; keeping local fallback data", error);
+    return false;
+  }
+}
+
+export function hydrateTicketDataFromApi(force = false): Promise<boolean> {
+  if (hydratedOnce && !force) return Promise.resolve(true);
+  if (hydratePromise && !force) return hydratePromise;
+  hydratePromise = hydrateInternal().finally(() => {
+    hydratePromise = null;
+  });
+  return hydratePromise;
+}
+
+function syncTicketRef(ticket: Ticket): string {
+  return ticket.ticketNumber || ticket.id;
+}
+
+function ignoreError(label: string) {
+  return (error: unknown) => console.warn(`[tickets] ${label} failed`, error);
+}
+
+let handlersRegistered = false;
+
+export function registerTicketSyncHandlers(): void {
+  if (handlersRegistered) return;
+  handlersRegistered = true;
+
+  setTicketMutationSync({
+    onCreateTicket(input, ticket) {
+      const body: Record<string, unknown> = {
+        title: input.title,
+        description: input.description,
+        type: input.type,
+        priority: input.priority,
+        source: input.source,
+        business_impact: input.businessImpact ?? "",
+        expected_outcome: input.expectedOutcome ?? "",
+        is_core: input.isCore ?? false,
+        estimated_points: input.estimatedPoints ?? 0,
+      };
+      if (input.dueDate) body.due_date = input.dueDate;
+      if (input.relatedTicketId) body.related_ticket_id = input.relatedTicketId;
+      const idem = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : undefined;
+      void ticketApi.createTicket(body as never, idem).then((created) => {
+        // Keep the local cache aligned with the backend-assigned id/number.
+        if (created.id) ticket.id = created.id;
+        if (created.ticket_number && created.ticket_number !== ticket.ticketNumber) {
+          ticket.ticketNumber = created.ticket_number;
+        }
+      }).catch(ignoreError("create ticket"));
+    },
+    onUpdateTicket(ticket, previous, patch) {
+      const ref = syncTicketRef(ticket);
+      if (patch.status && patch.status !== previous.status) {
+        void ticketApi
+          .transitionTicket(ref, {
+            to: patch.status,
+            acceptance_feedback: patch.acceptanceFeedback ?? ticket.acceptanceFeedback,
+            actual_launched_at: patch.actualLaunchedAt ?? ticket.actualLaunchedAt,
+          })
+          .catch(ignoreError("transition ticket"));
+        return;
+      }
+      const body: Record<string, unknown> = {};
+      const map: Array<[keyof Ticket, string]> = [
+        ["title", "title"],
+        ["description", "description"],
+        ["type", "type"],
+        ["priority", "priority"],
+        ["source", "source"],
+        ["businessImpact", "business_impact"],
+        ["expectedOutcome", "expected_outcome"],
+        ["isCore", "is_core"],
+        ["acceptanceFeedback", "acceptance_feedback"],
+        ["actualLaunchedAt", "actual_launched_at"],
+        ["dueDate", "due_date"],
+        ["estimatedPoints", "estimated_points"],
+        ["relatedTicketId", "related_ticket_id"],
+      ];
+      for (const [key, wire] of map) {
+        if (key in patch) body[wire] = patch[key];
+      }
+      if (Object.keys(body).length > 0) {
+        void ticketApi.updateTicket(ref, body).catch(ignoreError("update ticket"));
+      }
+    },
+    onLinkIssues(ticket, project, requirements, issues) {
+      if (!isUUID(project.id)) return;
+      const issueIDs = Array.from(
+        new Set(
+          [...requirements.flatMap((r) => r.linkedIssues), ...issues]
+            .map((issue) => issue.issueId)
+            .filter(isUUID),
+        ),
+      );
+      if (issueIDs.length === 0) return;
+      void ticketApi
+        .addTasksFromIssues(syncTicketRef(ticket), { project_id: project.id, issue_ids: issueIDs })
+        .catch(ignoreError("link issues to ticket"));
+    },
+    onNewIssue(ticket, project, _result, input) {
+      if (!isUUID(project.id)) return;
+      const idem = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : undefined;
+      void ticketApi
+        .addTaskFromNewIssue(
+          syncTicketRef(ticket),
+          {
+            project_id: project.id,
+            title: input.title,
+            description: input.description ?? "",
+            priority: input.priority ?? "p2",
+          },
+          idem,
+        )
+        .catch(ignoreError("create task from new issue"));
+    },
+    onRemoveRequirement(_ticket, requirement) {
+      if (!isUUID(requirement.id)) return;
+      void ticketApi.deleteTask(requirement.id).catch(ignoreError("delete task"));
+    },
+    onAddMessage(ticket, message) {
+      if (!isUUID(ticket.id)) return;
+      void ticketApi
+        .createMessage(syncTicketRef(ticket), { body: message.body, parent_id: message.parentId })
+        .catch(ignoreError("create message"));
+    },
+    onUpdateMessage(_ticket, message, patch) {
+      if (!isUUID(message.id) || typeof patch.body !== "string") return;
+      void ticketApi.updateMessage(message.id, { body: patch.body }).catch(ignoreError("update message"));
+    },
+    onRemoveMessage(_ticket, message) {
+      if (!isUUID(message.id)) return;
+      void ticketApi.deleteMessage(message.id).catch(ignoreError("delete message"));
+    },
+    onCreatePlan(plan) {
+      if (!isUUID(plan.projectId)) return;
+      void ticketApi
+        .createPlan({
+          project_id: plan.projectId,
+          name: plan.name,
+          plan_type: plan.planType,
+          start_date: plan.startDate,
+          end_date: plan.endDate,
+          objective: plan.objective,
+          ...(currentMemberId ? { owner_member_id: currentMemberId } : {}),
+        })
+        .catch(ignoreError("create plan"));
+    },
+    onUpdatePlan(plan, previous) {
+      if (!isUUID(plan.id)) return;
+      if (plan.status !== previous.status) {
+        void ticketApi.transitionPlan(plan.id, plan.status).catch(ignoreError("transition plan"));
+        return;
+      }
+      void ticketApi
+        .updatePlan(plan.id, {
+          name: plan.name,
+          plan_type: plan.planType,
+          start_date: plan.startDate,
+          end_date: plan.endDate,
+          objective: plan.objective,
+        })
+        .catch(ignoreError("update plan"));
+    },
+    onUpsertPlanItem(planId, ticketId, item) {
+      if (!isUUID(planId) || !isUUID(ticketId)) return;
+      void ticketApi
+        .upsertPlanItem(planId, {
+          ticket_id: ticketId,
+          commitment: item.commitment,
+          priority_order: item.priorityOrder,
+          note: item.note ?? "",
+        })
+        .catch(ignoreError("upsert plan item"));
+    },
+    onRemovePlanItem(planId, ticketId) {
+      if (!isUUID(planId) || !isUUID(ticketId)) return;
+      void ticketApi.deletePlanItem(planId, ticketId).catch(ignoreError("remove plan item"));
+    },
+    onReplaceVersionTickets(versionId, ticketIds) {
+      if (!isUUID(versionId)) return;
+      void ticketApi.replaceVersionTickets(versionId, ticketIds).catch(ignoreError("replace version tickets"));
+    },
+    onUpdateVersion(version, previous) {
+      if (!isUUID(version.id)) return;
+      if (version.status !== previous.status) {
+        void ticketApi.transitionVersion(version.id, version.status).catch(ignoreError("transition version"));
+        return;
+      }
+      void ticketApi
+        .updateVersion(version.id, {
+          name: version.name,
+          description: version.description,
+          start_date: version.startDate,
+          target_date: version.targetDate,
+          release_notes: version.releaseNotes,
+        })
+        .catch(ignoreError("update version"));
+    },
+    onCreateRelease(release) {
+      if (!isUUID(release.versionId)) return;
+      void ticketApi
+        .createRelease(release.versionId, {
+          release_number: release.releaseNumber,
+          environment: release.environment,
+          release_notes: release.releaseNotes,
+          deployment_url: release.deploymentUrl ?? "",
+        })
+        .catch(ignoreError("create release"));
+    },
+    onUpdateRelease(release, previous) {
+      if (!isUUID(release.id) || release.status === previous.status) return;
+      void ticketApi.transitionRelease(release.id, release.status).catch(ignoreError("transition release"));
+    },
+  });
+
+  setPermissionMutationSync({
+    onUpdateMemberRole(member, role) {
+      if (!isUUID(member.id)) return;
+      void ticketApi.updateMember(member.id, { role }).catch(ignoreError("update member role"));
+    },
+    onUpdateMemberProjects(member, projectIds) {
+      if (!isUUID(member.id)) return;
+      void ticketApi.updateMember(member.id, { project_ids: projectIds }).catch(ignoreError("update member projects"));
+    },
+    onUpdateMemberStatus(member, status) {
+      if (!isUUID(member.id)) return;
+      void ticketApi.updateMember(member.id, { status }).catch(ignoreError("update member status"));
+    },
+    onRemoveMember(member) {
+      if (!isUUID(member.id)) return;
+      void ticketApi.deleteMember(member.id).catch(ignoreError("remove member"));
+    },
+    onSetRolePermission(role, permission, enabled, projectId) {
+      void ticketApi
+        .setPermissions({ role, permission, enabled, project_id: isUUID(projectId) ? projectId : undefined })
+        .catch(ignoreError("set permission"));
+    },
+    onResetRolePermissions(projectId) {
+      void ticketApi.resetPermissions(isUUID(projectId) ? projectId : undefined).catch(ignoreError("reset permissions"));
+    },
+  });
+}
+
+registerTicketSyncHandlers();
+
+/** Subscribe to SSE and invoke the callback when a refresh is warranted. */
+export function watchTicketEvents(onChange: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const schedule = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => onChange(), 250);
+  };
+  const unsubscribe = subscribeTicketEvents({ onEvent: schedule, onConnected: schedule });
+  return () => {
+    if (timer) clearTimeout(timer);
+    unsubscribe();
+  };
+}
+
+// Keep type imports referenced for consumers that need compile-time checks.
+export type { DepartmentDTO, TicketTaskDTO };

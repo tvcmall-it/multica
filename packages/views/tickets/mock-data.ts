@@ -26,7 +26,7 @@ export const MOCK_TODAY = "2026-12-22";
 
 export const MOCK_CURRENT_USER = "林可";
 
-const projects: Project[] = [
+let projects: Project[] = [
   {
     id: "proj-ticket",
     key: "TKT",
@@ -2337,6 +2337,65 @@ seedRequirements.push(
   requirementFromSeedIssue("REQ-803-1", "ERP-803", "proj-erp", "req-erp-803", "11/03 10:00", "11/14 11:30"),
 );
 
+export interface TicketMutationSync {
+  onCreateTicket?: (input: CreateTicketInput, ticket: Ticket) => void;
+  onUpdateTicket?: (ticket: Ticket, previous: Ticket, patch: Partial<Ticket>) => void;
+  onLinkIssues?: (ticket: Ticket, project: Project, requirements: Requirement[], issues: LinkedIssue[]) => void;
+  onNewIssue?: (ticket: Ticket, project: Project, result: { requirement: Requirement; issue: LinkedIssue }, input: { title: string; description?: string; versionId?: string; startDev?: boolean; status?: IssueStatus; priority?: TicketPriority; assignee?: string; actor?: string }) => void;
+  onRemoveRequirement?: (ticket: Ticket, requirement: Requirement) => void;
+  onAddMessage?: (ticket: Ticket, message: TicketMessage) => void;
+  onUpdateMessage?: (ticket: Ticket, message: TicketMessage, patch: Partial<Omit<TicketMessage, "id" | "parentId">>) => void;
+  onRemoveMessage?: (ticket: Ticket, message: TicketMessage) => void;
+  onCreatePlan?: (plan: ProductPlan) => void;
+  onUpdatePlan?: (plan: ProductPlan, previous: ProductPlan) => void;
+  onUpsertPlanItem?: (planId: string, ticketId: string, item: PlanItem) => void;
+  onRemovePlanItem?: (planId: string, ticketId: string) => void;
+  onReplaceVersionTickets?: (versionId: string, ticketIds: string[]) => void;
+  onAssignTicketVersion?: (ticket: Ticket, previousVersionId: string | undefined, versionId: string | undefined) => void;
+  onUpdateVersion?: (version: ProjectVersion, previous: ProjectVersion) => void;
+  onCreateRelease?: (release: Release) => void;
+  onUpdateRelease?: (release: Release, previous: Release) => void;
+}
+
+let mutationSync: TicketMutationSync | null = null;
+
+export function setTicketMutationSync(handlers: TicketMutationSync | null): void {
+  mutationSync = handlers;
+}
+
+export interface TicketDataSnapshot {
+  projects: Project[];
+  tickets: Ticket[];
+  requirements: Requirement[];
+  workspaceIssues: LinkedIssue[];
+  plans: ProductPlan[];
+  versions: ProjectVersion[];
+  releases: Release[];
+}
+
+/** Replaces the local view-model cache with data loaded from /api/tickets/v1. */
+export function replaceTicketDataFromApi(snapshot: TicketDataSnapshot): void {
+  projects = snapshot.projects;
+  ticketStore.clear();
+  for (const ticket of snapshot.tickets) {
+    ticketStore.set(ticket.ticketNumber.toUpperCase(), ticket);
+  }
+  requirementStore.clear();
+  for (const requirement of snapshot.requirements) {
+    requirementStore.set(requirement.id, requirement);
+  }
+  workspaceIssueStore.clear();
+  for (const issue of snapshot.workspaceIssues) {
+    workspaceIssueStore.set(issue.id, issue);
+  }
+  planStore.clear();
+  for (const plan of snapshot.plans) planStore.set(plan.id, plan);
+  versionStore.clear();
+  for (const version of snapshot.versions) versionStore.set(version.id, version);
+  releaseStore.clear();
+  for (const release of snapshot.releases) releaseStore.set(release.id, release);
+}
+
 const ticketStore = new Map<string, Ticket>(seedTickets.map((ticket) => [ticket.ticketNumber.toUpperCase(), ticket]));
 const requirementStore = new Map<string, Requirement>(
   seedRequirements.map((requirement) => [requirement.id, requirement]),
@@ -2349,8 +2408,6 @@ const workspaceIssueStore = new Map<string, LinkedIssue>(
 const planStore = new Map<string, ProductPlan>(seedPlans.map((plan) => [plan.id, plan]));
 const versionStore = new Map<string, ProjectVersion>(seedVersions.map((version) => [version.id, version]));
 const releaseStore = new Map<string, Release>(seedReleases.map((release) => [release.id, release]));
-
-export const TICKET_PROJECTS: Project[] = projects;
 
 export function listProjects(): Project[] {
   return projects;
@@ -2390,21 +2447,6 @@ export function getRequirementStatus(requirement: Requirement): IssueStatus {
   return "todo";
 }
 
-export function findRequirement(id: string): Requirement | undefined {
-  return requirementStore.get(id);
-}
-
-export function updateRequirement(
-  id: string,
-  updater: (requirement: Requirement) => Requirement,
-): Requirement | undefined {
-  const existing = requirementStore.get(id);
-  if (!existing) return undefined;
-  const next = updater(existing);
-  requirementStore.set(id, next);
-  return next;
-}
-
 function nextRequirementId(ticket: Ticket): string {
   const suffix = ticket.ticketNumber.split("-")[1] ?? ticket.id;
   const existing = Array.from(requirementStore.values()).filter(
@@ -2441,17 +2483,6 @@ export function listProjectWorkspaceIssues(
   );
 }
 
-export function listRequirementExistingIssues(requirementId: string): LinkedIssue[] {
-  const requirement = requirementStore.get(requirementId);
-  if (!requirement) return [];
-  const linkedKeys = new Set(
-    requirement.linkedIssues.map((item) => `${item.workspaceSlug}:${item.issueId}`),
-  );
-  return listProjectWorkspaceIssues(requirement.projectId).filter(
-    (issue) => !linkedKeys.has(`${issue.workspaceSlug}:${issue.issueId}`),
-  );
-}
-
 export function addRequirementFromIssue(
   ticketId: string,
   projectId: string,
@@ -2482,6 +2513,11 @@ export function addRequirementsFromIssues(
   for (const issue of issues) {
     const result = addRequirementFromIssue(ticketId, projectId, issue);
     if (result?.requirement) created.push(result.requirement);
+  }
+  if (created.length > 0) {
+    const ticket = findMockTicket(ticketId);
+    const project = findProject(projectId);
+    if (ticket && project) mutationSync?.onLinkIssues?.(ticket, project, created, issues);
   }
   return created;
 }
@@ -2536,6 +2572,7 @@ export function createWorkspaceIssueForTicket(
   if (input.startDev && ["pending", "accepted", "scheduled"].includes(ticket.status)) {
     updateTicket(ticket.id, { status: "in_progress" });
   }
+  mutationSync?.onNewIssue?.(ticket, project, { requirement, issue }, input);
   return { requirement, issue };
 }
 
@@ -2562,6 +2599,7 @@ export function attachWorkspaceIssueRequirement(
   if (options?.startDev && ["pending", "accepted", "scheduled"].includes(ticket.status)) {
     updateTicket(ticket.id, { status: "in_progress" });
   }
+  mutationSync?.onLinkIssues?.(ticket, project, [result.requirement], [linkedIssue]);
   return { requirement: result.requirement, issue: linkedIssue };
 }
 
@@ -2569,6 +2607,8 @@ export function removeRequirement(id: string): Requirement | undefined {
   const existing = requirementStore.get(id);
   if (!existing) return undefined;
   requirementStore.delete(id);
+  const ticket = findMockTicket(existing.ticketId);
+  if (ticket) mutationSync?.onRemoveRequirement?.(ticket, existing);
   return existing;
 }
 
@@ -2591,7 +2631,7 @@ export function findMockTicket(idOrNumber: string): Ticket | undefined {
   return undefined;
 }
 
-export function nextTicketNumber(projectId?: string): string {
+function nextTicketNumber(projectId?: string): string {
   const key = findProject(projectId)?.key ?? "TKT";
   const numbers = Array.from(ticketStore.values())
     .filter((ticket) => ticket.ticketNumber.startsWith(`${key}-`))
@@ -2663,6 +2703,7 @@ export function addTicket(input: CreateTicketInput): Ticket {
     attachments: input.attachments ?? [],
   };
   ticketStore.set(ticketNumber.toUpperCase(), ticket);
+  mutationSync?.onCreateTicket?.(input, ticket);
   return ticket;
 }
 
@@ -2675,6 +2716,7 @@ export function updateTicket(id: string, patch: Partial<Ticket>): Ticket | undef
     updatedAt: "12/18 12:30",
   };
   ticketStore.set(existing.ticketNumber.toUpperCase(), next);
+  mutationSync?.onUpdateTicket?.(next, existing, patch);
   return next;
 }
 
@@ -2698,7 +2740,9 @@ export function addTicketMessage(id: string, message: Omit<TicketMessage, "id">)
     ...message,
     id: `msg-${Date.now()}-${existing.messages.length + Math.random().toString(36).slice(2, 5)}`,
   };
-  return updateTicket(id, { messages: [...existing.messages, next] });
+  const updated = updateTicket(id, { messages: [...existing.messages, next] });
+  mutationSync?.onAddMessage?.(updated ?? existing, next);
+  return updated;
 }
 
 export function updateTicketMessage(
@@ -2708,12 +2752,15 @@ export function updateTicketMessage(
 ): Ticket | undefined {
   const existing = findMockTicket(ticketId);
   if (!existing) return undefined;
-  if (!existing.messages.some((message) => message.id === messageId)) return undefined;
-  return updateTicket(ticketId, {
+  const target = existing.messages.find((message) => message.id === messageId);
+  if (!target) return undefined;
+  const updated = updateTicket(ticketId, {
     messages: existing.messages.map((message) =>
       message.id === messageId ? { ...message, ...patch } : message,
     ),
   });
+  mutationSync?.onUpdateMessage?.(updated ?? existing, { ...target, ...patch }, patch);
+  return updated;
 }
 
 export function removeTicketMessage(ticketId: string, messageId: string): Ticket | undefined {
@@ -2730,9 +2777,12 @@ export function removeTicketMessage(ticketId: string, messageId: string): Ticket
       }
     }
   }
-  return updateTicket(ticketId, {
+  const target = existing.messages.find((message) => message.id === messageId);
+  const updated = updateTicket(ticketId, {
     messages: existing.messages.filter((message) => !removed.has(message.id)),
   });
+  if (target) mutationSync?.onRemoveMessage?.(updated ?? existing, target);
+  return updated;
 }
 
 export function toggleTicketMessageReaction(
@@ -2793,6 +2843,7 @@ export function createPlan(input: CreatePlanInput): ProductPlan {
     items: [],
   };
   planStore.set(plan.id, plan);
+  mutationSync?.onCreatePlan?.(plan);
   return plan;
 }
 
@@ -2801,28 +2852,25 @@ export function updatePlan(id: string, updater: (plan: ProductPlan) => ProductPl
   if (!existing) return undefined;
   const next = updater(existing);
   planStore.set(id, next);
+  mutationSync?.onUpdatePlan?.(next, existing);
   return next;
 }
 
 export function addPlanItem(planId: string, ticketId: string, commitment = false): ProductPlan | undefined {
-  return updatePlan(planId, (plan) => {
-    if (plan.items.some((item) => item.ticketId === ticketId)) return plan;
-    const ticket = findMockTicket(ticketId);
-    const order = plan.items.reduce((max, item) => Math.max(max, item.priorityOrder), 0) + 1;
-    const item: PlanItem = {
-      planId,
-      ticketId,
-      priorityOrder: order,
-      commitment,
-      addedAt: "12/18 12:30",
-    };
-    if (ticket) {
-      updateTicket(ticket.id, {
-        planIds: ticket.planIds.includes(planId) ? ticket.planIds : [...ticket.planIds, planId],
-      });
-    }
-    return { ...plan, items: [...plan.items, item] };
-  });
+  const existing = planStore.get(planId);
+  if (existing?.items.some((item) => item.ticketId === ticketId)) return existing;
+  const ticket = findMockTicket(ticketId);
+  const order = (existing?.items.reduce((max, item) => Math.max(max, item.priorityOrder), 0) ?? 0) + 1;
+  const item: PlanItem = { planId, ticketId, priorityOrder: order, commitment, addedAt: "12/18 12:30" };
+  if (ticket) {
+    updateTicket(ticket.id, {
+      planIds: ticket.planIds.includes(planId) ? ticket.planIds : [...ticket.planIds, planId],
+    });
+  }
+  const next = existing ? { ...existing, items: [...existing.items, item] } : undefined;
+  if (next) planStore.set(planId, next);
+  if (next) mutationSync?.onUpsertPlanItem?.(planId, ticketId, item);
+  return next;
 }
 
 export function removePlanItem(planId: string, ticketId: string): ProductPlan | undefined {
@@ -2830,10 +2878,12 @@ export function removePlanItem(planId: string, ticketId: string): ProductPlan | 
   if (ticket) {
     updateTicket(ticket.id, { planIds: ticket.planIds.filter((id) => id !== planId) });
   }
-  return updatePlan(planId, (plan) => ({
+  const next = updatePlan(planId, (plan) => ({
     ...plan,
     items: plan.items.filter((item) => item.ticketId !== ticketId),
   }));
+  mutationSync?.onRemovePlanItem?.(planId, ticketId);
+  return next;
 }
 
 export function updatePlanItem(
@@ -2841,12 +2891,15 @@ export function updatePlanItem(
   ticketId: string,
   patch: Partial<Pick<PlanItem, "commitment" | "priorityOrder" | "note">>,
 ): ProductPlan | undefined {
-  return updatePlan(planId, (plan) => ({
+  const next = updatePlan(planId, (plan) => ({
     ...plan,
     items: plan.items.map((item) =>
       item.ticketId === ticketId ? { ...item, ...patch } : item,
     ),
   }));
+  const item = next?.items.find((entry) => entry.ticketId === ticketId);
+  if (item) mutationSync?.onUpsertPlanItem?.(planId, ticketId, item);
+  return next;
 }
 export function listVersions(projectId?: string): ProjectVersion[] {
   const versions = Array.from(versionStore.values());
@@ -2863,6 +2916,7 @@ export function updateVersion(id: string, updater: (version: ProjectVersion) => 
   if (!existing) return undefined;
   const next = updater(existing);
   versionStore.set(id, next);
+  mutationSync?.onUpdateVersion?.(next, existing);
   return next;
 }
 
@@ -2876,6 +2930,7 @@ export function updateVersionTickets(versionId: string, ticketIds: string[]): Pr
       updateTicket(ticket.id, { versionId: undefined });
     }
   }
+  mutationSync?.onReplaceVersionTickets?.(versionId, ticketIds);
   return version;
 }
 
@@ -2894,7 +2949,9 @@ export function assignTicketVersion(ticketId: string, versionId: string | undefi
       ticket.id,
     ]);
   }
-  return updateTicket(ticket.id, { versionId });
+  const updated = updateTicket(ticket.id, { versionId });
+  mutationSync?.onAssignTicketVersion?.(updated ?? ticket, ticket.versionId, versionId);
+  return updated;
 }
 
 export function listReleases(versionId?: string): Release[] {
@@ -2909,6 +2966,7 @@ export function addRelease(input: Omit<Release, "id" | "createdAt">): Release {
     createdAt: "12/18 12:30",
   };
   releaseStore.set(release.id, release);
+  mutationSync?.onCreateRelease?.(release);
   return release;
 }
 
@@ -2917,6 +2975,7 @@ export function updateRelease(id: string, patch: Partial<Release>): Release | un
   if (!existing) return undefined;
   const next = { ...existing, ...patch };
   releaseStore.set(id, next);
+  mutationSync?.onUpdateRelease?.(next, existing);
   return next;
 }
 

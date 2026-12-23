@@ -253,6 +253,33 @@ const projectRolePermissions: Record<
   Partial<Record<PermissionRole, Partial<Record<PermissionId, boolean>>>>
 > = {};
 
+export interface PermissionMutationSync {
+  onUpdateMemberRole?: (member: TeamMember, role: PermissionRole) => void;
+  onUpdateMemberProjects?: (member: TeamMember, projectIds: string[]) => void;
+  onUpdateMemberStatus?: (member: TeamMember, status: MemberStatus) => void;
+  onRemoveMember?: (member: TeamMember) => void;
+  onSetRolePermission?: (role: PermissionRole, permission: PermissionId, enabled: boolean, projectId?: string) => void;
+  onResetRolePermissions?: (projectId?: string) => void;
+}
+
+let permissionSync: PermissionMutationSync | null = null;
+
+export function setPermissionMutationSync(handlers: PermissionMutationSync | null): void {
+  permissionSync = handlers;
+}
+
+export function replacePermissionsFromApi(
+  members: TeamMember[],
+  matrix: Record<PermissionRole, Record<PermissionId, boolean>>,
+): void {
+  memberStore.clear();
+  for (const member of members) memberStore.set(member.id, member);
+  for (const role of PERMISSION_ROLES) {
+    rolePermissions[role] = { ...matrix[role] };
+  }
+  for (const key of Object.keys(projectRolePermissions)) delete projectRolePermissions[key];
+}
+
 export function listMembers(): TeamMember[] {
   return Array.from(memberStore.values());
 }
@@ -262,6 +289,7 @@ export function updateMemberRole(id: string, role: PermissionRole): TeamMember |
   if (!member) return undefined;
   const next = { ...member, role };
   memberStore.set(id, next);
+  permissionSync?.onUpdateMemberRole?.(next, role);
   return next;
 }
 
@@ -273,6 +301,7 @@ export function updateMemberProjects(
   if (!member) return undefined;
   const next = { ...member, projectIds };
   memberStore.set(id, next);
+  permissionSync?.onUpdateMemberProjects?.(next, projectIds);
   return next;
 }
 
@@ -281,11 +310,15 @@ export function setMemberStatus(id: string, status: MemberStatus): TeamMember | 
   if (!member) return undefined;
   const next = { ...member, status };
   memberStore.set(id, next);
+  permissionSync?.onUpdateMemberStatus?.(next, status);
   return next;
 }
 
 export function removeMember(id: string): boolean {
-  return memberStore.delete(id);
+  const existing = memberStore.get(id);
+  const removed = memberStore.delete(id);
+  if (removed && existing) permissionSync?.onRemoveMember?.(existing);
+  return removed;
 }
 
 export function listRolePermissions(projectId?: string): Record<
@@ -319,6 +352,7 @@ export function setRolePermission(
   projectId?: string,
 ): void {
   if (role === "owner") return;
+  permissionSync?.onSetRolePermission?.(role, permission, enabled, projectId);
   if (!projectId) {
     rolePermissions[role][permission] = enabled;
     return;
@@ -335,6 +369,7 @@ export function setRolePermission(
 }
 
 export function resetRolePermissions(projectId?: string): void {
+  permissionSync?.onResetRolePermissions?.(projectId);
   if (projectId) {
     delete projectRolePermissions[projectId];
     return;
@@ -342,14 +377,6 @@ export function resetRolePermissions(projectId?: string): void {
   for (const role of PERMISSION_ROLES) {
     rolePermissions[role] = { ...seedRolePermissions[role] };
   }
-}
-
-export function hasProjectPermissionOverrides(projectId: string): boolean {
-  return Object.keys(projectRolePermissions[projectId] ?? {}).length > 0;
-}
-
-export function getRoleDataScope(role: PermissionRole): DataScope {
-  return ROLE_DATA_SCOPE[role];
 }
 
 export function listSubordinates(memberId: string): TeamMember[] {
@@ -393,12 +420,4 @@ export function canMemberViewTicket(
     (ticket.reporterId && subordinateIds.has(ticket.reporterId)) ||
       (ticket.reporterName && subordinateIds.has(ticket.reporterName)),
   );
-}
-
-export function filterTicketsForMember<T extends TicketVisibilityTarget>(
-  tickets: T[],
-  member: TeamMember | undefined,
-  members: TeamMember[] = listMembers(),
-): T[] {
-  return tickets.filter((ticket) => canMemberViewTicket(member, ticket, members));
 }
