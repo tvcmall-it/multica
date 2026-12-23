@@ -6,6 +6,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Send } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { isImeComposing } from "@multica/core/utils";
+import { ReadonlyContent } from "../../editor";
 import { useT, useTimeAgo } from "../../i18n";
 import { ticketApi, subscribeTicketEvents } from "../api";
 import { mapDiscussionState } from "../discussion";
@@ -245,9 +246,10 @@ function DiscussionMessageRow({
             {item.error ? `：${item.error}` : ""}
           </p>
         ) : (
-          <p className="mt-1 whitespace-pre-wrap break-words text-body leading-relaxed text-foreground">
-            {item.body}
-          </p>
+          <ReadonlyContent
+            content={item.body}
+            className="mt-1 text-body leading-relaxed text-foreground"
+          />
         )}
       </div>
     </div>

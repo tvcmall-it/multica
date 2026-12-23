@@ -294,7 +294,12 @@ func (s *Service) prepareDiscussionAgent(ctx context.Context, t Ticket, agentID 
 
 func buildDiscussionPrompt(t Ticket, history []DiscussionMessage, latest string) string {
 	var b strings.Builder
-	b.WriteString("你正在参与一张工单的团队讨论。请结合工单信息和讨论上下文，直接、清晰地回答用户的问题；如需更多信息请提出具体问题。默认使用简体中文回复，如果用户使用其他语言则跟随用户语言。\n\n")
+	b.WriteString("你正在参与一张工单系统工单的团队讨论。请结合工单信息和讨论上下文，直接、清晰地回答用户的问题；如需更多信息请提出具体问题。\n\n")
+	b.WriteString("重要上下文规则：\n")
+	b.WriteString("- 下面的「工单信息」就是这张工单的全部已知内容；工单数据属于独立工单系统，不在当前 Multica 工作区中，也不对应任何 Multica Issue 或文档。\n")
+	b.WriteString("- 不要使用 CLI、搜索、读取工作区文档等方式查找该工单编号（例如 TKT-xxx），也不要声称没有找到工单；请直接基于下面提供的工单信息和讨论上下文回答。\n")
+	b.WriteString("- 信息不足时直接向用户提出具体澄清问题，并列出待确认项。\n")
+	b.WriteString("- 默认使用简体中文，用清晰、简洁的 Markdown 输出（标题、列表、加粗）；如果用户使用其他语言则跟随用户语言。\n\n")
 	b.WriteString("## 工单信息\n")
 	fmt.Fprintf(&b, "- 编号：%s\n- 标题：%s\n- 状态：%s\n- 类型：%s\n- 优先级：%s\n- 来源：%s\n",
 		t.TicketNumber, t.Title, t.Status, t.Type, t.Priority, t.Source)
