@@ -84,7 +84,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	email := "ticket-test-" + suffix + "@example.com"
 	slug := "ticket-test-" + suffix
 	f := testutil.New(testPool, "", "")
-	userID := f.User(t, "Ticket Test Owner", email)
+	userID := f.User(t, "Ticket Test Owner", email, testutil.Cols{"avatar_url": "https://example.com/avatar.png"})
 	workspaceID := f.Workspace(t, "Ticket Test Workspace", slug, testutil.Cols{"issue_prefix": "TT"})
 	f.WorkspaceID = workspaceID
 	f.UserID = userID
@@ -103,7 +103,13 @@ func newTestEnv(t *testing.T) *testEnv {
 			env.cleanup[i]()
 		}
 	})
-	env.member, _ = env.svc.store.GetMemberByID(ctx, memberID)
+	env.member, err = env.svc.store.GetMemberByID(ctx, memberID)
+	if err != nil {
+		t.Fatalf("load ticket member: %v", err)
+	}
+	if env.member.AvatarURL != "https://example.com/avatar.png" {
+		t.Fatalf("member avatar_url = %q, want public.user avatar", env.member.AvatarURL)
+	}
 	env.owner = Principal{UserID: userID, Member: env.member}
 	issueID := f.Issue(t, "Ticket Test Issue", testutil.Cols{"status": "todo"})
 	env.issueID = issueID

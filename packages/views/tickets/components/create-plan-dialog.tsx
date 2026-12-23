@@ -86,13 +86,20 @@ export function CreatePlanDialog({
   const currentUserName =
     currentMember?.name || authUser?.name || authUser?.email || "";
   const canPickOwner = Boolean(currentMember && OWNER_ROLES.includes(currentMember.role));
-  const ownerOptions = members
-    .filter((member) => member.status === "active" && OWNER_ROLES.includes(member.role))
-    .map((member) => ({
-      value: member.name,
-      label: member.name,
-      icon: <InitialAvatar name={member.name} className="size-5 text-[10px]" />,
-    }));
+  const ownerMembers = members.filter(
+    (member) => member.status === "active" && OWNER_ROLES.includes(member.role),
+  );
+  const ownerOptions = ownerMembers.map((member) => ({
+    value: member.name,
+    label: member.name,
+    icon: (
+      <InitialAvatar
+        name={member.name}
+        avatarUrl={member.avatarUrl}
+        className="size-5 text-[10px]"
+      />
+    ),
+  }));
   const [expanded, setExpanded] = useState(false);
   const [keepOpen, setKeepOpen] = useState(false);
   const [nameSeed, setNameSeed] = useState("");
@@ -103,6 +110,7 @@ export function CreatePlanDialog({
   const [planType, setPlanType] = useState<PlanType>("monthly");
   const [status, setStatus] = useState<PlanStatus>("draft");
   const [owner, setOwner] = useState(() => currentUserName);
+  const selectedOwnerMember = members.find((member) => member.name === owner);
   const [startDate, setStartDate] = useState("2026-12-01");
   const [endDate, setEndDate] = useState("2026-12-31");
   const [formResetKey, setFormResetKey] = useState(0);
@@ -300,7 +308,11 @@ export function CreatePlanDialog({
                 onSelect={setOwner}
                 trigger={
                   <PillButton>
-                    <InitialAvatar name={owner || "?"} className="size-5 text-[10px]" />
+                    <InitialAvatar
+                      name={owner || "?"}
+                      avatarUrl={selectedOwnerMember?.avatarUrl}
+                      className="size-5 text-[10px]"
+                    />
                     <span className="max-w-32 truncate">
                       <span className="text-muted-foreground">
                         {t(($) => $.planning.owner)}
@@ -312,7 +324,11 @@ export function CreatePlanDialog({
               />
             ) : (
               <PillButton disabled className="cursor-default opacity-100">
-                <InitialAvatar name={owner || "?"} className="size-5 text-[10px]" />
+                <InitialAvatar
+                  name={owner || "?"}
+                  avatarUrl={selectedOwnerMember?.avatarUrl}
+                  className="size-5 text-[10px]"
+                />
                 <span className="max-w-32 truncate">
                   <span className="text-muted-foreground">
                     {t(($) => $.planning.owner)}

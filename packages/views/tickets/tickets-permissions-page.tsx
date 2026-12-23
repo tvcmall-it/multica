@@ -618,7 +618,7 @@ function MemberRow({
   return (
     <div className="grid gap-3 border-b border-border px-4 py-3 last:border-b-0 lg:grid-cols-[minmax(220px,1.4fr)_130px_120px_minmax(160px,1fr)_90px_100px_32px] lg:items-center lg:hover:bg-issue-row-hover/50">
       <div className="flex min-w-0 items-center gap-2.5">
-        <InitialAvatar name={member.name} className="size-8" />
+        <InitialAvatar name={member.name} avatarUrl={member.avatarUrl} className="size-8" />
         <div className="min-w-0">
           <p className="truncate text-body font-medium text-foreground">{member.name}</p>
           <p className="truncate text-caption text-muted-foreground">{member.email}</p>
@@ -828,7 +828,7 @@ function MemberProjectsDialog({
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
           <div className="flex items-center gap-3 rounded-lg border border-border bg-background/60 p-3">
-            <InitialAvatar name={member.name} className="size-9 text-body" />
+            <InitialAvatar name={member.name} avatarUrl={member.avatarUrl} className="size-9 text-body" />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="truncate text-body font-medium text-foreground">
@@ -888,6 +888,7 @@ function MemberProjectsDialog({
                       >
                         <InitialAvatar
                           name={subordinate.name}
+                          avatarUrl={subordinate.avatarUrl}
                           className="size-7 text-micro"
                         />
                         <div className="min-w-0 flex-1">

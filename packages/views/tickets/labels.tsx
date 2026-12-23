@@ -1,10 +1,9 @@
 "use client";
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import type {
-  CiStatus,
   IssueRole,
   IssueStatus,
   IssueSyncStatus,
@@ -89,7 +88,7 @@ function CheckGlyph() {
   return (
     <path
       d="M10.951 4.24896C11.283 4.58091 11.283 5.11909 10.951 5.45104L5.95104 10.451C5.61909 10.783 5.0809 10.783 4.74896 10.451L2.74896 8.45104C2.41701 8.11909 2.41701 7.5809 2.74896 7.24896C3.0809 6.91701 3.61909 6.91701 3.95104 7.24896L5.35 8.64792L9.74896 4.24896C10.0809 3.91701 10.6191 3.91701 10.951 4.24896Z"
-      fill="var(--background, #fff)"
+      fill="var(--background)"
       stroke="none"
     />
   );
@@ -214,11 +213,11 @@ export function PriorityIcon({
           y1="5"
           x2="8"
           y2="8.6"
-          stroke="var(--background, #fff)"
+          stroke="var(--background)"
           strokeWidth="1.7"
           strokeLinecap="round"
         />
-        <circle cx="8" cy="11" r="0.95" fill="var(--background, #fff)" />
+        <circle cx="8" cy="11" r="0.95" fill="var(--background)" />
       </svg>
     );
   }
@@ -331,15 +330,6 @@ export function StatusBadge({
   );
 }
 
-export const TICKET_STATUS_TONE: Record<TicketStatus, keyof typeof BADGE_TONE> = {
-  pending: "info",
-  accepted: "brand",
-  scheduled: "neutral",
-  in_progress: "info",
-  launched: "success",
-  deferred: "muted",
-};
-
 export const VERSION_TONE: Record<VersionStatus, keyof typeof BADGE_TONE> = {
   planning: "neutral",
   active: "info",
@@ -370,12 +360,6 @@ export const RUN_TONE: Record<RunStatus, keyof typeof BADGE_TONE> = {
   running: "info",
   succeeded: "success",
   failed: "danger",
-};
-
-export const CI_TONE: Record<CiStatus, keyof typeof BADGE_TONE> = {
-  pending: "neutral",
-  success: "success",
-  failure: "danger",
 };
 
 export function useTicketLabels() {
@@ -489,12 +473,31 @@ const AVATAR_TONES = [
 
 export function InitialAvatar({
   name,
+  avatarUrl,
   className,
 }: {
   name: string;
+  avatarUrl?: string;
   className?: string;
 }) {
+  const [imageFailed, setImageFailed] = useState(false);
   const trimmed = name.trim();
+  if (avatarUrl && !imageFailed) {
+    return (
+      <img
+        src={avatarUrl}
+        alt=""
+        aria-hidden="true"
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setImageFailed(true)}
+        className={cn(
+          "inline-block size-7 shrink-0 rounded-full border object-cover",
+          className,
+        )}
+      />
+    );
+  }
   const initials = /^[\u4e00-\u9fff]/.test(trimmed)
     ? trimmed.slice(0, 1)
     : trimmed

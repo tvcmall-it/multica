@@ -79,6 +79,7 @@ function mapMember(dto: TicketMemberDTO): TeamMember {
     id: dto.id,
     name: dto.name || dto.email,
     email: dto.email,
+    avatarUrl: dto.avatar_url ?? "",
     role: (dto.role as PermissionRole) ?? "viewer",
     department: dto.department_name ?? "",
     projectIds: dto.project_ids ?? [],
