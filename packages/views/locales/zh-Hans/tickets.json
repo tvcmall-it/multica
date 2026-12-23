@@ -182,7 +182,6 @@
     "agents_group": "智能体",
     "prompt_placeholder": "告诉智能体要做什么，例如：\"拆解并创建这个需求的工单\"",
     "switch_to_manual": "切换到手动",
-    "switch_to_agent": "切换到智能体",
     "create_another": "继续创建",
     "more_fields_aria": "更多字段",
     "set_project": "设置项目...",

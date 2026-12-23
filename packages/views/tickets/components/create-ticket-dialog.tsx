@@ -594,14 +594,6 @@ export function CreateTicketDialog({
                   onSelect={(file) => descEditorRef.current?.uploadFile(file)}
                 />
               </div>
-              <button
-                type="button"
-                onClick={() => setMode("agent")}
-                className="flex shrink-0 cursor-pointer items-center gap-1.5 justify-self-end rounded-sm px-2 py-1 text-caption text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-              >
-                <ArrowLeftRight className="size-3.5" />
-                {t(($) => $.create.switch_to_agent)}
-              </button>
               <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-caption text-muted-foreground select-none">
                 <Switch size="sm" checked={keepOpen} onCheckedChange={setKeepOpen} />
                 {t(($) => $.create.create_another)}

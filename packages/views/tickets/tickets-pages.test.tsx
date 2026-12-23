@@ -381,7 +381,7 @@ describe("ticket workbench pages", () => {
     expect(screen.queryByRole("menuitem", { name: /王敏/ })).not.toBeInTheDocument();
   });
 
-  it("opens the create dialog in manual mode by default and switches to agent mode", () => {
+  it("opens the create dialog in manual mode without a switch-to-agent button", () => {
     renderPage(<TicketsWorkbenchPage />, "/tickets");
     fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
     const dialog = screen.getByRole("dialog");
@@ -390,9 +390,12 @@ describe("ticket workbench pages", () => {
     expect(within(dialog).queryByText("No project")).not.toBeInTheDocument();
     expect(within(dialog).queryByText("Project")).not.toBeInTheDocument();
     expect(within(dialog).queryByText("Version")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Switch to agent/ }));
-    expect(screen.getAllByText("Create with agent").length).toBeGreaterThan(0);
-    expect(screen.getByText("Pick an agent...")).toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole("button", { name: /Switch to agent/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: /Create ticket/ }),
+    ).toBeInTheDocument();
   });
 });
 

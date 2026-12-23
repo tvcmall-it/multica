@@ -182,7 +182,6 @@
     "agents_group": "Agents",
     "prompt_placeholder": "Tell the agent what to do, e.g. \"Break down and create a ticket for this request\"",
     "switch_to_manual": "Switch to manual",
-    "switch_to_agent": "Switch to agent",
     "create_another": "Create another",
     "more_fields_aria": "More fields",
     "set_project": "Set project...",
