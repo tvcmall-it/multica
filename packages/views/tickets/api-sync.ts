@@ -1,4 +1,5 @@
 import { ticketApi, subscribeTicketEvents } from "./api";
+import { createTtlCache } from "./project-cache";
 import type {
   DepartmentDTO,
   PlanDTO,
@@ -330,12 +331,28 @@ let hydratePromise: Promise<boolean> | null = null;
 let hydratedOnce = false;
 let currentMemberId: string | null = null;
 
-async function hydrateInternal(): Promise<boolean> {
+const PROJECT_CACHE_TTL_MS = 5 * 60 * 1000;
+const projectDtosCache = createTtlCache<ProjectDTO[]>(() => ticketApi.listProjects(), PROJECT_CACHE_TTL_MS);
+let projectCacheUserId: string | null = null;
+
+function loadProjectsCached(userId: string, force: boolean): Promise<ProjectDTO[]> {
+  if (projectCacheUserId !== userId) {
+    projectCacheUserId = userId;
+    projectDtosCache.invalidate();
+  }
+  return projectDtosCache.get(force);
+}
+
+export function invalidateTicketProjectCache(): void {
+  projectDtosCache.invalidate();
+}
+
+async function hydrateInternal(forceProjects: boolean): Promise<boolean> {
   try {
     const me = await ticketApi.me();
     currentMemberId = me.member.id;
     const [projectDtos, memberDtos, permissionDto, ticketList] = await Promise.all([
-      ticketApi.listProjects(),
+      loadProjectsCached(me.member.id, forceProjects),
       ticketApi.listMembers(),
       ticketApi.getPermissions(),
       ticketApi.listTickets({ limit: 100 }),
@@ -431,14 +448,15 @@ async function hydrateInternal(): Promise<boolean> {
       for (const permission of PERMISSION_IDS) emptyMatrix[role][permission] = false;
     }
     replacePermissionsFromApi([], emptyMatrix);
+    projectDtosCache.invalidate();
     return false;
   }
 }
 
-export function hydrateTicketDataFromApi(force = false): Promise<boolean> {
+export function hydrateTicketDataFromApi(force = false, forceProjects = false): Promise<boolean> {
   if (hydratedOnce && !force) return Promise.resolve(true);
   if (hydratePromise && !force) return hydratePromise;
-  hydratePromise = hydrateInternal().finally(() => {
+  hydratePromise = hydrateInternal(forceProjects).finally(() => {
     hydratePromise = null;
   });
   return hydratePromise;
@@ -650,18 +668,22 @@ export function registerTicketSyncHandlers(): void {
   setPermissionMutationSync({
     onUpdateMemberRole(member, role) {
       if (!isUUID(member.id)) return;
+      invalidateTicketProjectCache();
       void ticketApi.updateMember(member.id, { role }).catch(ignoreError("update member role"));
     },
     onUpdateMemberProjects(member, projectIds) {
       if (!isUUID(member.id)) return;
+      invalidateTicketProjectCache();
       void ticketApi.updateMember(member.id, { project_ids: projectIds }).catch(ignoreError("update member projects"));
     },
     onUpdateMemberStatus(member, status) {
       if (!isUUID(member.id)) return;
+      invalidateTicketProjectCache();
       void ticketApi.updateMember(member.id, { status }).catch(ignoreError("update member status"));
     },
     onRemoveMember(member) {
       if (!isUUID(member.id)) return;
+      invalidateTicketProjectCache();
       void ticketApi.deleteMember(member.id).catch(ignoreError("remove member"));
     },
     onSetRolePermission(role, permission, enabled, projectId) {
@@ -684,7 +706,7 @@ export function watchTicketEvents(onChange: () => void): () => void {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => onChange(), 250);
   };
-  const unsubscribe = subscribeTicketEvents({ onEvent: schedule, onConnected: schedule });
+  const unsubscribe = subscribeTicketEvents({ onEvent: schedule });
   return () => {
     if (timer) clearTimeout(timer);
     unsubscribe();

@@ -103,7 +103,9 @@ const ROLE_TONES: Record<
   viewer: "muted",
 };
 
-const PROJECT_IDS = listProjects().map((project) => project.id);
+function getProjectIds(): string[] {
+  return listProjects().map((project) => project.id);
+}
 
 export function TicketsPermissionsPage() {
   const { t } = useT("tickets");
@@ -279,7 +281,7 @@ export function TicketsPermissionsPage() {
                           {t(($) => $.permissions.global_default)}
                           {!scopeProjectId && <Check />}
                         </DropdownMenuItem>
-                        {PROJECT_IDS.map((projectId) => {
+                        {getProjectIds().map((projectId) => {
                           const project = findProject(projectId);
                           if (!project) return null;
                           return (
@@ -907,7 +909,7 @@ function MemberProjectsDialog({
             ) : null
           ) : allProjects ? (
             <div className="space-y-1.5">
-              {PROJECT_IDS.map((projectId) => {
+              {getProjectIds().map((projectId) => {
                 const project = findProject(projectId);
                 if (!project) return null;
                 return (
@@ -945,7 +947,7 @@ function MemberProjectsDialog({
                 </span>
               </div>
               <div className="space-y-1.5">
-                {PROJECT_IDS.map((projectId) => {
+                {getProjectIds().map((projectId) => {
                   const project = findProject(projectId);
                   if (!project) return null;
                   const selected = projectIds.includes(projectId);
