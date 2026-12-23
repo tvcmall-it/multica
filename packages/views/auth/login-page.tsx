@@ -355,11 +355,15 @@ export function LoginPage({
       redirect_uri: dingtalk.redirectUri,
       response_type: "code",
       client_id: dingtalk.clientId,
-      scope: "openid",
+      scope: "openid corpid Contact.User.Read",
       state,
       prompt: "consent",
     });
-    externalNavigation.assign(`https://login.dingtalk.com/oauth2/auth?${params}`);
+    // DingTalk's documentation spells spaces as %20; encode them explicitly
+    // instead of leaving URLSearchParams' "+" form.
+    externalNavigation.assign(
+      `https://login.dingtalk.com/oauth2/auth?${params.toString().replace(/\+/g, "%20")}`,
+    );
   };
 
   const activeStep =

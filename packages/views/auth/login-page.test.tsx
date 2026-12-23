@@ -532,7 +532,9 @@ describe("LoginPage", () => {
       "http://localhost/auth/callback",
     );
     expect(redirectUrl.searchParams.get("response_type")).toBe("code");
-    expect(redirectUrl.searchParams.get("scope")).toBe("openid");
+    expect(redirectUrl.searchParams.get("scope")).toBe(
+      "openid corpid Contact.User.Read",
+    );
     expect(redirectUrl.searchParams.get("prompt")).toBe("consent");
     const stateParam = redirectUrl.searchParams.get("state");
     expect(stateParam).toMatch(/^[0-9a-f]{48}$/);
