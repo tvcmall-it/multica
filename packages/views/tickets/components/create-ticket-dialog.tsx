@@ -57,6 +57,11 @@ import {
   findMockTicket,
   MOCK_CURRENT_USER,
 } from "../mock-data";
+import {
+  defaultTicketTypeForSource,
+  isTicketTypeAllowedForSource,
+  ticketTypesForSource,
+} from "../ticket-type-rules";
 import type {
   Ticket,
   TicketPriority,
@@ -89,18 +94,6 @@ const MOCK_AGENTS = [
 ];
 
 const WORKBENCH_SOURCES: TicketSource[] = ["business", "product", "developer"];
-const ALL_TYPES: TicketType[] = [
-  "feature",
-  "bug",
-  "improvement",
-  "tech_debt",
-  "research",
-  "task",
-];
-
-function defaultTypeForSource(source: TicketSource): TicketType {
-  return source === "developer" ? "tech_debt" : "feature";
-}
 
 const SEND_SHORTCUT = createShortcutChord("Enter", { primary: true });
 
@@ -132,7 +125,12 @@ export function CreateTicketDialog({
   const [relatedTicketId, setRelatedTicketId] = useState(defaults?.relatedTicketId ?? "");
   const [source, setSource] = useState<TicketSource>("product");
   const [priority, setPriority] = useState<TicketPriority>("p2");
-  const [type, setType] = useState<TicketType>(defaults?.type ?? "feature");
+  const [type, setType] = useState<TicketType>(() => {
+    const requested = defaults?.type;
+    return requested && isTicketTypeAllowedForSource("product", requested)
+      ? requested
+      : defaultTicketTypeForSource("product");
+  });
   const [assignee, setAssignee] = useState("");
   const promptEditorRef = useRef<ContentEditorRef>(null);
   const titleEditorRef = useRef<TitleEditorRef>(null);
@@ -161,7 +159,11 @@ export function CreateTicketDialog({
     setActorId("");
     setPriority("p2");
     const requestedType = defaults?.type;
-    setType(requestedType ?? "feature");
+    setType(
+      requestedType && isTicketTypeAllowedForSource("product", requestedType)
+        ? requestedType
+        : defaultTicketTypeForSource("product"),
+    );
     setAssignee("");
   }, [
     open,
@@ -171,7 +173,7 @@ export function CreateTicketDialog({
     defaults?.relatedTicketId,
   ]);
 
-  const typeOptions = ALL_TYPES;
+  const typeOptions = ticketTypesForSource(source);
   const selectedActor = MOCK_AGENTS.find((agent) => agent.id === actorId);
   const relatedTicket = relatedTicketId ? findMockTicket(relatedTicketId) : undefined;
   const actorName = user?.name || user?.email || MOCK_CURRENT_USER;
@@ -245,7 +247,9 @@ export function CreateTicketDialog({
 
   const changeSource = (next: TicketSource) => {
     setSource(next);
-    setType(defaultTypeForSource(next));
+    if (!isTicketTypeAllowedForSource(next, type)) {
+      setType(defaultTicketTypeForSource(next));
+    }
   };
 
   const insertDescriptionTemplateIfEmpty = () => {

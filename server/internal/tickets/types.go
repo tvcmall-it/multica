@@ -149,6 +149,19 @@ var (
 	keyRe          = regexp.MustCompile(`^[A-Z0-9]+$`)
 )
 
+// ticketTypesBySource mirrors packages/views/tickets/ticket-type-rules.ts.
+var ticketTypesBySource = map[string][]string{
+	"business":  {"feature", "improvement", "bug"},
+	"customer":  {"feature", "improvement", "bug"},
+	"product":   {"feature", "improvement", "bug", "research", "task"},
+	"developer": {"bug", "tech_debt", "research", "task"},
+	"system":    {"bug", "task"},
+}
+
+func ticketTypeAllowedForSource(source, ticketType string) bool {
+	return contains(ticketTypesBySource[source], ticketType)
+}
+
 // APIError is the structured error returned to ticket API clients.
 type APIError struct {
 	Status  int

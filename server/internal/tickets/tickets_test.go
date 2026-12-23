@@ -260,6 +260,9 @@ func TestTicketLifecycleStateMachineAndRevision(t *testing.T) {
 	if !strings.HasPrefix(ticket.TicketNumber, "TKT-") || ticket.Status != TicketStatusPending {
 		t.Fatalf("unexpected ticket: %+v", ticket)
 	}
+	if _, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{Title: "Invalid type", Type: "tech_debt", Priority: "p2", Source: "business"}); err == nil {
+		t.Fatal("expected ticket type to be rejected for source")
+	}
 	// Invalid transition pending -> launched.
 	if _, err := env.svc.TransitionTicket(ctx, env.owner, ticket.ID, TransitionInput{To: TicketStatusLaunched}); err == nil {
 		t.Fatal("expected invalid transition error")
@@ -291,6 +294,10 @@ func TestTicketLifecycleStateMachineAndRevision(t *testing.T) {
 	fresh, err := env.svc.GetTicket(ctx, env.owner, ticket.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	badType := "tech_debt"
+	if _, err := env.svc.UpdateTicket(ctx, env.owner, ticket.ID, UpdateTicketInput{Type: &badType, Revision: &fresh.Revision}); err == nil {
+		t.Fatal("expected update to reject ticket type for source")
 	}
 	if _, err := env.svc.UpdateTicket(ctx, env.owner, ticket.ID, UpdateTicketInput{Title: &title, Revision: &fresh.Revision}); err != nil {
 		t.Fatalf("update with fresh revision: %v", err)

@@ -409,6 +409,34 @@ describe("ticket create dialog", () => {
     ).toBeInTheDocument();
   });
 
+  it("couples available ticket types to the selected source", () => {
+    renderPage(<TicketsWorkbenchPage />, "/tickets");
+    fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
+    const dialog = screen.getByRole("dialog");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /Source.*Product/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Business$/ }));
+    expect(within(dialog).getByRole("button", { name: /Type.*Feature/ })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Type/ }));
+    expect(screen.getByRole("menuitem", { name: /^Feature$/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Bug$/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Improvement$/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Tech debt$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Research$/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Improvement$/ }));
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /Source.*Business/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Developer$/ }));
+    expect(within(dialog).getByRole("button", { name: /Type.*Tech debt/ })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Type/ }));
+    expect(screen.getByRole("menuitem", { name: /^Tech debt$/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Bug$/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Research$/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Task$/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Feature$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Improvement$/ })).not.toBeInTheDocument();
+  });
+
   it("removes the expected outcome field and inserts a description template when expanded", async () => {
     renderPage(<TicketsWorkbenchPage />, "/tickets");
     fireEvent.click(screen.getByRole("button", { name: "New ticket" }));

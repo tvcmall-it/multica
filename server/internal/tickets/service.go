@@ -752,6 +752,9 @@ func (s *Service) CreateTicket(ctx context.Context, p Principal, in CreateTicket
 	if !contains(typeValues, in.Type) || !contains(priorityValues, in.Priority) || !contains(sourceValues, in.Source) {
 		return Ticket{}, badRequest("invalid_ticket_enum", "invalid ticket type, priority or source")
 	}
+	if !ticketTypeAllowedForSource(in.Source, in.Type) {
+		return Ticket{}, badRequest("invalid_type_for_source", "ticket type is not allowed for this source")
+	}
 	if in.EstimatedPoints < 0 {
 		return Ticket{}, badRequest("invalid_points", "estimated_points must be >= 0")
 	}
@@ -1082,6 +1085,9 @@ func (s *Service) prepareTicketUpdate(ctx context.Context, p Principal, ref stri
 	}
 	if !contains(assigneeTypes, w.AssigneeType) || !contains(typeValues, w.Type) || !contains(priorityValues, w.Priority) || !contains(sourceValues, w.Source) {
 		return TicketWrite{}, Ticket{}, nil, nil, badRequest("invalid_ticket_enum", "invalid ticket enum value")
+	}
+	if (in.Type != nil || in.Source != nil) && !ticketTypeAllowedForSource(w.Source, w.Type) {
+		return TicketWrite{}, Ticket{}, nil, nil, badRequest("invalid_type_for_source", "ticket type is not allowed for this source")
 	}
 	if strings.TrimSpace(w.Title) == "" || w.EstimatedPoints < 0 {
 		return TicketWrite{}, Ticket{}, nil, nil, badRequest("invalid_ticket", "invalid ticket fields")

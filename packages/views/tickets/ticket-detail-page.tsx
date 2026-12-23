@@ -107,6 +107,7 @@ import {
 } from "./components/ticket-sidebar-settings";
 import { TicketSourceIcon, TicketTypeIcon } from "./components/ticket-icons";
 import { ticketPriorityToken } from "./components/view-config";
+import { ticketTypesForSource } from "./ticket-type-rules";
 import {
   buildTicketActivityStream,
   groupTicketTimeline,
@@ -741,6 +742,11 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
       return next;
     });
   };
+
+  const sourceTypes = ticketTypesForSource(ticket.source);
+  const typeOptions: TicketType[] = sourceTypes.includes(ticket.type)
+    ? sourceTypes
+    : [ticket.type, ...sourceTypes];
 
   const emptySidebarSections = new Set<TicketSidebarSection>();
   if (ticket.status === "launched") emptySidebarSections.add("workflow");
@@ -1421,14 +1427,12 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                             <ChevronDown className="size-3 text-muted-foreground" />
                           </>
                         }
-                        options={(["feature", "bug", "improvement", "tech_debt", "research", "task"] as TicketType[]).map(
-                          (type) => ({
-                            value: type,
-                            label: labels.type[type],
-                            selected: type === ticket.type,
-                            icon: <TicketTypeIcon type={type} />,
-                          }),
-                        )}
+                        options={typeOptions.map((type) => ({
+                          value: type,
+                          label: labels.type[type],
+                          selected: type === ticket.type,
+                          icon: <TicketTypeIcon type={type} />,
+                        }))}
                         onSelect={(value) => {
                           changeTicketType(value as TicketType);
                         }}
