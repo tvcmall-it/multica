@@ -424,13 +424,14 @@ func (h *Handler) handleTimeline(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleSetSubscription(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Subscribed bool `json:"subscribed"`
+		Subscribed bool   `json:"subscribed"`
+		MemberID   string `json:"member_id"`
 	}
 	if err := decodeBody(r, &in); err != nil {
 		writeAPIError(w, err)
 		return
 	}
-	state, err := h.svc.SetSubscription(r.Context(), principalFrom(r.Context()), chi.URLParam(r, "ref"), in.Subscribed)
+	state, err := h.svc.SetSubscription(r.Context(), principalFrom(r.Context()), chi.URLParam(r, "ref"), in.MemberID, in.Subscribed)
 	if err != nil {
 		writeAPIError(w, err)
 		return

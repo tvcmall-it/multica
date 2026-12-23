@@ -140,6 +140,7 @@ import {
   setTicketSubscription,
   updateTicket,
 } from "./mock-data";
+import type { TeamMember } from "./permissions-data";
 import { getIssueProgress } from "./progress";
 import { TicketWorkbenchShell } from "./workbench-shell";
 import type {
@@ -656,6 +657,25 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
     });
     if (updated) setTicket(updated);
   };
+  const toggleSubscriber = (member: TeamMember, subscribed: boolean) => {
+    if (!ticket) return;
+    const updated = setTicketSubscription(
+      ticket.id,
+      subscribed,
+      {
+        name: actorName,
+        email: user?.email ?? undefined,
+        avatarUrl: user?.avatar_url ?? undefined,
+      },
+      {
+        id: member.id,
+        name: member.name,
+        email: member.email,
+        avatarUrl: member.avatarUrl,
+      },
+    );
+    if (updated) setTicket(updated);
+  };
   const jumpToComment = (messageId: string) => {
     setTimelineFilter("all");
     // Wait two frames so switching from Activity back to All has committed
@@ -1153,6 +1173,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                       subscribers={ticket.subscribers ?? []}
                       subscribed={Boolean(ticket.subscribed)}
                       onToggle={toggleSubscription}
+                      onToggleMember={toggleSubscriber}
                     />
                   </div>
 

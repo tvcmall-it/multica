@@ -14,6 +14,7 @@ import type {
   TicketMessage,
   TicketPriority,
   TicketSource,
+  TicketSubscriber,
   TicketStatus,
   TicketType,
 } from "./types";
@@ -2346,7 +2347,7 @@ seedRequirements.push(
 export interface TicketMutationSync {
   onCreateTicket?: (input: CreateTicketInput, ticket: Ticket) => void;
   onUpdateTicket?: (ticket: Ticket, previous: Ticket, patch: Partial<Ticket>) => void;
-  onSetSubscription?: (ticket: Ticket, subscribed: boolean) => void;
+  onSetSubscription?: (ticket: Ticket, subscribed: boolean, memberId?: string) => void;
   onLinkIssues?: (ticket: Ticket, project: Project, requirements: Requirement[], issues: LinkedIssue[]) => void;
   onNewIssue?: (ticket: Ticket, project: Project, result: { requirement: Requirement; issue: LinkedIssue }, input: { title: string; description?: string; versionId?: string; startDev?: boolean; status?: IssueStatus; priority?: TicketPriority; assignee?: string; actor?: string }) => void;
   onRemoveRequirement?: (ticket: Ticket, requirement: Requirement) => void;
@@ -2753,51 +2754,64 @@ export function updateTicket(id: string, patch: Partial<Ticket>): Ticket | undef
   return next;
 }
 
-/** Toggle the local membership of a ticket subscriber and sync via API. */
+interface SubscriptionActor {
+  id?: string;
+  name: string;
+  email?: string;
+  avatarUrl?: string;
+}
+
+/** Toggle a local ticket subscriber (self by default) and sync via API. */
 export function setTicketSubscription(
   id: string,
   subscribed: boolean,
-  actor: { name: string; email?: string; avatarUrl?: string },
+  actor: SubscriptionActor,
+  target?: SubscriptionActor,
 ): Ticket | undefined {
   const existing = findMockTicket(id);
   if (!existing) return undefined;
+  const subject = target ?? actor;
   const member = listMembers().find(
     (item) =>
-      item.name === actor.name ||
-      (actor.email ? item.email === actor.email : false),
+      (subject.id ? item.id === subject.id : false) ||
+      item.name === subject.name ||
+      (subject.email ? item.email === subject.email : false),
   );
-  const actorId = member?.id ?? `user:${actor.email ?? actor.name}`;
+  const subjectId = member?.id ?? subject.id ?? `user:${subject.email ?? subject.name}`;
+  const matchesSubject = (sub: TicketSubscriber) =>
+    sub.id === subjectId ||
+    (subject.email ? sub.email === subject.email : false) ||
+    (!sub.email && sub.name === subject.name);
+  const matchesActor = (sub: TicketSubscriber) =>
+    (actor.id ? sub.id === actor.id : false) ||
+    sub.name === actor.name ||
+    (actor.email ? sub.email === actor.email : false);
   const current = existing.subscribers ?? [];
   let subscribers = current;
   if (subscribed) {
-    if (
-      !current.some(
-        (sub) =>
-          sub.id === actorId ||
-          (actor.email && sub.email === actor.email) ||
-          sub.name === actor.name,
-      )
-    ) {
+    if (!current.some(matchesSubject)) {
       subscribers = [
         ...current,
         {
-          id: actorId,
-          name: member?.name ?? actor.name,
-          email: member?.email ?? actor.email,
-          avatarUrl: member?.avatarUrl ?? actor.avatarUrl,
+          id: subjectId,
+          name: member?.name ?? subject.name,
+          email: member?.email ?? subject.email,
+          avatarUrl: member?.avatarUrl ?? subject.avatarUrl,
         },
       ];
     }
   } else {
-    subscribers = current.filter(
-      (sub) =>
-        sub.id !== actorId &&
-        !(actor.email && sub.email === actor.email) &&
-        sub.name !== actor.name,
+    subscribers = current.filter((sub) => !matchesSubject(sub));
+  }
+  const selfSubscribed = subscribers.some(matchesActor);
+  const next = updateTicket(id, { subscribers, subscribed: selfSubscribed });
+  if (next) {
+    mutationSync?.onSetSubscription?.(
+      next,
+      subscribed,
+      target ? subjectId : undefined,
     );
   }
-  const next = updateTicket(id, { subscribers, subscribed });
-  if (next) mutationSync?.onSetSubscription?.(next, subscribed);
   return next;
 }
 

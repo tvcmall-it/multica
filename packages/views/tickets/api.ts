@@ -297,11 +297,11 @@ export const ticketApi = {
     jsonRequest<TicketDTO>("POST", `/tickets/${encodeURIComponent(ref)}/transitions`, body),
   getTimeline: (ref: string, kind?: "all" | "comments" | "activity") =>
     request<{ messages: TicketMessageDTO[]; activities: TicketActivityDTO[] }>(withQuery(`/tickets/${encodeURIComponent(ref)}/timeline`, { kind })),
-  setSubscription: (ref: string, subscribed: boolean) =>
+  setSubscription: (ref: string, subscribed: boolean, memberId?: string) =>
     jsonRequest<{ subscribers: TicketSubscriberDTO[]; is_subscribed: boolean }>(
       "PUT",
       `/tickets/${encodeURIComponent(ref)}/subscription`,
-      { subscribed },
+      memberId ? { subscribed, member_id: memberId } : { subscribed },
     ),
   createMessage: (ref: string, body: { body: string; parent_id?: string }) =>
     jsonRequest<TicketMessageDTO>("POST", `/tickets/${encodeURIComponent(ref)}/messages`, body),

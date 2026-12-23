@@ -885,9 +885,9 @@ func (s *Service) GetTicket(ctx context.Context, p Principal, ref string) (Ticke
 	return t, nil
 }
 
-// SetSubscription toggles the caller's subscription to a ticket and returns
-// the refreshed subscriber list (including the caller's own state).
-func (s *Service) SetSubscription(ctx context.Context, p Principal, ref string, subscribed bool) (SubscriptionState, error) {
+// SetSubscription toggles a ticket subscriber. With an empty memberID it
+// toggles the caller; managing another member requires ManageMembers.
+func (s *Service) SetSubscription(ctx context.Context, p Principal, ref, memberID string, subscribed bool) (SubscriptionState, error) {
 	t, err := s.resolveTicket(ctx, ref)
 	if err != nil {
 		return SubscriptionState{}, err
@@ -895,12 +895,29 @@ func (s *Service) SetSubscription(ctx context.Context, p Principal, ref string, 
 	if err := s.mustViewTicket(ctx, p, t); err != nil {
 		return SubscriptionState{}, err
 	}
+	targetID := p.Member.ID
+	if memberID = strings.TrimSpace(memberID); memberID != "" && memberID != targetID {
+		if err := s.require(ctx, p, PermManageMembers, ""); err != nil {
+			return SubscriptionState{}, err
+		}
+		target, err := s.store.GetMemberByID(ctx, memberID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return SubscriptionState{}, badRequest("invalid_member_id", "subscriber member not found")
+		}
+		if err != nil {
+			return SubscriptionState{}, err
+		}
+		if target.Status != "active" {
+			return SubscriptionState{}, badRequest("invalid_member_id", "subscriber member is suspended")
+		}
+		targetID = target.ID
+	}
 	if subscribed {
-		if err := s.store.AddSubscriber(ctx, t.ID, p.Member.ID); err != nil {
+		if err := s.store.AddSubscriber(ctx, t.ID, targetID); err != nil {
 			return SubscriptionState{}, err
 		}
 	} else {
-		if err := s.store.RemoveSubscriber(ctx, t.ID, p.Member.ID); err != nil {
+		if err := s.store.RemoveSubscriber(ctx, t.ID, targetID); err != nil {
 			return SubscriptionState{}, err
 		}
 	}
@@ -908,7 +925,14 @@ func (s *Service) SetSubscription(ctx context.Context, p Principal, ref string, 
 	if err != nil {
 		return SubscriptionState{}, err
 	}
-	return SubscriptionState{Subscribers: subscribers, IsSubscribed: subscribed}, nil
+	isSubscribed := false
+	for _, subscriber := range subscribers {
+		if subscriber.MemberID == p.Member.ID {
+			isSubscribed = true
+			break
+		}
+	}
+	return SubscriptionState{Subscribers: subscribers, IsSubscribed: isSubscribed}, nil
 }
 
 type SubscriptionState struct {

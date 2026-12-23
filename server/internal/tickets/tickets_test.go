@@ -385,19 +385,45 @@ func TestTicketSubscriptionStateAndToggle(t *testing.T) {
 	if !got.IsSubscribed || len(got.Subscribers) != 1 || got.Subscribers[0].MemberID != env.member.ID {
 		t.Fatalf("creator should be subscribed: %+v", got)
 	}
-	state, err := env.svc.SetSubscription(ctx, env.owner, ticket.ID, false)
+	state, err := env.svc.SetSubscription(ctx, env.owner, ticket.ID, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if state.IsSubscribed || len(state.Subscribers) != 0 {
 		t.Fatalf("unsubscribe failed: %+v", state)
 	}
-	state, err = env.svc.SetSubscription(ctx, env.owner, ticket.ID, true)
+	state, err = env.svc.SetSubscription(ctx, env.owner, ticket.ID, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !state.IsSubscribed || len(state.Subscribers) != 1 || state.Subscribers[0].Name != env.member.Name {
 		t.Fatalf("resubscribe failed: %+v", state)
+	}
+	email2 := fmt.Sprintf("ticket-subscriber-%s@example.com", uuid.NewString()[:8])
+	f2 := testutil.New(testPool, env.workspaceID, env.userID)
+	user2 := f2.User(t, "Ticket Test Subscriber Two", email2)
+	member2, err := env.svc.CreateMember(ctx, env.owner, MemberInput{Email: email2, Role: RoleProduct})
+	if err != nil {
+		t.Fatalf("create second member: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_subscriber WHERE member_id = $1::uuid`, member2.ID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member WHERE id = $1::uuid`, member2.ID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM public."user" WHERE id = $1::uuid`, user2)
+	})
+	state, err = env.svc.SetSubscription(ctx, env.owner, ticket.ID, member2.ID, true)
+	if err != nil {
+		t.Fatalf("subscribe other member: %v", err)
+	}
+	if len(state.Subscribers) != 2 || !state.IsSubscribed {
+		t.Fatalf("expected two subscribers and owner still subscribed: %+v", state)
+	}
+	state, err = env.svc.SetSubscription(ctx, env.owner, ticket.ID, member2.ID, false)
+	if err != nil {
+		t.Fatalf("unsubscribe other member: %v", err)
+	}
+	if len(state.Subscribers) != 1 || !state.IsSubscribed {
+		t.Fatalf("expected only owner subscriber: %+v", state)
 	}
 }
 

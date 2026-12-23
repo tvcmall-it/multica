@@ -604,9 +604,9 @@ export function registerTicketSyncHandlers(): void {
       if (!isUUID(requirement.id)) return;
       void ticketApi.deleteTask(requirement.id).catch(ignoreError("delete task"));
     },
-    onSetSubscription(ticket, subscribed) {
+    onSetSubscription(ticket, subscribed, memberId) {
       void ticketApi
-        .setSubscription(syncTicketRef(ticket), subscribed)
+        .setSubscription(syncTicketRef(ticket), subscribed, memberId)
         .catch(ignoreError("set ticket subscription"));
     },
     onAddMessage(ticket, message) {

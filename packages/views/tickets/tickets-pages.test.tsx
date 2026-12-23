@@ -242,6 +242,19 @@ describe("ticket workbench pages", () => {
     fireEvent.click(screen.getByRole("button", { name: "Subscribe" }));
     expect(screen.getByRole("button", { name: "Unsubscribe" })).toBeInTheDocument();
     expect(screen.getByTitle("林可")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Manage subscribers" }));
+    const popover = document.querySelector(
+      '[data-slot="popover-content"]',
+    ) as HTMLElement;
+    expect(popover).toBeInTheDocument();
+    expect(within(popover).getByRole("textbox", { name: "Search members..." })).toBeInTheDocument();
+    expect(within(popover).getByRole("button", { name: /周远/ })).toBeInTheDocument();
+    expect(screen.queryByTitle("周远")).not.toBeInTheDocument();
+    fireEvent.click(within(popover).getByRole("button", { name: /周远/ }));
+    expect(screen.getByTitle("周远")).toBeInTheDocument();
+    fireEvent.click(within(popover).getByRole("button", { name: /周远/ }));
+    expect(screen.queryByTitle("周远")).not.toBeInTheDocument();
   });
 
   it("switches between manual and agent Issue creation modes", () => {
