@@ -305,8 +305,10 @@ export const ticketApi = {
     ),
   createMessage: (ref: string, body: { body: string; parent_id?: string }) =>
     jsonRequest<TicketMessageDTO>("POST", `/tickets/${encodeURIComponent(ref)}/messages`, body),
-  updateMessage: (id: string, body: { body: string }) =>
-    jsonRequest<TicketMessageDTO>("PATCH", `/messages/${encodeURIComponent(id)}`, body),
+  updateMessage: (
+    id: string,
+    body: { body?: string; pinned?: boolean; resolved?: boolean },
+  ) => jsonRequest<TicketMessageDTO>("PATCH", `/messages/${encodeURIComponent(id)}`, body),
   deleteMessage: (id: string) => request<void>(`/messages/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   listTasks: (ref: string) => listItems<TicketTaskDTO>(`/tickets/${encodeURIComponent(ref)}/tasks`),

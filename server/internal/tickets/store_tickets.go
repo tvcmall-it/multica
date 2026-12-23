@@ -419,9 +419,30 @@ func (s *Store) CreateMessage(ctx context.Context, ticketID, parentID, authorMem
 	return s.GetMessage(ctx, id)
 }
 
-func (s *Store) UpdateMessage(ctx context.Context, id, body string) (Message, error) {
-	tag, err := s.q.Exec(ctx, `UPDATE tk.ticket_message SET body = $2, edited_at = now(), updated_at = now()
-		WHERE id = $1::uuid AND deleted_at IS NULL`, id, body)
+type MessageUpdate struct {
+	Body     *string
+	Pinned   *bool
+	Resolved *bool
+}
+
+func (s *Store) UpdateMessage(ctx context.Context, id string, in MessageUpdate) (Message, error) {
+	var body, pinned, resolved any
+	if in.Body != nil {
+		body = *in.Body
+	}
+	if in.Pinned != nil {
+		pinned = *in.Pinned
+	}
+	if in.Resolved != nil {
+		resolved = *in.Resolved
+	}
+	tag, err := s.q.Exec(ctx, `UPDATE tk.ticket_message SET
+		body = COALESCE($2::text, body),
+		pinned = COALESCE($3::boolean, pinned),
+		resolved = COALESCE($4::boolean, resolved),
+		edited_at = CASE WHEN $2::text IS NOT NULL THEN now() ELSE edited_at END,
+		updated_at = now()
+		WHERE id = $1::uuid AND deleted_at IS NULL`, id, body, pinned, resolved)
 	if err != nil {
 		return Message{}, err
 	}

@@ -454,7 +454,7 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleUpdateMessage(w http.ResponseWriter, r *http.Request) {
-	var in MessageInput
+	var in UpdateMessageInput
 	if err := decodeBody(r, &in); err != nil {
 		writeAPIError(w, err)
 		return

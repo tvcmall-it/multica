@@ -288,6 +288,20 @@ describe("ticket workbench pages", () => {
     expect(within(dialog).getAllByText(/Online fix/).length).toBeGreaterThan(0);
   });
 
+  it("unpins a pinned ticket comment from its comment menu", () => {
+    renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
+    expect(screen.getByRole("region", { name: "Pinned comments" })).toBeInTheDocument();
+    const moreButtons = screen.getAllByRole("button", { name: "More" });
+    fireEvent.click(moreButtons[1]!);
+    fireEvent.click(screen.getByText("Unpin"));
+    expect(
+      screen.queryByRole("region", { name: "Pinned comments" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "More" })[1]!);
+    fireEvent.click(screen.getByText("Pin"));
+    expect(screen.getByRole("region", { name: "Pinned comments" })).toBeInTheDocument();
+  });
+
   it("exposes Multica-style comment actions on ticket comments", () => {
     renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
     const moreButtons = screen.getAllByRole("button", { name: "More" });

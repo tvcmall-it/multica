@@ -308,6 +308,25 @@ func TestMessagesTimelineAndPermissionMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pinned := true
+	pinnedMsg, err := env.svc.UpdateMessage(ctx, env.owner, msg.ID, UpdateMessageInput{Pinned: &pinned})
+	if err != nil || !pinnedMsg.Pinned || pinnedMsg.Resolved {
+		t.Fatalf("pin message: msg=%+v err=%v", pinnedMsg, err)
+	}
+	resolved := true
+	resolvedMsg, err := env.svc.UpdateMessage(ctx, env.owner, msg.ID, UpdateMessageInput{Resolved: &resolved})
+	if err != nil || !resolvedMsg.Pinned || !resolvedMsg.Resolved {
+		t.Fatalf("resolve message: msg=%+v err=%v", resolvedMsg, err)
+	}
+	editedBody := "edited hello"
+	editedMsg, err := env.svc.UpdateMessage(ctx, env.owner, msg.ID, UpdateMessageInput{Body: &editedBody})
+	if err != nil || editedMsg.Body != editedBody || !editedMsg.Pinned || !editedMsg.Resolved {
+		t.Fatalf("edit message: msg=%+v err=%v", editedMsg, err)
+	}
+	persisted, err := env.svc.store.GetMessage(ctx, msg.ID)
+	if err != nil || !persisted.Pinned || !persisted.Resolved || persisted.Body != editedBody {
+		t.Fatalf("message flags did not persist: msg=%+v err=%v", persisted, err)
+	}
 	if err := env.svc.DeleteMessage(ctx, env.owner, msg.ID); err != nil {
 		t.Fatal(err)
 	}

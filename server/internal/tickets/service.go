@@ -1205,6 +1205,12 @@ type MessageInput struct {
 	Body     string `json:"body"`
 }
 
+type UpdateMessageInput struct {
+	Body     *string `json:"body"`
+	Pinned   *bool   `json:"pinned"`
+	Resolved *bool   `json:"resolved"`
+}
+
 func (s *Service) CreateMessage(ctx context.Context, p Principal, ref string, in MessageInput) (Message, error) {
 	t, err := s.resolveTicket(ctx, ref)
 	if err != nil {
@@ -1250,7 +1256,7 @@ func (s *Service) CreateMessage(ctx context.Context, p Principal, ref string, in
 	return out, err
 }
 
-func (s *Service) UpdateMessage(ctx context.Context, p Principal, id string, in MessageInput) (Message, error) {
+func (s *Service) UpdateMessage(ctx context.Context, p Principal, id string, in UpdateMessageInput) (Message, error) {
 	if !looksLikeUUID(id) {
 		return Message{}, badRequest("invalid_message_id", "invalid message id")
 	}
@@ -1268,14 +1274,21 @@ func (s *Service) UpdateMessage(ctx context.Context, p Principal, id string, in 
 	if err := s.mustViewTicket(ctx, p, t); err != nil {
 		return Message{}, err
 	}
-	if existing.AuthorMemberID != p.Member.ID && p.Member.Role != RoleOwner && p.Member.Role != RoleAdmin {
-		return Message{}, forbidden("message_forbidden", "only the author or an admin can edit this message")
+	var body *string
+	if in.Body != nil {
+		if existing.AuthorMemberID != p.Member.ID && p.Member.Role != RoleOwner && p.Member.Role != RoleAdmin {
+			return Message{}, forbidden("message_forbidden", "only the author or an admin can edit this message")
+		}
+		trimmed := strings.TrimSpace(*in.Body)
+		if trimmed == "" {
+			return Message{}, badRequest("body_required", "message body is required")
+		}
+		body = &trimmed
 	}
-	body := strings.TrimSpace(in.Body)
-	if body == "" {
-		return Message{}, badRequest("body_required", "message body is required")
+	if body == nil && in.Pinned == nil && in.Resolved == nil {
+		return Message{}, badRequest("message_update_empty", "no message fields to update")
 	}
-	return s.store.UpdateMessage(ctx, id, body)
+	return s.store.UpdateMessage(ctx, id, MessageUpdate{Body: body, Pinned: in.Pinned, Resolved: in.Resolved})
 }
 
 func (s *Service) DeleteMessage(ctx context.Context, p Principal, id string) error {

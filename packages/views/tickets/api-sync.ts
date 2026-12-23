@@ -616,8 +616,13 @@ export function registerTicketSyncHandlers(): void {
         .catch(ignoreError("create message"));
     },
     onUpdateMessage(_ticket, message, patch) {
-      if (!isUUID(message.id) || typeof patch.body !== "string") return;
-      void ticketApi.updateMessage(message.id, { body: patch.body }).catch(ignoreError("update message"));
+      if (!isUUID(message.id)) return;
+      const body: { body?: string; pinned?: boolean; resolved?: boolean } = {};
+      if (typeof patch.body === "string") body.body = patch.body;
+      if (typeof patch.pinned === "boolean") body.pinned = patch.pinned;
+      if (typeof patch.resolved === "boolean") body.resolved = patch.resolved;
+      if (Object.keys(body).length === 0) return;
+      void ticketApi.updateMessage(message.id, body).catch(ignoreError("update message"));
     },
     onRemoveMessage(_ticket, message) {
       if (!isUUID(message.id)) return;
