@@ -103,10 +103,11 @@ func newTestEnv(t *testing.T) *testEnv {
 			env.cleanup[i]()
 		}
 	})
-	env.member, err = env.svc.store.GetMemberByID(ctx, memberID)
-	if err != nil {
-		t.Fatalf("load ticket member: %v", err)
+	member, memberErr := env.svc.store.GetMemberByID(ctx, memberID)
+	if memberErr != nil {
+		t.Fatalf("load ticket member: %v", memberErr)
 	}
+	env.member = member
 	if env.member.AvatarURL != "https://example.com/avatar.png" {
 		t.Fatalf("member avatar_url = %q, want public.user avatar", env.member.AvatarURL)
 	}
