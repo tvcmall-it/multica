@@ -134,6 +134,7 @@ describe("ticket workbench pages", () => {
     renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
     expect(document.querySelector('[data-slot="resizable-handle"]')).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Pinned comments" })).toBeInTheDocument();
+    expect(screen.getAllByText("Pinned")).toHaveLength(1);
     expect(screen.getAllByText("订单明细批量导出与异步下载").length).toBeGreaterThan(0);
     expect(screen.getAllByText("MUL-118").length).toBeGreaterThan(0);
     expect(screen.getByText("Tasks")).toBeInTheDocument();

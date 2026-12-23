@@ -263,12 +263,6 @@ export function TicketCommentCard({
                   {t(($) => $.detail.comment_edited)}
                 </span>
               )}
-              {message.pinned && (
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">
-                  <Pin className="size-3" />
-                  {t(($) => $.detail.comment_pinned)}
-                </span>
-              )}
               {message.resolved && (
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/10 px-1.5 py-0.5 text-micro text-success">
                   <CheckCircle2 className="size-3" />
