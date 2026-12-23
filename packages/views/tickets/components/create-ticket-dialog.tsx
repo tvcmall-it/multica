@@ -88,7 +88,7 @@ const MOCK_AGENTS = [
   { id: "agent-frontend", name: "前端工程" },
 ];
 
-const WORKBENCH_SOURCES: TicketSource[] = ["product", "developer"];
+const WORKBENCH_SOURCES: TicketSource[] = ["business", "product", "developer"];
 const ALL_TYPES: TicketType[] = [
   "feature",
   "bug",

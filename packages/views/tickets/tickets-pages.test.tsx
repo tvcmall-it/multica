@@ -397,6 +397,18 @@ describe("ticket workbench pages", () => {
 });
 
 describe("ticket create dialog", () => {
+  it("offers business as a ticket source", () => {
+    renderPage(<TicketsWorkbenchPage />, "/tickets");
+    fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Source.*Product/ }));
+    expect(screen.getByRole("menuitem", { name: /Business/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Business/ }));
+    expect(
+      within(dialog).getByRole("button", { name: /Source.*Business/ }),
+    ).toBeInTheDocument();
+  });
+
   it("removes the expected outcome field and inserts a description template when expanded", async () => {
     renderPage(<TicketsWorkbenchPage />, "/tickets");
     fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
