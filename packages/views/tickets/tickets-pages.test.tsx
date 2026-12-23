@@ -10,6 +10,7 @@ import { TicketsPlanningPage } from "./tickets-planning-page";
 import { TicketsPermissionsPage } from "./tickets-permissions-page";
 import { TicketsVersionsPage } from "./tickets-versions-page";
 import { TicketDetailPage } from "./ticket-detail-page";
+import { TicketActivityRow } from "./components/ticket-activity-timeline";
 
 const auth = vi.hoisted(() => ({
   user: { id: "u-linke", name: "林可", email: "linke@example.com" } as const,
@@ -168,6 +169,78 @@ describe("ticket workbench pages", () => {
     expect(summary).toHaveAttribute("aria-expanded", "true");
     expect(within(group).getAllByText(/created issue/).length).toBeGreaterThan(0);
     expect(within(group).getByText("MUL-118")).toBeInTheDocument();
+  });
+
+  it("matches Issues timeline tab counts and shows comment rows in Activity", () => {
+    renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
+    expect(screen.getByRole("tab", { name: /Comments\s*3/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Activity\s*11/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+    expect(document.querySelector("[data-activity-stream]")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: /commented: 好的，另外希望导出文件里带上订单渠道和下单时间字段。/,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: /replied: 已同步给研发，导出文件会包含渠道和下单时间字段。/,
+      }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /commented: 好的，另外希望导出文件里带上订单渠道和下单时间字段。/,
+      }),
+    );
+    expect(screen.getByRole("tab", { name: /^All$/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("formats field-change activities with Issues wording", () => {
+    const at = "2026-12-01T10:00:00Z";
+    const { rerender } = renderWithI18n(
+      <TicketActivityRow
+        activity={{
+          id: "a1",
+          actor: "陈安",
+          action: "field_changed",
+          at,
+          meta: { fields: ["due_date"], values: { due_date: "2026-12-28" } },
+        }}
+        ticketPriority="p2"
+      />,
+    );
+    expect(screen.getByText("set due date to Dec 28")).toBeInTheDocument();
+
+    rerender(
+      <TicketActivityRow
+        activity={{
+          id: "a2",
+          actor: "陈安",
+          action: "field_changed",
+          at,
+          meta: { fields: ["description"] },
+        }}
+        ticketPriority="p2"
+      />,
+    );
+    expect(screen.getByText("updated the description")).toBeInTheDocument();
+  });
+
+  it("shows subscriber avatars and toggles subscription like Issues", () => {
+    renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
+    expect(screen.getByTitle("陈安")).toBeInTheDocument();
+    expect(screen.getByTitle("林可")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Unsubscribe" }));
+    expect(screen.getByRole("button", { name: "Subscribe" })).toBeInTheDocument();
+    expect(screen.queryByTitle("林可")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Subscribe" }));
+    expect(screen.getByRole("button", { name: "Unsubscribe" })).toBeInTheDocument();
+    expect(screen.getByTitle("林可")).toBeInTheDocument();
   });
 
   it("switches between manual and agent Issue creation modes", () => {

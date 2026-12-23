@@ -87,9 +87,12 @@ import { TicketCommentCard } from "./components/ticket-comment-card";
 import {
   TicketActivityGroup,
   TicketActivityRow,
+  TicketActivityStreamRow,
+  TicketCommentActivityRow,
 } from "./components/ticket-activity-timeline";
 import { TicketActionsMenu } from "./components/ticket-actions-menu";
 import { TicketPinnedComments } from "./components/ticket-pinned-comments";
+import { TicketSubscriptionControl } from "./components/ticket-subscription-control";
 import { uploadTicketEditorFile } from "./components/ticket-editor-upload";
 import { DateOnlyPicker } from "./components/date-only-picker";
 import { SearchablePicker } from "./components/searchable-picker";
@@ -104,7 +107,12 @@ import {
 } from "./components/ticket-sidebar-settings";
 import { TicketSourceIcon, TicketTypeIcon } from "./components/ticket-icons";
 import { ticketPriorityToken } from "./components/view-config";
-import { groupTicketTimeline } from "./timeline-groups";
+import {
+  buildTicketActivityStream,
+  groupTicketTimeline,
+  isTicketCommentActivity,
+  sortTicketTimelineItems,
+} from "./timeline-groups";
 import {
   PropRow,
   TicketSidebarCollapsible,
@@ -129,6 +137,7 @@ import {
   MOCK_CURRENT_USER,
   removePlanItem,
   removeRequirement,
+  setTicketSubscription,
   updateTicket,
 } from "./mock-data";
 import { getIssueProgress } from "./progress";
@@ -157,22 +166,6 @@ function addDaysIso(date: string, days: number): string {
   const value = new Date(Date.UTC(parts[0]!, parts[1]! - 1, parts[2]! + days));
   return value.toISOString().slice(0, 10);
 }
-
-function parseTimelineTime(value: string): number {
-  const iso = Date.parse(value);
-  if (!Number.isNaN(iso)) return iso;
-  const match = value.match(/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2})/);
-  if (!match) return 0;
-  return new Date(
-    2026,
-    Number(match[1]) - 1,
-    Number(match[2]),
-    Number(match[3]),
-    Number(match[4]),
-  ).getTime();
-}
-
-
 
 type RequirementRowProperty = "priority" | "dueDate" | "assignee";
 type RequirementRowProperties = Record<RequirementRowProperty, boolean>;
@@ -344,12 +337,50 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   };
 
   const changeTicketDueDate = (value: string) => {
-    if (!ticket) return;
+    if (!ticket || value === ticket.dueDate) return;
     updateTicket(ticket.id, { dueDate: value });
     appendTicketEvent(ticket.id, {
       actor: actorName,
       action: "field_changed",
-      detail: value || t(($) => $.actions.due_clear),
+      meta: { fields: ["due_date"], values: { due_date: value } },
+    });
+    syncTicket();
+  };
+
+  const changeTicketPriority = (priority: TicketPriority) => {
+    if (!ticket || priority === ticket.priority) return;
+    updateTicket(ticket.id, { priority });
+    appendTicketEvent(ticket.id, {
+      actor: actorName,
+      action: "field_changed",
+      meta: { fields: ["priority"], values: { priority } },
+    });
+    syncTicket();
+  };
+
+  const changeTicketAssignee = (assigneeValue: string) => {
+    if (!ticket) return;
+    const nextAssignee = assigneeValue || "未分配";
+    if (nextAssignee === ticket.assignee) return;
+    updateTicket(ticket.id, { assignee: nextAssignee });
+    appendTicketEvent(ticket.id, {
+      actor: actorName,
+      action: "field_changed",
+      meta: {
+        fields: ["assignee"],
+        values: { assignee: nextAssignee === "未分配" ? "" : nextAssignee },
+      },
+    });
+    syncTicket();
+  };
+
+  const changeTicketType = (type: TicketType) => {
+    if (!ticket || type === ticket.type) return;
+    updateTicket(ticket.id, { type });
+    appendTicketEvent(ticket.id, {
+      actor: actorName,
+      action: "field_changed",
+      meta: { fields: ["type"], values: { type } },
     });
     syncTicket();
   };
@@ -413,7 +444,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
         author: "support",
         authorName: actorName,
         body: t(($) => $.detail.launch_message),
-        at: "12/18 12:30",
+        at: new Date().toISOString(),
       });
     }
     syncTicket();
@@ -431,7 +462,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
       author: "support",
       authorName: actorName,
       body: t(($) => $.detail.accept_message),
-      at: "12/18 12:30",
+      at: new Date().toISOString(),
     });
     syncTicket();
     toast.success(t(($) => $.detail.accepted_toast));
@@ -452,7 +483,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
       author: "support",
       authorName: actorName,
       body,
-      at: "12/18 12:30",
+      at: new Date().toISOString(),
     });
     appendTicketEvent(ticket.id, {
       actor: actorName,
@@ -581,40 +612,62 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   const pinnedMessages = ticket.messages.filter(
     (message) => message.pinned && !message.parentId && !message.deletedAt,
   );
-  const jumpToPinnedMessage = (messageId: string) => {
-    setTimelineFilter("all");
-    window.requestAnimationFrame(() => {
-      document
-        .getElementById(`comment-${messageId}`)
-        ?.scrollIntoView({ behavior: "smooth", block: "center" });
-    });
-  };
-  const showTimelineFilter = ticket.messages.length > 0 && ticket.activities.length > 0;
+  const activityEvents = ticket.activities.filter(
+    (activity) => !isTicketCommentActivity(activity),
+  );
+  const topLevelComments = ticket.messages.filter(
+    (message) => !message.parentId && !message.deletedAt,
+  );
+  const commentMessages = ticket.messages.filter((message) => !message.deletedAt);
+  const showTimelineFilter =
+    topLevelComments.length > 0 && activityEvents.length > 0;
   const effectiveTimelineFilter = showTimelineFilter ? timelineFilter : "all";
-  const timelineItems = [
-    ...ticket.activities.map((activity) => ({
+  const activityTabCount = activityEvents.length + commentMessages.length;
+  const timelineItems = sortTicketTimelineItems([
+    ...activityEvents.map((activity) => ({
       kind: "activity" as const,
       id: activity.id,
       at: activity.at,
       activity,
     })),
-    ...ticket.messages
-      .filter((message) => !message.parentId)
-      .map((message) => ({
-        kind: "comment" as const,
-        id: message.id,
-        at: message.at,
-        message,
-      })),
-  ]
-    .filter((item) =>
-      effectiveTimelineFilter === "all"
-        ? true
-        : effectiveTimelineFilter === "comments"
-          ? item.kind === "comment"
-          : item.kind === "activity",
-    )
-    .sort((a, b) => parseTimelineTime(a.at) - parseTimelineTime(b.at));
+    ...topLevelComments.map((message) => ({
+      kind: "comment" as const,
+      id: message.id,
+      at: message.at,
+      message,
+    })),
+  ]);
+  const activityStreamItems = buildTicketActivityStream(
+    activityEvents,
+    commentMessages,
+  );
+  const isEmptyTimeline =
+    effectiveTimelineFilter === "all"
+      ? timelineItems.length === 0
+      : effectiveTimelineFilter === "comments"
+        ? topLevelComments.length === 0
+        : activityStreamItems.length === 0;
+  const toggleSubscription = () => {
+    if (!ticket) return;
+    const updated = setTicketSubscription(ticket.id, !ticket.subscribed, {
+      name: actorName,
+      email: user?.email ?? undefined,
+      avatarUrl: user?.avatar_url ?? undefined,
+    });
+    if (updated) setTicket(updated);
+  };
+  const jumpToComment = (messageId: string) => {
+    setTimelineFilter("all");
+    // Wait two frames so switching from Activity back to All has committed
+    // and the comment card exists before scrolling to it.
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        document
+          .getElementById(`comment-${messageId}`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    });
+  };
   const timelineGroups =
     effectiveTimelineFilter === "all" ? groupTicketTimeline(timelineItems) : [];
   const lastTimelineGroup =
@@ -753,14 +806,8 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                   onRename={focusTicketTitle}
                   onAddTask={() => openRequirementDialog()}
                   onStatusChange={changeStatus}
-                  onPriorityChange={(priority) => {
-                    updateTicket(ticket.id, { priority });
-                    syncTicket();
-                  }}
-                  onAssigneeChange={(assignee) => {
-                    updateTicket(ticket.id, { assignee: assignee || "未分配" });
-                    syncTicket();
-                  }}
+                  onPriorityChange={changeTicketPriority}
+                  onAssigneeChange={changeTicketAssignee}
                   onDueDateChange={changeTicketDueDate}
                   onLocateSidebar={locateSidebar}
                   onViewTasks={viewTasks}
@@ -805,7 +852,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                           appendTicketEvent(ticket.id, {
                             actor: actorName,
                             action: "field_changed",
-                            detail: trimmed,
+                            meta: { fields: ["title"] },
                           });
                           syncTicket();
                         }}
@@ -1066,12 +1113,12 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                               {
                                 value: "comments" as const,
                                 label: t(($) => $.detail.timeline_comments),
-                                count: ticket.messages.length,
+                                count: topLevelComments.length,
                               },
                               {
                                 value: "activity" as const,
                                 label: t(($) => $.detail.timeline_activity),
-                                count: ticket.activities.length,
+                                count: activityTabCount,
                               },
                             ] as const
                           ).map((tab) => {
@@ -1102,14 +1149,19 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                         </div>
                       )}
                     </div>
+                    <TicketSubscriptionControl
+                      subscribers={ticket.subscribers ?? []}
+                      subscribed={Boolean(ticket.subscribed)}
+                      onToggle={toggleSubscription}
+                    />
                   </div>
 
                   <TicketPinnedComments
                     messages={pinnedMessages}
-                    onJump={jumpToPinnedMessage}
+                    onJump={jumpToComment}
                   />
 
-                  {timelineItems.length === 0 ? (
+                  {isEmptyTimeline ? (
                     <p className="mt-4 text-body text-muted-foreground">
                       {t(($) => $.detail.conversation_empty)}
                     </p>
@@ -1145,16 +1197,26 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                       )}
                     </div>
                   ) : (
-                    <div className="mt-4 flex flex-col gap-2.5">
-                      {timelineItems.map((item) =>
-                        item.kind === "activity" ? (
-                          <TicketActivityRow
-                            key={item.id}
-                            activity={item.activity}
-                            ticketPriority={ticket.priority}
-                          />
-                        ) : null,
-                      )}
+                    <div className="mt-4 flex flex-col" data-activity-stream>
+                      {activityStreamItems.map((item, index) => (
+                        <TicketActivityStreamRow
+                          key={`${item.kind}:${item.id}`}
+                          first={index === 0}
+                          last={index === activityStreamItems.length - 1}
+                        >
+                          {item.kind === "comment" ? (
+                            <TicketCommentActivityRow
+                              message={item.message}
+                              onJump={jumpToComment}
+                            />
+                          ) : (
+                            <TicketActivityRow
+                              activity={item.activity}
+                              ticketPriority={ticket.priority}
+                            />
+                          )}
+                        </TicketActivityStreamRow>
+                      ))}
                     </div>
                   )}
                 </section>
@@ -1299,10 +1361,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                             ? ticket.assignee
                             : ""
                         }
-                        onChange={(value) => {
-                          updateTicket(ticket.id, { assignee: value || "未分配" });
-                          syncTicket();
-                        }}
+                        onChange={changeTicketAssignee}
                         allowedRoles={ASSIGNABLE_MEMBER_ROLES}
                         allowUnassigned
                         placeholder={t(($) => $.common.unassigned)}
@@ -1327,8 +1386,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                           icon: <PriorityIcon priority={priority} />,
                         }))}
                         onSelect={(value) => {
-                          updateTicket(ticket.id, { priority: value as TicketPriority });
-                          syncTicket();
+                          changeTicketPriority(value as TicketPriority);
                         }}
                       />
                     </PropRow>
@@ -1351,8 +1409,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                           }),
                         )}
                         onSelect={(value) => {
-                          updateTicket(ticket.id, { type: value as TicketType });
-                          syncTicket();
+                          changeTicketType(value as TicketType);
                         }}
                       />
                     </PropRow>

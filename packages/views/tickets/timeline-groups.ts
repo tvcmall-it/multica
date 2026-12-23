@@ -1,3 +1,4 @@
+import { normalizeTicketTime } from "./time";
 import type { TicketActivity, TicketMessage } from "./types";
 
 /** Minimum consecutive process events before a non-trailing block folds. */
@@ -15,6 +16,57 @@ export type TicketTimelineCommentItem = Extract<TicketTimelineItem, { kind: "com
 export type TicketTimelineGroup =
   | { type: "comment"; id: string; item: TicketTimelineCommentItem }
   | { type: "activities"; id: string; activities: TicketActivity[] };
+
+function timelineSortTime(value: string): number {
+  const time = Date.parse(normalizeTicketTime(value));
+  return Number.isNaN(time) ? 0 : time;
+}
+
+export function sortTicketTimelineItems(
+  items: readonly TicketTimelineItem[],
+): TicketTimelineItem[] {
+  return [...items].sort(
+    (a, b) =>
+      timelineSortTime(a.at) - timelineSortTime(b.at) ||
+      a.id.localeCompare(b.id),
+  );
+}
+
+/** Ticket comments are rendered as discussion cards; the legacy comment
+ * activity row mirrors the same event and would duplicate it (Issues keeps
+ * comments out of the process-activity track). */
+export function isTicketCommentActivity(activity: TicketActivity): boolean {
+  return activity.action === "comment";
+}
+
+/**
+ * Flat chronological stream for the Activity filter. Issues mixes process
+ * events with clickable comment rows ("commented: …" / "replied: …"), and
+ * counts both toward the Activity tab.
+ */
+export function buildTicketActivityStream(
+  activities: readonly TicketActivity[],
+  messages: readonly TicketMessage[],
+): TicketTimelineItem[] {
+  return sortTicketTimelineItems([
+    ...activities
+      .filter((activity) => !isTicketCommentActivity(activity))
+      .map((activity) => ({
+        kind: "activity" as const,
+        id: activity.id,
+        at: activity.at,
+        activity,
+      })),
+    ...messages
+      .filter((message) => !message.deletedAt)
+      .map((message) => ({
+        kind: "comment" as const,
+        id: message.id,
+        at: message.at,
+        message,
+      })),
+  ]);
+}
 
 /**
  * Group chronological top-level items into standalone comments and consecutive

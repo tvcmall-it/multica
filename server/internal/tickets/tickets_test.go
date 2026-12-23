@@ -136,8 +136,10 @@ func cleanupTicketMember(t *testing.T, memberID string) {
 		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_task WHERE ticket_id=$1::uuid`, id)
 		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_version_ticket WHERE ticket_id=$1::uuid`, id)
 		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_plan_item WHERE ticket_id=$1::uuid`, id)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_subscriber WHERE ticket_id=$1::uuid`, id)
 	}
 	_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket WHERE created_by_member_id = $1::uuid OR reporter_member_id = $1::uuid`, memberID)
+	_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_subscriber WHERE member_id = $1::uuid`, memberID)
 	_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member_project WHERE member_id = $1::uuid`, memberID)
 	_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_admin_audit WHERE actor_member_id = $1::uuid`, memberID)
 	_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member WHERE id = $1::uuid`, memberID)
@@ -366,6 +368,36 @@ func TestHandlerAuthAndTicketAPI(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("me: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestTicketSubscriptionStateAndToggle(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{Title: "Subscribed ticket", Type: "feature", Priority: "p2", Source: "product"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := env.svc.GetTicket(ctx, env.owner, ticket.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.IsSubscribed || len(got.Subscribers) != 1 || got.Subscribers[0].MemberID != env.member.ID {
+		t.Fatalf("creator should be subscribed: %+v", got)
+	}
+	state, err := env.svc.SetSubscription(ctx, env.owner, ticket.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.IsSubscribed || len(state.Subscribers) != 0 {
+		t.Fatalf("unsubscribe failed: %+v", state)
+	}
+	state, err = env.svc.SetSubscription(ctx, env.owner, ticket.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.IsSubscribed || len(state.Subscribers) != 1 || state.Subscribers[0].Name != env.member.Name {
+		t.Fatalf("resubscribe failed: %+v", state)
 	}
 }
 

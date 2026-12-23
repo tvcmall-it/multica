@@ -99,6 +99,13 @@ export interface TicketTaskDTO {
   linked_at: string;
 }
 
+export interface TicketSubscriberDTO {
+  member_id: string;
+  name: string;
+  email?: string;
+  avatar_url?: string;
+}
+
 export interface TicketDTO {
   id: string;
   ticket_number: string;
@@ -130,6 +137,8 @@ export interface TicketDTO {
   project_ids: string[];
   available_transitions: string[];
   tasks?: TicketTaskDTO[];
+  subscribers?: TicketSubscriberDTO[];
+  is_subscribed?: boolean;
 }
 
 export interface TicketMessageDTO {
@@ -288,6 +297,12 @@ export const ticketApi = {
     jsonRequest<TicketDTO>("POST", `/tickets/${encodeURIComponent(ref)}/transitions`, body),
   getTimeline: (ref: string, kind?: "all" | "comments" | "activity") =>
     request<{ messages: TicketMessageDTO[]; activities: TicketActivityDTO[] }>(withQuery(`/tickets/${encodeURIComponent(ref)}/timeline`, { kind })),
+  setSubscription: (ref: string, subscribed: boolean) =>
+    jsonRequest<{ subscribers: TicketSubscriberDTO[]; is_subscribed: boolean }>(
+      "PUT",
+      `/tickets/${encodeURIComponent(ref)}/subscription`,
+      { subscribed },
+    ),
   createMessage: (ref: string, body: { body: string; parent_id?: string }) =>
     jsonRequest<TicketMessageDTO>("POST", `/tickets/${encodeURIComponent(ref)}/messages`, body),
   updateMessage: (id: string, body: { body: string }) =>

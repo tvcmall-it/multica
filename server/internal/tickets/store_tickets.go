@@ -364,6 +364,34 @@ func (s *Store) ListActivities(ctx context.Context, ticketID string, limit int) 
 	return out, err
 }
 
+func (s *Store) AddSubscriber(ctx context.Context, ticketID, memberID string) error {
+	_, err := s.q.Exec(ctx, `INSERT INTO tk.ticket_subscriber (ticket_id, member_id)
+		VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`, ticketID, memberID)
+	return err
+}
+
+func (s *Store) RemoveSubscriber(ctx context.Context, ticketID, memberID string) error {
+	_, err := s.q.Exec(ctx, `DELETE FROM tk.ticket_subscriber
+		WHERE ticket_id = $1::uuid AND member_id = $2::uuid`, ticketID, memberID)
+	return err
+}
+
+func (s *Store) ListSubscribers(ctx context.Context, ticketID string) ([]TicketSubscriber, error) {
+	var out []TicketSubscriber
+	err := s.listJSON(ctx, &out, `SELECT row_to_json(t) FROM (
+		SELECT s.member_id::text AS member_id,
+		       COALESCE(u.name, '') AS name,
+		       COALESCE(u.email, '') AS email,
+		       COALESCE(u.avatar_url, '') AS avatar_url
+		FROM tk.ticket_subscriber s
+		JOIN tk.ticket_member m ON m.id = s.member_id
+		LEFT JOIN public."user" u ON u.id = m.user_id
+		WHERE s.ticket_id = $1::uuid
+		ORDER BY s.created_at ASC, s.member_id ASC
+	) t`, ticketID)
+	return out, err
+}
+
 func (s *Store) GetMessage(ctx context.Context, id string) (Message, error) {
 	var m Message
 	err := s.rowJSON(ctx, &m, `SELECT row_to_json(t) FROM (

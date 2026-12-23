@@ -1,8 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
+  buildTicketActivityStream,
   groupTicketTimeline,
   resolveTicketActivityGroupDisplay,
+  sortTicketTimelineItems,
   summarizeTicketActivityGroup,
   type TicketTimelineItem,
 } from "./timeline-groups";
@@ -22,13 +24,17 @@ function activity(
   };
 }
 
-function message(id: string): TicketMessage {
+function message(
+  id: string,
+  overrides: Partial<TicketMessage> = {},
+): TicketMessage {
   return {
     id,
     author: "support",
     authorName: "陈安",
     body: "hello",
     at: "2026-12-01T11:00:00Z",
+    ...overrides,
   };
 }
 
@@ -237,5 +243,64 @@ describe("summarizeTicketActivityGroup", () => {
     expect(summary.statusTo).toBe("scheduled");
     expect(summary.firstAt).toBe("2026-12-01T10:00:00Z");
     expect(summary.lastAt).toBe("2026-12-01T10:10:00Z");
+  });
+});
+
+
+describe("buildTicketActivityStream", () => {
+  it("merges activities and comments in chronological order", () => {
+    const rows = buildTicketActivityStream(
+      [
+        activity("a2", { at: "2026-12-01T12:00:00Z" }),
+        activity("a1", { at: "2026-12-01T10:00:00Z" }),
+      ],
+      [
+        message("m1", { at: "2026-12-01T11:00:00Z" }),
+        message("m2", {
+          at: "2026-12-01T13:00:00Z",
+          parentId: "m1",
+        }),
+      ],
+    );
+    expect(rows.map((row) => row.id)).toEqual(["a1", "m1", "a2", "m2"]);
+    expect(rows.map((row) => row.kind)).toEqual([
+      "activity",
+      "comment",
+      "activity",
+      "comment",
+    ]);
+  });
+
+  it("drops legacy comment activities and deleted comments", () => {
+    const rows = buildTicketActivityStream(
+      [
+        activity("a1"),
+        activity("c1", { action: "comment" }),
+      ],
+      [
+        message("m1"),
+        message("m2", { deletedAt: "2026-12-01T12:00:00Z" }),
+      ],
+    );
+    expect(rows.map((row) => row.id)).toEqual(["a1", "m1"]);
+  });
+
+  it("sorts legacy MM/DD HH:MM timestamps alongside ISO timestamps", () => {
+    const year = new Date().getFullYear();
+    const rows = sortTicketTimelineItems([
+      {
+        kind: "activity",
+        id: "iso",
+        at: `${year}-12-20T10:00:00.000Z`,
+        activity: activity("iso", { at: `${year}-12-20T10:00:00.000Z` }),
+      },
+      {
+        kind: "activity",
+        id: "legacy",
+        at: "12/08 10:00",
+        activity: activity("legacy", { at: "12/08 10:00" }),
+      },
+    ]);
+    expect(rows.map((row) => row.id)).toEqual(["legacy", "iso"]);
   });
 });

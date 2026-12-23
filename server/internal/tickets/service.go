@@ -811,6 +811,16 @@ func (s *Service) CreateTicket(ctx context.Context, p Principal, in CreateTicket
 		if err := st.InsertTicketActivity(ctx, t.ID, "member", p.UserID, p.Member.ID, p.Member.Name, "created_ticket", map[string]any{"ticket_number": t.TicketNumber, "title": t.Title}); err != nil {
 			return err
 		}
+		if err := st.AddSubscriber(ctx, t.ID, p.Member.ID); err != nil {
+			return err
+		}
+		t.Subscribers = []TicketSubscriber{{
+			MemberID:  p.Member.ID,
+			Name:      p.Member.Name,
+			Email:     p.Member.Email,
+			AvatarURL: p.Member.AvatarURL,
+		}}
+		t.IsSubscribed = true
 		if t.RelatedTicketID != "" {
 			if err := st.InsertTicketActivity(ctx, t.RelatedTicketID, "member", p.UserID, p.Member.ID, p.Member.Name, "online_fix_created", map[string]any{"ticket_id": t.ID, "ticket_number": t.TicketNumber}); err != nil {
 				return err
@@ -861,7 +871,49 @@ func (s *Service) GetTicket(ctx context.Context, p Principal, ref string) (Ticke
 	}
 	t.Tasks = tasks
 	t.AvailableTransitions = availableTransitions(t.Status, t.ActualLaunchedAt, t.AcceptanceFeedback)
+	subscribers, err := s.store.ListSubscribers(ctx, t.ID)
+	if err != nil {
+		return Ticket{}, err
+	}
+	t.Subscribers = subscribers
+	for _, subscriber := range subscribers {
+		if subscriber.MemberID == p.Member.ID {
+			t.IsSubscribed = true
+			break
+		}
+	}
 	return t, nil
+}
+
+// SetSubscription toggles the caller's subscription to a ticket and returns
+// the refreshed subscriber list (including the caller's own state).
+func (s *Service) SetSubscription(ctx context.Context, p Principal, ref string, subscribed bool) (SubscriptionState, error) {
+	t, err := s.resolveTicket(ctx, ref)
+	if err != nil {
+		return SubscriptionState{}, err
+	}
+	if err := s.mustViewTicket(ctx, p, t); err != nil {
+		return SubscriptionState{}, err
+	}
+	if subscribed {
+		if err := s.store.AddSubscriber(ctx, t.ID, p.Member.ID); err != nil {
+			return SubscriptionState{}, err
+		}
+	} else {
+		if err := s.store.RemoveSubscriber(ctx, t.ID, p.Member.ID); err != nil {
+			return SubscriptionState{}, err
+		}
+	}
+	subscribers, err := s.store.ListSubscribers(ctx, t.ID)
+	if err != nil {
+		return SubscriptionState{}, err
+	}
+	return SubscriptionState{Subscribers: subscribers, IsSubscribed: subscribed}, nil
+}
+
+type SubscriptionState struct {
+	Subscribers  []TicketSubscriber `json:"subscribers"`
+	IsSubscribed bool               `json:"is_subscribed"`
 }
 
 func availableTransitions(status, launchedAt, feedback string) []string {
@@ -884,7 +936,7 @@ func (s *Service) UpdateTicket(ctx context.Context, p Principal, ref string, in 
 	if err := s.require(ctx, p, PermSubmitTicket, ""); err != nil {
 		return Ticket{}, err
 	}
-	w, existing, changed, err := s.prepareTicketUpdate(ctx, p, ref, in)
+	w, existing, changed, values, err := s.prepareTicketUpdate(ctx, p, ref, in)
 	if err != nil {
 		return Ticket{}, err
 	}
@@ -900,7 +952,7 @@ func (s *Service) UpdateTicket(ctx context.Context, p Principal, ref string, in 
 		if err != nil {
 			return err
 		}
-		if err := st.InsertTicketActivity(ctx, t.ID, "member", p.UserID, p.Member.ID, p.Member.Name, "field_changed", map[string]any{"fields": changed, "revision": t.Revision}); err != nil {
+		if err := st.InsertTicketActivity(ctx, t.ID, "member", p.UserID, p.Member.ID, p.Member.Name, "field_changed", map[string]any{"fields": changed, "values": values, "revision": t.Revision}); err != nil {
 			return err
 		}
 		out = t
@@ -915,16 +967,16 @@ func (s *Service) UpdateTicket(ctx context.Context, p Principal, ref string, in 
 	return out, nil
 }
 
-func (s *Service) prepareTicketUpdate(ctx context.Context, p Principal, ref string, in UpdateTicketInput) (TicketWrite, Ticket, []string, error) {
+func (s *Service) prepareTicketUpdate(ctx context.Context, p Principal, ref string, in UpdateTicketInput) (TicketWrite, Ticket, []string, map[string]any, error) {
 	t, err := s.resolveTicket(ctx, ref)
 	if err != nil {
-		return TicketWrite{}, Ticket{}, nil, err
+		return TicketWrite{}, Ticket{}, nil, nil, err
 	}
 	if err := s.mustViewTicket(ctx, p, t); err != nil {
-		return TicketWrite{}, Ticket{}, nil, err
+		return TicketWrite{}, Ticket{}, nil, nil, err
 	}
 	if in.Revision != nil && *in.Revision != t.Revision {
-		return TicketWrite{}, Ticket{}, nil, conflict("revision_conflict", "ticket was modified by another request")
+		return TicketWrite{}, Ticket{}, nil, nil, conflict("revision_conflict", "ticket was modified by another request")
 	}
 	w := TicketWrite{
 		Title: t.Title, Description: t.Description, Type: t.Type, Priority: t.Priority, Source: t.Source,
@@ -937,10 +989,12 @@ func (s *Service) prepareTicketUpdate(ctx context.Context, p Principal, ref stri
 		RelatedTicketID: t.RelatedTicketID, UpdatedByMemberID: p.Member.ID,
 	}
 	changed := []string{}
+	values := map[string]any{}
 	set := func(name string, dst *string, src *string) {
 		if src != nil && *src != *dst {
 			*dst = *src
 			changed = append(changed, name)
+			values[name] = *dst
 		}
 	}
 	set("title", &w.Title, in.Title)
@@ -955,70 +1009,81 @@ func (s *Service) prepareTicketUpdate(ctx context.Context, p Principal, ref stri
 	if in.IsCore != nil && *in.IsCore != w.IsCore {
 		w.IsCore = *in.IsCore
 		changed = append(changed, "is_core")
+		values["is_core"] = w.IsCore
 	}
 	set("due_date", &w.DueDate, in.DueDate)
 	if in.EstimatedPoints != nil && *in.EstimatedPoints != w.EstimatedPoints {
 		w.EstimatedPoints = *in.EstimatedPoints
 		changed = append(changed, "estimated_points")
+		values["estimated_points"] = w.EstimatedPoints
 	}
 	if in.RelatedTicketID != nil && *in.RelatedTicketID != w.RelatedTicketID {
 		if *in.RelatedTicketID == t.ID {
-			return TicketWrite{}, Ticket{}, nil, badRequest("invalid_related_ticket", "ticket cannot relate to itself")
+			return TicketWrite{}, Ticket{}, nil, nil, badRequest("invalid_related_ticket", "ticket cannot relate to itself")
 		}
 		if *in.RelatedTicketID != "" {
 			rel, err := s.store.GetTicketByID(ctx, *in.RelatedTicketID)
 			if errors.Is(err, pgx.ErrNoRows) || (err == nil && rel.Status != TicketStatusLaunched) {
-				return TicketWrite{}, Ticket{}, nil, badRequest("related_ticket_not_launched", "related ticket must exist and be launched")
+				return TicketWrite{}, Ticket{}, nil, nil, badRequest("related_ticket_not_launched", "related ticket must exist and be launched")
 			}
 			if err != nil {
-				return TicketWrite{}, Ticket{}, nil, err
+				return TicketWrite{}, Ticket{}, nil, nil, err
 			}
 		}
 		w.RelatedTicketID = *in.RelatedTicketID
 		changed = append(changed, "related_ticket_id")
+		values["related_ticket_id"] = w.RelatedTicketID
 	}
+	assigneeChanged := false
 	if in.AssigneeType != nil {
 		w.AssigneeType = *in.AssigneeType
 		changed = append(changed, "assignee_type")
+		assigneeChanged = true
 	}
 	if in.AssigneeMemberID != nil {
 		w.AssigneeMemberID = *in.AssigneeMemberID
 		changed = append(changed, "assignee_member_id")
+		assigneeChanged = true
 	}
 	if in.AssigneeExternalWorkspace != nil {
 		w.AssigneeExternalWorkspaceSlug = *in.AssigneeExternalWorkspace
 		changed = append(changed, "assignee_external_workspace_slug")
+		assigneeChanged = true
 	}
 	if in.AssigneeExternalID != nil {
 		w.AssigneeExternalID = *in.AssigneeExternalID
 		changed = append(changed, "assignee_external_id")
+		assigneeChanged = true
 	}
 	if !contains(assigneeTypes, w.AssigneeType) || !contains(typeValues, w.Type) || !contains(priorityValues, w.Priority) || !contains(sourceValues, w.Source) {
-		return TicketWrite{}, Ticket{}, nil, badRequest("invalid_ticket_enum", "invalid ticket enum value")
+		return TicketWrite{}, Ticket{}, nil, nil, badRequest("invalid_ticket_enum", "invalid ticket enum value")
 	}
 	if strings.TrimSpace(w.Title) == "" || w.EstimatedPoints < 0 {
-		return TicketWrite{}, Ticket{}, nil, badRequest("invalid_ticket", "invalid ticket fields")
+		return TicketWrite{}, Ticket{}, nil, nil, badRequest("invalid_ticket", "invalid ticket fields")
 	}
 	if err := validateDate(w.DueDate); err != nil {
-		return TicketWrite{}, Ticket{}, nil, badRequest("invalid_due_date", err.Error())
+		return TicketWrite{}, Ticket{}, nil, nil, badRequest("invalid_due_date", err.Error())
 	}
 	if err := validateDate(w.ActualLaunchedAt); err != nil {
-		return TicketWrite{}, Ticket{}, nil, badRequest("invalid_launch_date", err.Error())
+		return TicketWrite{}, Ticket{}, nil, nil, badRequest("invalid_launch_date", err.Error())
 	}
 	if w.AssigneeType == "member" {
 		name, err := s.resolveAssigneeName(ctx, s.store, w.AssigneeType, w.AssigneeMemberID, w.AssigneeExternalWorkspaceSlug, w.AssigneeExternalID)
 		if err != nil {
-			return TicketWrite{}, Ticket{}, nil, err
+			return TicketWrite{}, Ticket{}, nil, nil, err
 		}
 		w.AssigneeName = name
 	}
+	if assigneeChanged {
+		values["assignee"] = w.AssigneeName
+	}
 	if t.Status == TicketStatusLaunched && w.ActualLaunchedAt == "" {
-		return TicketWrite{}, Ticket{}, nil, apiErr(http.StatusUnprocessableEntity, "launch_date_required", "launched ticket requires actual_launched_at")
+		return TicketWrite{}, Ticket{}, nil, nil, apiErr(http.StatusUnprocessableEntity, "launch_date_required", "launched ticket requires actual_launched_at")
 	}
 	if t.Status == TicketStatusDeferred && strings.TrimSpace(w.AcceptanceFeedback) == "" {
-		return TicketWrite{}, Ticket{}, nil, apiErr(http.StatusUnprocessableEntity, "feedback_required", "deferred ticket requires acceptance_feedback")
+		return TicketWrite{}, Ticket{}, nil, nil, apiErr(http.StatusUnprocessableEntity, "feedback_required", "deferred ticket requires acceptance_feedback")
 	}
-	return w, t, changed, nil
+	return w, t, changed, values, nil
 }
 
 func (s *Service) TransitionTicket(ctx context.Context, p Principal, ref string, in TransitionInput) (Ticket, error) {
@@ -1150,6 +1215,9 @@ func (s *Service) CreateMessage(ctx context.Context, p Principal, ref string, in
 			return err
 		}
 		if err := st.InsertTicketActivity(ctx, t.ID, "member", p.UserID, p.Member.ID, p.Member.Name, "comment_added", map[string]any{"message_id": m.ID}); err != nil {
+			return err
+		}
+		if err := st.AddSubscriber(ctx, t.ID, p.Member.ID); err != nil {
 			return err
 		}
 		out = m

@@ -17,6 +17,7 @@ import type {
   TicketStatus,
   TicketType,
 } from "./types";
+import { listMembers } from "./permissions-data";
 
 // Local mock store for the global ticket system. Everything is global and
 // project-scoped — not bound to a Multica workspace. Workspace fields on a
@@ -381,6 +382,11 @@ const seedTickets: Ticket[] = [
       { name: "订单导出示例.xlsx", size: "24 KB" },
       { name: "筛选条件截图.png", size: "182 KB" },
     ],
+    subscribers: [
+      { id: "u-chenan", name: "陈安", email: "chenan@example.com" },
+      { id: "u-linke", name: "林可", email: "linke@example.com" },
+    ],
+    subscribed: true,
   },
   {
     id: "TKT-102",
@@ -2340,6 +2346,7 @@ seedRequirements.push(
 export interface TicketMutationSync {
   onCreateTicket?: (input: CreateTicketInput, ticket: Ticket) => void;
   onUpdateTicket?: (ticket: Ticket, previous: Ticket, patch: Partial<Ticket>) => void;
+  onSetSubscription?: (ticket: Ticket, subscribed: boolean) => void;
   onLinkIssues?: (ticket: Ticket, project: Project, requirements: Requirement[], issues: LinkedIssue[]) => void;
   onNewIssue?: (ticket: Ticket, project: Project, result: { requirement: Requirement; issue: LinkedIssue }, input: { title: string; description?: string; versionId?: string; startDev?: boolean; status?: IssueStatus; priority?: TicketPriority; assignee?: string; actor?: string }) => void;
   onRemoveRequirement?: (ticket: Ticket, requirement: Requirement) => void;
@@ -2701,6 +2708,32 @@ export function addTicket(input: CreateTicketInput): Ticket {
     ],
     messages: [],
     attachments: input.attachments ?? [],
+    subscribers: (() => {
+      const member = listMembers().find(
+        (item) =>
+          item.name === input.reporterName ||
+          (input.reporterEmail && item.email === input.reporterEmail),
+      );
+      if (member) {
+        return [
+          {
+            id: member.id,
+            name: member.name,
+            email: member.email,
+            avatarUrl: member.avatarUrl,
+          },
+        ];
+      }
+      if (!input.reporterName) return [];
+      return [
+        {
+          id: `reporter:${input.reporterName}`,
+          name: input.reporterName,
+          email: input.reporterEmail,
+        },
+      ];
+    })(),
+    subscribed: true,
   };
   ticketStore.set(ticketNumber.toUpperCase(), ticket);
   mutationSync?.onCreateTicket?.(input, ticket);
@@ -2720,15 +2753,64 @@ export function updateTicket(id: string, patch: Partial<Ticket>): Ticket | undef
   return next;
 }
 
+/** Toggle the local membership of a ticket subscriber and sync via API. */
+export function setTicketSubscription(
+  id: string,
+  subscribed: boolean,
+  actor: { name: string; email?: string; avatarUrl?: string },
+): Ticket | undefined {
+  const existing = findMockTicket(id);
+  if (!existing) return undefined;
+  const member = listMembers().find(
+    (item) =>
+      item.name === actor.name ||
+      (actor.email ? item.email === actor.email : false),
+  );
+  const actorId = member?.id ?? `user:${actor.email ?? actor.name}`;
+  const current = existing.subscribers ?? [];
+  let subscribers = current;
+  if (subscribed) {
+    if (
+      !current.some(
+        (sub) =>
+          sub.id === actorId ||
+          (actor.email && sub.email === actor.email) ||
+          sub.name === actor.name,
+      )
+    ) {
+      subscribers = [
+        ...current,
+        {
+          id: actorId,
+          name: member?.name ?? actor.name,
+          email: member?.email ?? actor.email,
+          avatarUrl: member?.avatarUrl ?? actor.avatarUrl,
+        },
+      ];
+    }
+  } else {
+    subscribers = current.filter(
+      (sub) =>
+        sub.id !== actorId &&
+        !(actor.email && sub.email === actor.email) &&
+        sub.name !== actor.name,
+    );
+  }
+  const next = updateTicket(id, { subscribers, subscribed });
+  if (next) mutationSync?.onSetSubscription?.(next, subscribed);
+  return next;
+}
+
 export function appendTicketEvent(id: string, event: Omit<TicketActivity, "id" | "at"> & { at?: string }): Ticket | undefined {
   const existing = findMockTicket(id);
   if (!existing) return undefined;
   const nextEvent: TicketActivity = {
     id: `act-${Date.now()}-${existing.activities.length}`,
-    at: event.at ?? "12/18 12:30",
+    at: event.at ?? new Date().toISOString(),
     actor: event.actor,
     action: event.action,
     detail: event.detail,
+    meta: event.meta,
   };
   return updateTicket(id, { activities: [...existing.activities, nextEvent] });
 }

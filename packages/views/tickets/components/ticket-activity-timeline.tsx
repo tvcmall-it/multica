@@ -1,7 +1,8 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { CalendarDays, ChevronRight } from "@multica/ui/icons";
+import { CalendarDays, ChevronRight, MessageSquare } from "@multica/ui/icons";
+import { formatDateOnly } from "@multica/core/issues/date";
 import { cn } from "@multica/ui/lib/utils";
 import {
   Tooltip,
@@ -22,7 +23,12 @@ import {
   resolveTicketActivityGroupDisplay,
   summarizeTicketActivityGroup,
 } from "../timeline-groups";
-import type { TicketActivity, TicketPriority, TicketStatus } from "../types";
+import type {
+  TicketActivity,
+  TicketMessage,
+  TicketPriority,
+  TicketStatus,
+} from "../types";
 
 const MAX_SUMMARY_ACTORS = 3;
 
@@ -40,6 +46,44 @@ function isTicketStatus(value: string): value is TicketStatus {
   }
 }
 
+function isTicketPriority(value: string): value is TicketPriority {
+  return value === "p0" || value === "p1" || value === "p2" || value === "p3";
+}
+
+function readString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function readValues(meta: Record<string, unknown>): Record<string, unknown> {
+  const raw = meta.values;
+  return raw && typeof raw === "object" && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {};
+}
+
+function normalizeChangedFields(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const result = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string" || !item) continue;
+    // Assignee updates arrive as several columns; the UI treats them as one
+    // "assignee" change, matching Issues' activity wording.
+    if (item.startsWith("assignee")) result.add("assignee");
+    else result.add(item);
+  }
+  return [...result];
+}
+
+function commentActivityPreview(body: string): string {
+  const preview = body
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/[#>*_`~-]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return preview.length > 160 ? `${preview.slice(0, 160)}…` : preview;
+}
+
 export function TicketActivityRow({
   activity,
   ticketPriority,
@@ -52,8 +96,9 @@ export function TicketActivityRow({
   const timeAgo = useTimeAgo();
   const labels = useTicketLabels();
   const meta = activity.meta ?? {};
-  const fields = Array.isArray(meta.fields) ? (meta.fields as string[]) : [];
-  const statusTo = typeof meta.to === "string" ? meta.to : "";
+  const fields = normalizeChangedFields(meta.fields);
+  const values = readValues(meta);
+  const statusTo = readString(meta.to) ?? "";
 
   const activityText = (() => {
     switch (activity.action) {
@@ -100,21 +145,94 @@ export function TicketActivityRow({
     }
   })();
 
-  const detail =
+  let text = activityText;
+  let detail =
     activity.action === "status_changed" && !activity.detail && isTicketStatus(statusTo)
       ? labels.status[statusTo]
       : (activity.detail ?? "");
+  let leadKind: "due_date" | "priority" | null = null;
+  let priorityTarget: TicketPriority | null = null;
+
+  if (activity.action === "field_changed") {
+    const field = fields.length === 1 ? fields[0] : "";
+    const legacyDueDate =
+      !field && /^\d{4}-\d{2}-\d{2}$/.test(activity.detail ?? "")
+        ? (activity.detail ?? "")
+        : null;
+
+    if (field === "due_date" || legacyDueDate !== null) {
+      let rawDue: string | null = legacyDueDate;
+      if (field === "due_date") {
+        if ("due_date" in values) rawDue = readString(values.due_date) ?? "";
+        else if (typeof meta.to === "string") rawDue = meta.to;
+        else if (typeof activity.detail === "string") rawDue = activity.detail;
+      }
+      if (rawDue !== null) {
+        leadKind = "due_date";
+        detail = "";
+        if (!rawDue) {
+          text = t(($) => $.activity.due_date_removed);
+        } else {
+          const formatted =
+            formatDateOnly(rawDue, { month: "short", day: "numeric" }, locale) ||
+            rawDue;
+          text = t(($) => $.activity.due_date_set, { date: formatted });
+        }
+      }
+    } else if (field === "description") {
+      text = t(($) => $.activity.description_updated);
+      detail = "";
+    } else if (field === "title") {
+      text = t(($) => $.activity.title_changed);
+      detail = "";
+    } else if (field === "priority") {
+      const raw =
+        readString(values.priority) ??
+        readString(meta.to) ??
+        readString(activity.detail);
+      if (raw) {
+        leadKind = "priority";
+        if (isTicketPriority(raw)) priorityTarget = raw;
+        text = t(($) => $.activity.priority_set, {
+          priority: isTicketPriority(raw) ? labels.priority[raw] : raw,
+        });
+        detail = "";
+      }
+    } else if (field === "assignee") {
+      const raw =
+        readString(values.assignee) ??
+        readString(meta.to) ??
+        readString(activity.detail);
+      if (raw !== undefined) {
+        text =
+          raw && raw !== "未分配" && raw !== "待分配"
+            ? t(($) => $.activity.assigned_to, { name: raw })
+            : t(($) => $.activity.removed_assignee);
+        detail = "";
+      }
+    } else if (field === "type") {
+      const raw =
+        readString(values.type) ??
+        readString(meta.to) ??
+        readString(activity.detail);
+      if (raw) {
+        text = t(($) => $.activity.type_set, {
+          type: labels.type[raw as keyof typeof labels.type] ?? raw,
+        });
+        detail = "";
+      }
+    }
+  }
 
   let lead: ReactNode;
   if (activity.action === "status_changed" && isTicketStatus(statusTo)) {
     lead = <TicketStatusIcon status={statusTo} className="size-4" />;
-  } else if (
-    activity.action === "field_changed" &&
-    (fields.includes("due_date") || /^\d{4}-\d{2}-\d{2}$/.test(activity.detail ?? ""))
-  ) {
+  } else if (leadKind === "due_date") {
     lead = <CalendarDays className="size-4 text-muted-foreground" />;
-  } else if (activity.action === "field_changed" && fields.includes("priority")) {
-    lead = <PriorityIcon priority={ticketPriority} className="size-4" />;
+  } else if (leadKind === "priority") {
+    lead = (
+      <PriorityIcon priority={priorityTarget ?? ticketPriority} className="size-4" />
+    );
   } else if (activity.action === "issue_done") {
     lead = <IssueStatusIcon status="done" className="size-4" />;
   } else {
@@ -133,7 +251,7 @@ export function TicketActivityRow({
             {activity.actor}
           </span>
           <span className="truncate">
-            {activityText}
+            {text}
             {detail && (
               <>
                 {" "}
@@ -155,6 +273,77 @@ export function TicketActivityRow({
           </Tooltip>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Activity-filter row for a comment, mirroring Issues' CommentActivityRow. */
+export function TicketCommentActivityRow({
+  message,
+  onJump,
+}: {
+  message: TicketMessage;
+  onJump: (messageId: string) => void;
+}) {
+  const { t } = useT("tickets");
+  const locale = useLocale();
+  const timeAgo = useTimeAgo();
+  const isReply = Boolean(message.parentId);
+  const preview = commentActivityPreview(message.body);
+  const summaryText = preview
+    ? isReply
+      ? t(($) => $.activity.replied_preview, { preview })
+      : t(($) => $.activity.commented_preview, { preview })
+    : isReply
+      ? t(($) => $.activity.replied)
+      : t(($) => $.activity.commented);
+  const normalizedAt = normalizeTicketTime(message.at);
+
+  return (
+    <button
+      type="button"
+      data-activity-comment-id={message.id}
+      onClick={() => onJump(message.id)}
+      className="group relative -mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center rounded-md px-2 py-0.5 text-left text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <div className="relative z-10 mr-2 flex h-4 w-4 shrink-0 items-center justify-center rounded-xs bg-background transition-colors group-hover:bg-surface-hover">
+        <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      </div>
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        <span className="shrink-0 font-medium text-foreground">
+          {message.authorName}
+        </span>
+        <span className="min-w-0 truncate">{summaryText}</span>
+        <span
+          className="ml-auto shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground"
+          title={new Date(normalizedAt).toLocaleString(locale)}
+        >
+          {timeAgo(normalizedAt)}
+        </span>
+      </div>
+    </button>
+  );
+}
+
+/** Continuous spine wrapper for Activity-filter rows. */
+export function TicketActivityStreamRow({
+  first,
+  last,
+  children,
+}: {
+  first: boolean;
+  last: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={cn(
+        "relative flex flex-col before:pointer-events-none before:absolute before:left-[7.5px] before:w-px before:bg-surface-border",
+        first ? "before:top-2.5" : "before:top-0",
+        last ? "before:bottom-2.5" : "pb-2.5 before:bottom-0",
+      )}
+    >
+      {children}
     </div>
   );
 }

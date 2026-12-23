@@ -298,6 +298,18 @@ function mapTicket(
     issues.push(requirement.linkedIssues[0]!);
   }
   const assigneeName = dto.assignee_name || memberName(membersById, dto.assignee_member_id) || "未分配";
+  const subscriberDtos = detail.subscribers ?? dto.subscribers ?? [];
+  const subscribers = subscriberDtos.map((subscriber) => ({
+    id: subscriber.member_id,
+    name: subscriber.name,
+    email: subscriber.email || undefined,
+    avatarUrl: subscriber.avatar_url || undefined,
+  }));
+  const subscribed =
+    detail.is_subscribed ??
+    (currentMemberId
+      ? subscribers.some((subscriber) => subscriber.id === currentMemberId)
+      : false);
   const ticket: Ticket = {
     id: dto.id,
     projectId: primaryProjectId,
@@ -327,6 +339,8 @@ function mapTicket(
     activities: (timeline?.activities ?? []).map(mapActivity),
     messages: (timeline?.messages ?? []).map(mapMessage),
     attachments: [],
+    subscribers,
+    subscribed,
   };
   return { ticket, requirements, issues };
 }
@@ -589,6 +603,11 @@ export function registerTicketSyncHandlers(): void {
     onRemoveRequirement(_ticket, requirement) {
       if (!isUUID(requirement.id)) return;
       void ticketApi.deleteTask(requirement.id).catch(ignoreError("delete task"));
+    },
+    onSetSubscription(ticket, subscribed) {
+      void ticketApi
+        .setSubscription(syncTicketRef(ticket), subscribed)
+        .catch(ignoreError("set ticket subscription"));
     },
     onAddMessage(ticket, message) {
       if (!isUUID(ticket.id)) return;

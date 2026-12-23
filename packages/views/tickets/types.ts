@@ -172,7 +172,15 @@ export interface TicketMessage {
   pinned?: boolean;
   resolved?: boolean;
   editedAt?: string;
+  deletedAt?: string;
   reactions?: TicketMessageReaction[];
+}
+
+export interface TicketSubscriber {
+  id: string;
+  name: string;
+  email?: string;
+  avatarUrl?: string;
 }
 
 export interface Ticket {
@@ -205,6 +213,8 @@ export interface Ticket {
   activities: TicketActivity[];
   messages: TicketMessage[];
   attachments: TicketAttachment[];
+  subscribers?: TicketSubscriber[];
+  subscribed?: boolean;
 }
 
 export interface PlanItem {
