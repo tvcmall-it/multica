@@ -412,9 +412,10 @@ describe("ticket create dialog", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText("Expected outcome")).not.toBeInTheDocument();
     await waitFor(() => {
-      expect(
-        screen.getByRole("textbox", { name: "Description" }).textContent,
-      ).toContain("Background & pain points");
+      const text = screen.getByRole("textbox", { name: "Description" }).textContent ?? "";
+      expect(text).toContain("Background & pain points");
+      expect(text).toContain("Expected outcome");
+      expect(text).not.toContain("What is the current process");
     });
   });
 });
