@@ -136,6 +136,17 @@ Keep these changes separate while resolving conflicts:
 - add a new forward migration for schema changes
 - do not mix broad formatting changes with feature or synchronization changes
 
+## Fork language policy
+
+For downstream-owned changes, write code comments and commit messages in
+Chinese. Keep identifiers, commands, API fields, and machine-readable values in
+their required original form.
+
+This policy applies to commits created on `tvc/main` and its feature branches.
+Do not rewrite comments or historical commit messages that come from
+`upstream/main`. Upstream synchronization commits should use Chinese messages
+when they are created in the downstream fork.
+
 ## Versioning and releases
 
 Keep upstream tags as upstream references. Use a downstream prefix for product
