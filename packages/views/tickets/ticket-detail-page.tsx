@@ -93,6 +93,7 @@ import {
 import { TicketActionsMenu } from "./components/ticket-actions-menu";
 import { TicketPinnedComments } from "./components/ticket-pinned-comments";
 import { TicketSubscriptionControl } from "./components/ticket-subscription-control";
+import { TicketDiscussionThread } from "./components/ticket-discussion-thread";
 import { uploadTicketEditorFile } from "./components/ticket-editor-upload";
 import { DateOnlyPicker } from "./components/date-only-picker";
 import { SearchablePicker } from "./components/searchable-picker";
@@ -1247,6 +1248,11 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                     </div>
                   )}
                 </section>
+
+                <TicketDiscussionThread
+                  ticketId={ticket.id}
+                  ticketRef={ticket.ticketNumber || ticket.id}
+                />
                 <div aria-hidden="true" className="grow" />
                 <div
                   className={cn(

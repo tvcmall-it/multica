@@ -775,7 +775,11 @@ export function watchTicketEvents(onChange: () => void): () => void {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => onChange(), 250);
   };
-  const unsubscribe = subscribeTicketEvents({ onEvent: schedule });
+  const unsubscribe = subscribeTicketEvents({
+    onEvent: (event) => {
+      if (event.event !== "ticket_discussion:updated") schedule();
+    },
+  });
   return () => {
     if (timer) clearTimeout(timer);
     unsubscribe();

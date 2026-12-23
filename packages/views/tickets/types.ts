@@ -201,6 +201,32 @@ export interface TicketAgentSettingAgent {
   description?: string;
 }
 
+export interface TicketDiscussionMessage {
+  id: string;
+  ticketId: string;
+  authorType: "member" | "agent" | "system";
+  authorMemberId?: string;
+  authorAgentId?: string;
+  authorName: string;
+  body: string;
+  status: "complete" | "pending" | "failed";
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TicketDiscussionAgent {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface TicketDiscussionState {
+  items: TicketDiscussionMessage[];
+  agents: TicketDiscussionAgent[];
+  configured: boolean;
+}
+
 export interface TicketAgentSettings {
   workspaceId: string;
   workspaceName?: string;

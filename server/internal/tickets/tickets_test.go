@@ -137,6 +137,9 @@ func cleanupTicketMember(t *testing.T, memberID string) {
 		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_version_ticket WHERE ticket_id=$1::uuid`, id)
 		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_plan_item WHERE ticket_id=$1::uuid`, id)
 		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_subscriber WHERE ticket_id=$1::uuid`, id)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_discussion_message WHERE ticket_id=$1::uuid`, id)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_agent_run WHERE ticket_id=$1::uuid`, id)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_agent_session WHERE ticket_id=$1::uuid`, id)
 	}
 	_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket WHERE created_by_member_id = $1::uuid OR reporter_member_id = $1::uuid`, memberID)
 	_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_subscriber WHERE member_id = $1::uuid`, memberID)
@@ -483,9 +486,39 @@ func TestTicketSubscriptionStateAndToggle(t *testing.T) {
 	}
 }
 
+func isolateTicketAgentSettings(t *testing.T, env *testEnv) {
+	t.Helper()
+	ctx := context.Background()
+	prev, err := env.svc.store.GetTicketSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, key := range []string{SettingAgentWorkspaceID, SettingAgentAllowlist, SettingAgentActorUserID} {
+			if raw, ok := prev[key]; ok {
+				var value any
+				_ = json.Unmarshal(raw, &value)
+				_ = env.svc.store.UpsertTicketSetting(ctx, key, value, "")
+			} else {
+				_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_setting WHERE key = $1`, key)
+			}
+		}
+	})
+	if err := env.svc.store.UpsertTicketSetting(ctx, SettingAgentWorkspaceID, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svc.store.UpsertTicketSetting(ctx, SettingAgentAllowlist, []string{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svc.store.UpsertTicketSetting(ctx, SettingAgentActorUserID, "", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAgentSettingsConfigPersistence(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
+	isolateTicketAgentSettings(t, env)
 
 	initial, err := env.svc.GetAgentSettings(ctx, env.owner)
 	if err != nil {
@@ -541,6 +574,99 @@ func TestAgentSettingsConfigPersistence(t *testing.T) {
 	cleared, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{})
 	if err != nil || cleared.WorkspaceID != "" || cleared.ActorUserID != "" || len(cleared.Allowlist) != 0 {
 		t.Fatalf("clear settings: %+v err=%v", cleared, err)
+	}
+}
+
+func TestTicketDiscussionThread(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	isolateTicketAgentSettings(t, env)
+	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{Title: "Discuss ticket", Type: "feature", Priority: "p2", Source: "business"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := env.svc.PostDiscussionMessage(ctx, env.owner, ticket.ID, DiscussionPostInput{Body: "first note"})
+	if err != nil || len(state.Items) != 1 || state.Items[0].Body != "first note" || state.Items[0].AuthorType != "member" {
+		t.Fatalf("post discussion message: %+v err=%v", state, err)
+	}
+	state, err = env.svc.PostDiscussionMessage(ctx, env.owner, ticket.ID, DiscussionPostInput{Body: "second note", AgentID: uuid.NewString()})
+	if err == nil {
+		t.Fatal("expected agent trigger without workspace configuration to fail")
+	}
+	state, err = env.svc.GetDiscussion(ctx, env.owner, ticket.ID)
+	if err != nil || state.Configured || len(state.Items) != 1 {
+		t.Fatalf("get discussion: %+v err=%v", state, err)
+	}
+	if _, err := env.svc.PostDiscussionMessage(ctx, env.owner, ticket.ID, DiscussionPostInput{Body: "   "}); err == nil {
+		t.Fatal("expected empty discussion message to be rejected")
+	}
+	agentID := env.fx.Agent(t, "需求澄清专家", "")
+	t.Cleanup(func() { _, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1::uuid`, agentID) })
+	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
+		WorkspaceID: env.workspaceID,
+		ActorUserID: env.userID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.PostDiscussionMessage(ctx, env.owner, ticket.ID, DiscussionPostInput{Body: "ask agent", AgentID: agentID}); err == nil {
+		t.Fatal("expected agent without runtime to be rejected")
+	}
+	state, err = env.svc.GetDiscussion(ctx, env.owner, ticket.ID)
+	if err != nil || len(state.Agents) != 1 || state.Agents[0].ID != agentID {
+		t.Fatalf("discussion agents: %+v err=%v", state, err)
+	}
+}
+
+func TestTicketDiscussionAgentChatEnqueueAndReply(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	isolateTicketAgentSettings(t, env)
+	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{Title: "Agent chat ticket", Type: "feature", Priority: "p2", Source: "business"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeID := env.fx.Runtime(t, "ticket-test-runtime")
+	agentID := env.fx.Agent(t, "需求澄清专家", runtimeID)
+	t.Cleanup(func() { _, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1::uuid`, agentID) })
+	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
+		WorkspaceID: env.workspaceID,
+		ActorUserID: env.userID,
+		Allowlist:   []string{agentID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	env.svc.taskSvc = service.NewTaskService(env.svc.queries, testPool, nil, events.New())
+
+	state, err := env.svc.PostDiscussionMessage(ctx, env.owner, ticket.ID, DiscussionPostInput{Body: "请帮我澄清这个需求", AgentID: agentID})
+	if err != nil {
+		t.Fatalf("post agent discussion: %v", err)
+	}
+	if len(state.Items) != 2 || state.Items[0].Status != "complete" || state.Items[1].Status != "pending" || state.Items[1].AuthorType != "agent" {
+		t.Fatalf("unexpected discussion after trigger: %+v", state.Items)
+	}
+	run, err := env.svc.store.ListPendingTicketAgentRuns(ctx, ticket.ID)
+	if err != nil || len(run) != 1 || run[0].ChatTaskID == "" {
+		t.Fatalf("agent run not created: %+v err=%v", run, err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1::uuid`, run[0].ChatTaskID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1::uuid`, run[0].ChatSessionID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1::uuid`, run[0].ChatSessionID)
+	})
+	// Simulate daemon completion: terminal task row + assistant chat message.
+	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1::uuid`, run[0].ChatTaskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO chat_message (chat_session_id, role, content, task_id) VALUES ($1::uuid, 'assistant', $2, $3::uuid)`,
+		run[0].ChatSessionID, "请补充目标用户和验收标准。", run[0].ChatTaskID); err != nil {
+		t.Fatal(err)
+	}
+	state, err = env.svc.GetDiscussion(ctx, env.owner, ticket.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Items) != 2 || state.Items[1].Status != "complete" || state.Items[1].Body != "请补充目标用户和验收标准。" {
+		t.Fatalf("agent reply not reconciled: %+v", state.Items)
 	}
 }
 

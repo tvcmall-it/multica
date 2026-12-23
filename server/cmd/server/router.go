@@ -2048,7 +2048,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/me", h.GetMe)
 		// Ticket module: self-contained backend mounted inside the authenticated
 		// user-scoped group, outside workspace-scoped routes (ticket data is global).
-		ticketsHandler := tickets.NewHandler(tickets.Deps{Pool: pool, IssueService: h.IssueService})
+		ticketsHandler := tickets.NewHandler(tickets.Deps{Pool: pool, IssueService: h.IssueService, TaskService: h.TaskService})
 		tickets.RegisterRoutes(r, ticketsHandler)
 		tickets.RegisterEventListeners(h.Bus, ticketsHandler)
 		// A task token authenticates as its runtime owner whoever triggered

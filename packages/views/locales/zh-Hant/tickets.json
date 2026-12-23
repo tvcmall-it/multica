@@ -572,6 +572,25 @@
     "options_failed": "載入工作區選項失敗"
   },
 
+  "discussion": {
+    "title": "討論",
+    "description": "對工單有疑問或異議時，可以在這裡一起討論，也可以邀請智慧體參與。",
+    "empty": "還沒有討論，發一則訊息開始吧。",
+    "loading": "正在載入討論...",
+    "placeholder": "輸入討論內容...",
+    "send": "傳送",
+    "sending": "傳送中...",
+    "agent_label": "邀請智慧體",
+    "agent_none": "僅傳送討論",
+    "agent_hint": "選中的智慧體會在討論中回覆",
+    "agent_not_configured": "管理員尚未在工單設定中設定智慧體工作區",
+    "agent_badge": "智慧體",
+    "pending": "正在思考...",
+    "failed": "回覆失敗",
+    "send_failed": "傳送討論訊息失敗",
+    "load_failed": "載入討論失敗"
+  },
+
   "support_home": {
     "badge": "Customer request portal",
     "title": "Have a request or a problem? Tell us.",

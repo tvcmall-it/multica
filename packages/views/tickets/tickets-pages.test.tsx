@@ -477,6 +477,89 @@ describe("ticket create dialog", () => {
 });
 
 
+describe("ticket discussion thread", () => {
+  it("loads discussion messages and can invite an agent", async () => {
+    const getSpy = vi.spyOn(ticketApi, "getDiscussion").mockResolvedValue({
+      items: [
+        {
+          id: "dm-1",
+          ticket_id: "TKT-101",
+          author_type: "member",
+          author_name: "林可",
+          body: "这里有个疑问",
+          status: "complete",
+          created_at: "2026-12-23T10:00:00Z",
+          updated_at: "2026-12-23T10:00:00Z",
+        },
+      ],
+      agents: [{ id: "agent-1", name: "需求澄清专家" }],
+      configured: true,
+    });
+    const postSpy = vi.spyOn(ticketApi, "postDiscussionMessage").mockResolvedValue({
+      items: [
+        {
+          id: "dm-1",
+          ticket_id: "TKT-101",
+          author_type: "member",
+          author_name: "林可",
+          body: "这里有个疑问",
+          status: "complete",
+          created_at: "2026-12-23T10:00:00Z",
+          updated_at: "2026-12-23T10:00:00Z",
+        },
+        {
+          id: "dm-2",
+          ticket_id: "TKT-101",
+          author_type: "member",
+          author_name: "林可",
+          body: "帮我澄清",
+          status: "complete",
+          created_at: "2026-12-23T10:01:00Z",
+          updated_at: "2026-12-23T10:01:00Z",
+        },
+        {
+          id: "dm-3",
+          ticket_id: "TKT-101",
+          author_type: "agent",
+          author_agent_id: "agent-1",
+          author_name: "需求澄清专家",
+          body: "",
+          status: "pending",
+          created_at: "2026-12-23T10:01:00Z",
+          updated_at: "2026-12-23T10:01:00Z",
+        },
+      ],
+      agents: [{ id: "agent-1", name: "需求澄清专家" }],
+      configured: true,
+    });
+    try {
+      renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
+      await waitFor(() => {
+        expect(screen.getByText("这里有个疑问")).toBeInTheDocument();
+      });
+      fireEvent.change(
+        screen.getByRole("combobox", { name: "Invite agent" }),
+        { target: { value: "agent-1" } },
+      );
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Write a discussion message..." }),
+        { target: { value: "帮我澄清" } },
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith("TKT-101", {
+          body: "帮我澄清",
+          agent_id: "agent-1",
+        });
+      });
+      expect(screen.getByText("Thinking...")).toBeInTheDocument();
+    } finally {
+      getSpy.mockRestore();
+      postSpy.mockRestore();
+    }
+  });
+});
+
 describe("ticket settings page", () => {
   it("loads agent workspace settings and saves the allowlist", async () => {
     const dto = {

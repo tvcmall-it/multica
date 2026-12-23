@@ -99,6 +99,32 @@ export interface TicketTaskDTO {
   linked_at: string;
 }
 
+export interface DiscussionMessageDTO {
+  id: string;
+  ticket_id: string;
+  author_type: string;
+  author_member_id?: string;
+  author_agent_id?: string;
+  author_name: string;
+  body: string;
+  status: string;
+  error?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DiscussionAgentDTO {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface DiscussionStateDTO {
+  items: DiscussionMessageDTO[];
+  agents: DiscussionAgentDTO[];
+  configured: boolean;
+}
+
 export interface AgentSettingWorkspaceDTO {
   id: string;
   name: string;
@@ -335,6 +361,14 @@ export const ticketApi = {
     jsonRequest<TicketDTO>("POST", `/tickets/${encodeURIComponent(ref)}/transitions`, body),
   getTimeline: (ref: string, kind?: "all" | "comments" | "activity") =>
     request<{ messages: TicketMessageDTO[]; activities: TicketActivityDTO[] }>(withQuery(`/tickets/${encodeURIComponent(ref)}/timeline`, { kind })),
+  getDiscussion: (ref: string) =>
+    request<DiscussionStateDTO>(`/tickets/${encodeURIComponent(ref)}/discussion`),
+  postDiscussionMessage: (ref: string, body: { body: string; agent_id?: string }) =>
+    jsonRequest<DiscussionStateDTO>(
+      "POST",
+      `/tickets/${encodeURIComponent(ref)}/discussion/messages`,
+      body,
+    ),
   getAgentSettings: () => request<AgentSettingsDTO>("/settings/agent"),
   updateAgentSettings: (body: {
     workspace_id: string;
@@ -396,7 +430,8 @@ export const ticketApi = {
 
 export type TicketStreamEvent =
   | { event: "ticket_task:updated"; data: { ticket_id: string; task_id: string; issue_id: string; changed: string[]; activity_created: boolean; task: TicketTaskDTO } }
-  | { event: "ticket_task:issue_deleted"; data: { ticket_id: string; task_id: string; issue_id: string; workspace_id: string } };
+  | { event: "ticket_task:issue_deleted"; data: { ticket_id: string; task_id: string; issue_id: string; workspace_id: string } }
+  | { event: "ticket_discussion:updated"; data: { ticket_id: string; emitted_at?: string } };
 
 /** Subscribe to the ticket SSE stream. Cookie session auth is used by EventSource. */
 export function subscribeTicketEvents(
@@ -422,9 +457,17 @@ export function subscribeTicketEvents(
       // Ignore malformed frames.
     }
   };
+  const onDiscussionUpdated = (e: MessageEvent) => {
+    try {
+      handlers.onEvent?.({ event: "ticket_discussion:updated", data: JSON.parse(e.data) });
+    } catch {
+      // Ignore malformed frames.
+    }
+  };
   source.addEventListener("connected", () => handlers.onConnected?.());
   source.addEventListener("ticket_task:updated", onUpdated as EventListener);
   source.addEventListener("ticket_task:issue_deleted", onDeleted as EventListener);
+  source.addEventListener("ticket_discussion:updated", onDiscussionUpdated as EventListener);
   source.onerror = () => handlers.onError?.();
   return () => source.close();
 }

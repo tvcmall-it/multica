@@ -13,18 +13,21 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/service"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 type Service struct {
 	pool     *pgxpool.Pool
 	store    *Store
+	queries  *db.Queries
 	now      func() time.Time
 	issueSvc *service.IssueService
+	taskSvc  *service.TaskService
 	hub      *sseHub
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, store: NewStore(pool), now: time.Now}
+	return &Service{pool: pool, store: NewStore(pool), queries: db.New(pool), now: time.Now}
 }
 
 func (s *Service) withTx(ctx context.Context, fn func(st *Store) error) error {

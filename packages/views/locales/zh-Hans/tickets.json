@@ -572,6 +572,25 @@
     "options_failed": "加载工作区选项失败"
   },
 
+  "discussion": {
+    "title": "讨论",
+    "description": "对工单有疑问或异议时，可以在这里一起讨论，也可以邀请智能体参与。",
+    "empty": "还没有讨论，发一条消息开始吧。",
+    "loading": "正在加载讨论...",
+    "placeholder": "输入讨论内容...",
+    "send": "发送",
+    "sending": "发送中...",
+    "agent_label": "邀请智能体",
+    "agent_none": "仅发送讨论",
+    "agent_hint": "选中的智能体会在讨论中回复",
+    "agent_not_configured": "管理员尚未在工单设置中配置智能体工作区",
+    "agent_badge": "智能体",
+    "pending": "正在思考...",
+    "failed": "回复失败",
+    "send_failed": "发送讨论消息失败",
+    "load_failed": "加载讨论失败"
+  },
+
   "support_home": {
     "badge": "客户需求门户",
     "title": "有需求或遇到问题？告诉我们",

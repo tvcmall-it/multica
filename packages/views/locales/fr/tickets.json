@@ -574,6 +574,25 @@
     "options_failed": "Failed to load workspace options"
   },
 
+  "discussion": {
+    "title": "Discussion",
+    "description": "Discuss questions or disagreements about this ticket, optionally inviting an agent.",
+    "empty": "No discussion yet. Start with a message.",
+    "loading": "Loading discussion...",
+    "placeholder": "Write a discussion message...",
+    "send": "Send",
+    "sending": "Sending...",
+    "agent_label": "Invite agent",
+    "agent_none": "Discussion only",
+    "agent_hint": "Selected agent will reply in this thread",
+    "agent_not_configured": "Agent workspace is not configured in ticket settings",
+    "agent_badge": "Agent",
+    "pending": "Thinking...",
+    "failed": "Reply failed",
+    "send_failed": "Failed to send discussion message",
+    "load_failed": "Failed to load discussion"
+  },
+
   "support_home": {
     "badge": "Customer request portal",
     "title": "Have a request or a problem? Tell us.",

@@ -21,6 +21,7 @@ import (
 type Deps struct {
 	Pool         *pgxpool.Pool
 	IssueService *service.IssueService
+	TaskService  *service.TaskService
 	Now          func() time.Time
 }
 
@@ -38,6 +39,7 @@ func NewHandler(deps Deps) *Handler {
 		syncQueue: make(chan syncEvent, ticketSyncQueueSize),
 	}
 	h.svc.issueSvc = deps.IssueService
+	h.svc.taskSvc = deps.TaskService
 	h.svc.hub = h.hub
 	if deps.Now != nil {
 		h.svc.now = deps.Now
@@ -101,6 +103,8 @@ func RegisterRoutes(r chi.Router, h *Handler) {
 		r.Patch("/tickets/{ref}", h.handleUpdateTicket)
 		r.Post("/tickets/{ref}/transitions", h.handleTransitionTicket)
 		r.Get("/tickets/{ref}/timeline", h.handleTimeline)
+		r.Get("/tickets/{ref}/discussion", h.handleGetDiscussion)
+		r.Post("/tickets/{ref}/discussion/messages", h.handlePostDiscussionMessage)
 		r.Put("/tickets/{ref}/subscription", h.handleSetSubscription)
 		r.Post("/tickets/{ref}/messages", h.handleCreateMessage)
 		r.Patch("/messages/{id}", h.handleUpdateMessage)
@@ -461,6 +465,29 @@ func (h *Handler) handleTimeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": messages, "activities": activities})
+}
+
+func (h *Handler) handleGetDiscussion(w http.ResponseWriter, r *http.Request) {
+	state, err := h.svc.GetDiscussion(r.Context(), principalFrom(r.Context()), chi.URLParam(r, "ref"))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (h *Handler) handlePostDiscussionMessage(w http.ResponseWriter, r *http.Request) {
+	var in DiscussionPostInput
+	if err := decodeBody(r, &in); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	state, err := h.svc.PostDiscussionMessage(r.Context(), principalFrom(r.Context()), chi.URLParam(r, "ref"), in)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, state)
 }
 
 func (h *Handler) handleSetSubscription(w http.ResponseWriter, r *http.Request) {
