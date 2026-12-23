@@ -735,7 +735,7 @@ var ticketTransitions = map[TicketStatus]map[TicketStatus]TransitionRule{
 | Q-01 | `ticket_member` / `ticket_department` 如何初始化？ | 权限、bootstrap、部署流程 | **暂缓**：后续接入钉钉通讯录同步初始化部门/成员；同步前可用 env/CLI 指定初始 owner；`ticket_member` 仍仅为 Multica `user` 的工单扩展表，不映射/同步 Multica workspace 成员 |
 | Q-02 | 工单与项目解耦后：规划/版本如何选择工单？项目是否对应一个新的 `ticket_project` 表，还是复用上游 `project`？`ticket_project.workspace_slug` 如何维护？ | 规划/版本候选规则、任务项目校验、Issue Bridge | 用 `ticket_project` 显式绑定 workspace；规划/版本候选按"工单存在该项目任务"校验，或允许手动加入并提示 |
 | Q-03 | 工单模块全局数据权限是否符合安全要求？是否需要按 Multica 工作空间隔离？ | Auth、表设计、API | 按当前 Overlay 设计保持全局 + ticket 自身权限；若需要隔离，为所有 `ticket_*` 加 `workspace_id` 并挂 workspace middleware |
-| Q-04 | 新建 Issue 使用 `origin_type='ticket_task'` 会触发核心 `classifyOrigin` 的未知类型 warning；是否接受，或允许在核心加一个 1 行 case 做 analytics 归类？ | 核心文件改动 vs 日志噪声 | 优先不改核心，接受 warning；后续如做 analytics 再评估极小补丁 |
+| Q-04 | 新建 Issue 的 `origin_type` 选择（核心 `issue_origin_type_check` 不接受 `ticket_task`） | 核心文件改动 vs 幂等反查 | 不改核心约束：使用允许的 `origin_type=agent_create` + 命名空间 UUID `origin_id`（`ticket_task` 语义由 `tk.ticket_idempotency` 承载），通过 `(workspace_id, origin_type, origin_id)` 幂等反查，见 `internal/tickets/bridge.go` |
 | Q-05 | 版本发布 `succeeded` 是否自动将工单推到 `launched`？`actual_launched_at` 取发布日还是需要人工确认？ | 发布流程、状态机 | 需产品确认；若自动，同一事务/流程内调用状态机并记录来源 |
 | Q-06 | 任务与外部 Issue 的对应关系？删除任务是否仅删除 `ticket_task`？cancelled Issue 是否计入进度分母？ | 表结构唯一约束、删除行为、进度口径 | 当前 `ticket_task` 一条任务对应一个外部 Issue，且同一 workspace 的 Issue 全局唯一对应一条任务；删除任务仅删本地记录，取消 Issue 作为显式动作 |
 | Q-07 | 附件是否复用现有 `attachment` 表（属于 workspace）还是 ticket 独立存储？外部 `/support` 附件如何隔离？ | 上传接口、存储配额、权限 | 优先复用现有 storage 适配器并保存外部 attachment 引用；确认是否允许用户在 ticket 全局上传 |

@@ -1,0 +1,1 @@
+ALTER TABLE tk.ticket DROP CONSTRAINT IF EXISTS ticket_pkey;

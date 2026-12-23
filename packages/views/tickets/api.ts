@@ -1,0 +1,352 @@
+import { api } from "@multica/core/api";
+
+// Typed client for the self-contained ticket backend under /api/tickets/v1.
+// All DTO field names stay snake_case at the network boundary; React pages map
+// them into the camelCase view models in ./types.ts.
+
+function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return api.request(`/api/tickets/v1${path}`, init) as Promise<T>;
+}
+
+function jsonRequest<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
+  return request<T>(path, {
+    method,
+    headers: { "Content-Type": "application/json", ...(headers ?? {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+function withQuery(path: string, query: Record<string, string | number | undefined | null>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
+  }
+  const qs = params.toString();
+  return qs ? `${path}?${qs}` : path;
+}
+
+export interface TicketMemberDTO {
+  id: string;
+  user_id: string;
+  name: string;
+  email: string;
+  avatar_url?: string;
+  role: string;
+  department_id?: string;
+  department_name?: string;
+  manager_member_id?: string;
+  status: string;
+  project_ids: string[];
+  joined_at: string;
+  revision: number;
+}
+
+export interface DepartmentDTO {
+  id: string;
+  name: string;
+  parent_id?: string;
+  manager_member_id?: string;
+  sort_order: number;
+  status: string;
+  revision: number;
+}
+
+export interface ProjectDTO {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  status: string;
+  owner_member_id: string;
+  workspace_id: string;
+  workspace_slug: string;
+  workspace_name: string;
+  external_project_id?: string;
+  ticket_count?: number;
+  revision: number;
+}
+
+export interface TicketTaskDTO {
+  id: string;
+  ticket_id: string;
+  ticket_project_id: string;
+  workspace_id: string;
+  workspace_slug: string;
+  workspace_name: string;
+  issue_id: string;
+  issue_identifier: string;
+  project_id?: string;
+  title: string;
+  description: string;
+  status: string;
+  status_category?: string;
+  status_name: string;
+  priority: string;
+  assignee_type?: string;
+  assignee_id?: string;
+  assignee_name: string;
+  due_date?: string;
+  sync_status: string;
+  last_synced_at?: string;
+  linked_at: string;
+}
+
+export interface TicketDTO {
+  id: string;
+  ticket_number: string;
+  title: string;
+  description: string;
+  type: string;
+  priority: string;
+  status: string;
+  source: string;
+  business_impact: string;
+  expected_outcome: string;
+  is_core: boolean;
+  acceptance_feedback: string;
+  actual_launched_at?: string;
+  assignee_type: string;
+  assignee_member_id?: string;
+  assignee_name: string;
+  reporter_member_id?: string;
+  reporter_name: string;
+  reporter_email?: string;
+  due_date?: string;
+  estimated_points: number;
+  related_ticket_id?: string;
+  created_by_member_id: string;
+  updated_by_member_id: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  project_ids: string[];
+  available_transitions: string[];
+  tasks?: TicketTaskDTO[];
+}
+
+export interface TicketMessageDTO {
+  id: string;
+  ticket_id: string;
+  parent_id?: string;
+  author_type: string;
+  author_member_id?: string;
+  author_name: string;
+  body: string;
+  pinned: boolean;
+  resolved: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TicketActivityDTO {
+  id: string;
+  ticket_id: string;
+  actor_type: string;
+  actor_member_id?: string;
+  actor_name: string;
+  action: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface PlanDTO {
+  id: string;
+  project_id: string;
+  name: string;
+  plan_type: string;
+  start_date: string;
+  end_date: string;
+  objective: string;
+  status: string;
+  owner_member_id: string;
+  revision: number;
+}
+
+export interface VersionDTO {
+  id: string;
+  project_id: string;
+  version_number: string;
+  name: string;
+  description: string;
+  start_date: string;
+  target_date: string;
+  released_at?: string;
+  status: string;
+  owner_member_id: string;
+  release_notes: string;
+  revision: number;
+}
+
+export interface ReleaseDTO {
+  id: string;
+  project_id: string;
+  version_id: string;
+  release_number: string;
+  environment: string;
+  status: string;
+  release_notes: string;
+  deployment_url: string;
+  result_summary: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TicketDashboardDTO {
+  total_tickets: number;
+  by_status: Record<string, number>;
+  by_priority: Record<string, number>;
+  overdue: number;
+  active_plans: number;
+  active_versions: number;
+}
+
+export interface TicketPermissionMatrixDTO {
+  project_id: string;
+  roles: string[];
+  permissions: string[];
+  matrix: Record<string, Record<string, boolean>>;
+}
+
+export interface TicketMeDTO {
+  member: TicketMemberDTO;
+  data_scope: string;
+  permissions: Record<string, boolean>;
+}
+
+export interface CreateTicketPayload {
+  title: string;
+  description?: string;
+  type?: string;
+  priority?: string;
+  source?: string;
+  business_impact?: string;
+  expected_outcome?: string;
+  is_core?: boolean;
+  assignee_type?: string;
+  assignee_member_id?: string;
+  due_date?: string;
+  estimated_points?: number;
+  related_ticket_id?: string;
+}
+
+export interface AddTaskFromNewIssuePayload {
+  project_id: string;
+  title: string;
+  description?: string;
+  priority?: string;
+  assignee_type?: string;
+  assignee_id?: string;
+  due_date?: string;
+}
+
+function listItems<T>(path: string, query: Record<string, string | number | undefined | null> = {}): Promise<T[]> {
+  return request<{ items: T[] }>(withQuery(path, query)).then((r) => r.items ?? []);
+}
+
+export const ticketApi = {
+  me: () => request<TicketMeDTO>("/me"),
+
+  listDepartments: () => listItems<DepartmentDTO>("/departments"),
+  createDepartment: (body: Partial<DepartmentDTO>) => jsonRequest<DepartmentDTO>("POST", "/departments", body),
+  updateDepartment: (id: string, body: Partial<DepartmentDTO>) => jsonRequest<DepartmentDTO>("PATCH", `/departments/${encodeURIComponent(id)}`, body),
+  deleteDepartment: (id: string) => request<void>(`/departments/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  listMembers: () => listItems<TicketMemberDTO>("/members"),
+  createMember: (body: { email?: string; user_id?: string; role: string; department_id?: string; manager_member_id?: string; project_ids?: string[] }) =>
+    jsonRequest<TicketMemberDTO>("POST", "/members", body),
+  updateMember: (id: string, body: Record<string, unknown>) =>
+    jsonRequest<TicketMemberDTO>("PATCH", `/members/${encodeURIComponent(id)}`, body),
+  deleteMember: (id: string) => request<void>(`/members/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  getPermissions: (projectId?: string) => request<TicketPermissionMatrixDTO>(withQuery("/permissions/matrix", { project_id: projectId })),
+  setPermissions: (body: { project_id?: string; role?: string; permission?: string; enabled?: boolean; updates?: Array<Record<string, unknown>> }) =>
+    jsonRequest<{ matrix: Record<string, Record<string, boolean>> }>("PUT", "/permissions/matrix", body),
+  resetPermissions: (projectId?: string) =>
+    jsonRequest<{ matrix: Record<string, Record<string, boolean>> }>("POST", withQuery("/permissions/reset", { project_id: projectId }), {}),
+
+  listProjects: () => listItems<ProjectDTO>("/projects"),
+  createProject: (body: { key: string; name: string; description?: string; workspace_slug: string; external_project_id?: string; owner_member_id?: string }) =>
+    jsonRequest<ProjectDTO>("POST", "/projects", body),
+  updateProject: (id: string, body: Record<string, unknown>) =>
+    jsonRequest<ProjectDTO>("PATCH", `/projects/${encodeURIComponent(id)}`, body),
+
+  listTickets: (query: { status?: string; priority?: string; source?: string; project_id?: string; q?: string; scope?: string; sort?: string; dir?: string; limit?: number; offset?: number } = {}) =>
+    request<{ items: TicketDTO[]; total: number; next_cursor: string }>(withQuery("/tickets", query)),
+  createTicket: (body: CreateTicketPayload, idempotencyKey?: string) =>
+    jsonRequest<TicketDTO>("POST", "/tickets", body, idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined),
+  getTicket: (ref: string) => request<TicketDTO>(`/tickets/${encodeURIComponent(ref)}`),
+  updateTicket: (ref: string, body: Record<string, unknown>) =>
+    jsonRequest<TicketDTO>("PATCH", `/tickets/${encodeURIComponent(ref)}`, body),
+  transitionTicket: (ref: string, body: { to: string; acceptance_feedback?: string; actual_launched_at?: string; reason?: string }) =>
+    jsonRequest<TicketDTO>("POST", `/tickets/${encodeURIComponent(ref)}/transitions`, body),
+  getTimeline: (ref: string, kind?: "all" | "comments" | "activity") =>
+    request<{ messages: TicketMessageDTO[]; activities: TicketActivityDTO[] }>(withQuery(`/tickets/${encodeURIComponent(ref)}/timeline`, { kind })),
+  createMessage: (ref: string, body: { body: string; parent_id?: string }) =>
+    jsonRequest<TicketMessageDTO>("POST", `/tickets/${encodeURIComponent(ref)}/messages`, body),
+  updateMessage: (id: string, body: { body: string }) =>
+    jsonRequest<TicketMessageDTO>("PATCH", `/messages/${encodeURIComponent(id)}`, body),
+  deleteMessage: (id: string) => request<void>(`/messages/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  listTasks: (ref: string) => listItems<TicketTaskDTO>(`/tickets/${encodeURIComponent(ref)}/tasks`),
+  addTasksFromIssues: (ref: string, body: { project_id: string; issue_ids: string[] }) =>
+    jsonRequest<{ items: TicketTaskDTO[] }>("POST", `/tickets/${encodeURIComponent(ref)}/tasks/from-issues`, body),
+  addTaskFromNewIssue: (ref: string, body: AddTaskFromNewIssuePayload, idempotencyKey?: string) =>
+    jsonRequest<TicketTaskDTO>("POST", `/tickets/${encodeURIComponent(ref)}/tasks/from-new-issue`, body, idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined),
+  deleteTask: (id: string) => jsonRequest<TicketTaskDTO>("DELETE", `/tasks/${encodeURIComponent(id)}`),
+
+  listPlans: (query: { project_id?: string; status?: string } = {}) => listItems<PlanDTO>("/plans", query),
+  createPlan: (body: Record<string, unknown>) => jsonRequest<PlanDTO>("POST", "/plans", body),
+  getPlan: (id: string) => request<{ plan: PlanDTO; items: Array<Record<string, unknown>> }>(`/plans/${encodeURIComponent(id)}`),
+  updatePlan: (id: string, body: Record<string, unknown>) => jsonRequest<PlanDTO>("PATCH", `/plans/${encodeURIComponent(id)}`, body),
+  transitionPlan: (id: string, to: string) => jsonRequest<PlanDTO>("POST", `/plans/${encodeURIComponent(id)}/transitions`, { to }),
+  upsertPlanItem: (id: string, body: Record<string, unknown>) => jsonRequest<Record<string, unknown>>("POST", `/plans/${encodeURIComponent(id)}/items`, body),
+  deletePlanItem: (planId: string, ticketId: string) => request<void>(`/plans/${encodeURIComponent(planId)}/items/${encodeURIComponent(ticketId)}`, { method: "DELETE" }),
+
+  listVersions: (query: { project_id?: string; status?: string } = {}) => listItems<VersionDTO>("/versions", query),
+  createVersion: (body: Record<string, unknown>) => jsonRequest<VersionDTO>("POST", "/versions", body),
+  getVersion: (id: string) => request<{ version: VersionDTO; ticket_ids: string[] }>(`/versions/${encodeURIComponent(id)}`),
+  updateVersion: (id: string, body: Record<string, unknown>) => jsonRequest<VersionDTO>("PATCH", `/versions/${encodeURIComponent(id)}`, body),
+  transitionVersion: (id: string, to: string) => jsonRequest<VersionDTO>("POST", `/versions/${encodeURIComponent(id)}/transitions`, { to }),
+  replaceVersionTickets: (id: string, ticketIds: string[]) => jsonRequest<{ ticket_ids: string[] }>("PUT", `/versions/${encodeURIComponent(id)}/tickets`, { ticket_ids: ticketIds }),
+  listReleases: (versionId: string) => listItems<ReleaseDTO>(`/versions/${encodeURIComponent(versionId)}/releases`),
+  createRelease: (versionId: string, body: { release_number: string; environment: string; release_notes?: string; deployment_url?: string }) =>
+    jsonRequest<ReleaseDTO>("POST", `/versions/${encodeURIComponent(versionId)}/releases`, body),
+  transitionRelease: (id: string, to: string) => jsonRequest<ReleaseDTO>("POST", `/releases/${encodeURIComponent(id)}/transitions`, { to }),
+
+  getDashboard: () => request<TicketDashboardDTO>("/dashboard"),
+};
+
+export type TicketStreamEvent =
+  | { event: "ticket_task:updated"; data: { ticket_id: string; task_id: string; issue_id: string; changed: string[]; activity_created: boolean; task: TicketTaskDTO } }
+  | { event: "ticket_task:issue_deleted"; data: { ticket_id: string; task_id: string; issue_id: string; workspace_id: string } };
+
+/** Subscribe to the ticket SSE stream. Cookie session auth is used by EventSource. */
+export function subscribeTicketEvents(
+  handlers: {
+    onEvent?: (event: TicketStreamEvent) => void;
+    onConnected?: () => void;
+    onError?: () => void;
+  },
+): () => void {
+  if (typeof window === "undefined" || typeof EventSource === "undefined") return () => {};
+  const source = new EventSource("/api/tickets/v1/events", { withCredentials: true });
+  const onUpdated = (e: MessageEvent) => {
+    try {
+      handlers.onEvent?.({ event: "ticket_task:updated", data: JSON.parse(e.data) });
+    } catch {
+      // Ignore malformed frames; the next poll/reconciliation will catch up.
+    }
+  };
+  const onDeleted = (e: MessageEvent) => {
+    try {
+      handlers.onEvent?.({ event: "ticket_task:issue_deleted", data: JSON.parse(e.data) });
+    } catch {
+      // Ignore malformed frames.
+    }
+  };
+  source.addEventListener("connected", () => handlers.onConnected?.());
+  source.addEventListener("ticket_task:updated", onUpdated as EventListener);
+  source.addEventListener("ticket_task:issue_deleted", onDeleted as EventListener);
+  source.onerror = () => handlers.onError?.();
+  return () => source.close();
+}

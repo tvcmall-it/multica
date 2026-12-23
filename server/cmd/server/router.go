@@ -53,6 +53,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/themestore"
+	"github.com/multica-ai/multica/server/internal/tickets"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 	composiosdk "github.com/multica-ai/multica/server/pkg/composio"
@@ -2045,6 +2046,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/theme-store/themes/{themeId}/package", h.GetStoreThemePackage)
 		r.Get("/api/theme-store/themes/{themeId}/screenshots/{mode}", h.GetStoreThemeScreenshot)
 		r.Get("/api/me", h.GetMe)
+		// Ticket module: self-contained backend mounted inside the authenticated
+		// user-scoped group, outside workspace-scoped routes (ticket data is global).
+		ticketsHandler := tickets.NewHandler(tickets.Deps{Pool: pool, IssueService: h.IssueService})
+		tickets.RegisterRoutes(r, ticketsHandler)
+		tickets.RegisterEventListeners(h.Bus, ticketsHandler)
 		// A task token authenticates as its runtime owner whoever triggered
 		// the run. The profile is who the person is, so changing it needs that
 		// owner behind the run (RequireSelf) or a human credential; the other

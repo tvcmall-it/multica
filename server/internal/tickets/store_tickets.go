@@ -1,0 +1,563 @@
+package tickets
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const ticketSelect = `
+SELECT row_to_json(t) FROM (
+    SELECT id::text AS id, ticket_number, title, description, type, priority, status, source,
+           business_impact, expected_outcome, is_core, acceptance_feedback,
+           COALESCE(to_char(actual_launched_at, 'YYYY-MM-DD'), '') AS actual_launched_at,
+           assignee_type,
+           COALESCE(assignee_member_id::text, '') AS assignee_member_id,
+           COALESCE(assignee_external_workspace_slug, '') AS assignee_external_workspace_slug,
+           COALESCE(assignee_external_id::text, '') AS assignee_external_id,
+           assignee_name,
+           COALESCE(reporter_member_id::text, '') AS reporter_member_id,
+           reporter_name, COALESCE(reporter_email, '') AS reporter_email,
+           COALESCE(to_char(due_date, 'YYYY-MM-DD'), '') AS due_date,
+           estimated_points,
+           COALESCE(related_ticket_id::text, '') AS related_ticket_id,
+           created_by_member_id::text AS created_by_member_id,
+           updated_by_member_id::text AS updated_by_member_id,
+           revision,
+           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+           to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at,
+           COALESCE((
+               SELECT json_agg(DISTINCT tt.ticket_project_id::text)
+               FROM tk.ticket_task tt WHERE tt.ticket_id = tk.ticket.id
+           ), '[]'::json) AS project_ids
+    FROM tk.ticket
+) t`
+
+const taskSelect = `
+SELECT row_to_json(t) FROM (
+    SELECT id::text AS id, ticket_id::text AS ticket_id, ticket_project_id::text AS ticket_project_id,
+           workspace_id::text AS workspace_id, workspace_slug, workspace_name,
+           issue_id::text AS issue_id, issue_identifier,
+           COALESCE(project_id::text, '') AS project_id, title, COALESCE(description, '') AS description,
+           status, COALESCE(status_category, '') AS status_category, status_name, priority,
+           COALESCE(assignee_type, '') AS assignee_type, COALESCE(assignee_id::text, '') AS assignee_id,
+           assignee_name, COALESCE(to_char(due_date, 'YYYY-MM-DD'), '') AS due_date,
+           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+           to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at,
+           COALESCE(run_status, '') AS run_status, COALESCE(pull_request_number, 0) AS pull_request_number,
+           COALESCE(pull_request_state, '') AS pull_request_state, COALESCE(ci_status, '') AS ci_status,
+           sync_status,
+           COALESCE(to_char(last_synced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS last_synced_at,
+           linked_by_member_id::text AS linked_by_member_id,
+           to_char(linked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS linked_at
+    FROM tk.ticket_task
+) t`
+
+func (s *Store) LookupIssueSnapshot(ctx context.Context, workspaceID, issueID string) (IssueSnapshot, error) {
+	var snap IssueSnapshot
+	err := s.rowJSON(ctx, &snap, `SELECT row_to_json(t) FROM (
+		SELECT i.id::text AS id, i.workspace_id::text AS workspace_id,
+		       w.slug AS workspace_slug, w.name AS workspace_name,
+		       COALESCE(w.issue_prefix || '-' || i.number::text, '') AS identifier,
+		       COALESCE(i.project_id::text, '') AS project_id,
+		       i.title, COALESCE(i.description, '') AS description, i.status,
+		       CASE
+		         WHEN s.category IN ('unstarted','started','done','closed') THEN s.category
+		         WHEN s.category IN ('backlog','todo') THEN 'unstarted'
+		         WHEN s.category IN ('in_progress','in_review','blocked') THEN 'started'
+		         WHEN s.category = 'done' THEN 'done'
+		         WHEN s.category = 'cancelled' THEN 'closed'
+		         ELSE 'unstarted'
+		       END AS status_category,
+		       CASE WHEN s.is_system IS TRUE THEN '' ELSE COALESCE(s.name, '') END AS status_name,
+		       i.priority, COALESCE(i.assignee_type, '') AS assignee_type,
+		       COALESCE(i.assignee_id::text, '') AS assignee_id,
+		       COALESCE(CASE WHEN i.assignee_type = 'member' THEN u.name ELSE a.name END, '') AS assignee_name,
+		       COALESCE(to_char(i.due_date, 'YYYY-MM-DD'), '') AS due_date,
+		       to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+		       to_char(i.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at
+		FROM public.issue i
+		JOIN public.workspace w ON w.id = i.workspace_id
+		LEFT JOIN public.issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
+		LEFT JOIN public."user" u ON u.id = i.assignee_id
+		LEFT JOIN public.agent a ON a.id = i.assignee_id
+		WHERE i.id = $2::uuid AND i.workspace_id = $1::uuid
+	) t`, workspaceID, issueID)
+	return snap, err
+}
+
+type TicketFilters struct {
+	Status    string
+	Priority  string
+	Source    string
+	ProjectID string
+	Query     string
+	Scope     string
+	Limit     int
+	Offset    int
+	Sort      string
+	Dir       string
+}
+
+func appendArg(args *[]any, v any) string {
+	*args = append(*args, v)
+	return fmt.Sprintf("$%d", len(*args))
+}
+
+func ticketScopeCondition(member Member, args *[]any) string {
+	switch RoleDataScope[member.Role] {
+	case "all_projects":
+		return "TRUE"
+	case "assigned_projects":
+		p := appendArg(args, member.ID)
+		return fmt.Sprintf(`EXISTS (
+			SELECT 1 FROM tk.ticket_task st
+			JOIN tk.ticket_member_project smp ON smp.project_id = st.ticket_project_id AND smp.member_id = %s::uuid
+			WHERE st.ticket_id::text = t.id::text)`, p)
+	case "own_tickets":
+		p := appendArg(args, member.ID)
+		return fmt.Sprintf("t.reporter_member_id::text = %s", p)
+	case "team_tickets":
+		p := appendArg(args, member.ID)
+		return fmt.Sprintf(`(t.reporter_member_id::text = %s OR t.reporter_member_id::text IN (
+			SELECT tm.id::text FROM tk.ticket_member tm WHERE tm.manager_member_id = %s::uuid AND tm.role = 'business'))`, p, p)
+	default:
+		return "FALSE"
+	}
+}
+
+func (s *Store) ListTickets(ctx context.Context, member Member, f TicketFilters) ([]Ticket, int64, error) {
+	args := make([]any, 0, 8)
+	conds := []string{ticketScopeCondition(member, &args)}
+	if f.Status != "" {
+		conds = append(conds, "t.status = "+appendArg(&args, f.Status))
+	}
+	if f.Priority != "" {
+		conds = append(conds, "t.priority = "+appendArg(&args, f.Priority))
+	}
+	if f.Source != "" {
+		conds = append(conds, "t.source = "+appendArg(&args, f.Source))
+	}
+	if f.ProjectID != "" {
+		p := appendArg(&args, f.ProjectID)
+		conds = append(conds, fmt.Sprintf(`EXISTS (SELECT 1 FROM tk.ticket_task pt WHERE pt.ticket_id::text = t.id AND pt.ticket_project_id = %s::uuid)`, p))
+	}
+	if q := strings.TrimSpace(f.Query); q != "" {
+		p := appendArg(&args, "%"+strings.ToLower(q)+"%")
+		conds = append(conds, fmt.Sprintf("(lower(t.title) LIKE %s OR lower(t.ticket_number) LIKE %s)", p, p))
+	}
+	switch f.Scope {
+	case "mine":
+		conds = append(conds, "t.assignee_member_id = "+appendArg(&args, member.ID))
+	case "submitted":
+		conds = append(conds, "t.reporter_member_id = "+appendArg(&args, member.ID))
+	}
+	where := " WHERE " + strings.Join(conds, " AND ")
+
+	var total int64
+	countQuery := "SELECT count(*) FROM (" + strings.Replace(ticketSelect, "SELECT row_to_json(t) FROM (", "SELECT * FROM (", 1) + ") t" + where
+	if err := s.q.QueryRow(ctx, countQuery, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	sortExpr := "t.updated_at"
+	switch f.Sort {
+	case "created_at":
+		sortExpr = "t.created_at"
+	case "priority":
+		sortExpr = "CASE t.priority WHEN 'p0' THEN 0 WHEN 'p1' THEN 1 WHEN 'p2' THEN 2 ELSE 3 END"
+	case "ticket_number":
+		sortExpr = "t.ticket_number"
+	case "status":
+		sortExpr = "t.status"
+	}
+	dir := "DESC"
+	if strings.EqualFold(f.Dir, "asc") {
+		dir = "ASC"
+	}
+	limit := f.Limit
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	offset := f.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	args = append(args, limit, offset)
+	query := fmt.Sprintf("%s%s ORDER BY %s %s, t.id %s LIMIT $%d OFFSET $%d", ticketSelect, where, sortExpr, dir, dir, len(args)-1, len(args))
+	var out []Ticket
+	err := s.listJSON(ctx, &out, query, args...)
+	return out, total, err
+}
+
+func (s *Store) GetTicketByID(ctx context.Context, id string) (Ticket, error) {
+	var t Ticket
+	err := s.rowJSON(ctx, &t, whereID(ticketSelect, "t.id"), id)
+	return t, err
+}
+
+func (s *Store) GetTicketByNumber(ctx context.Context, number string) (Ticket, error) {
+	var t Ticket
+	err := s.rowJSON(ctx, &t, whereID(ticketSelect, "t.ticket_number"), strings.ToUpper(strings.TrimSpace(number)))
+	return t, err
+}
+
+func (s *Store) LockTicket(ctx context.Context, id string) error {
+	var got string
+	return s.q.QueryRow(ctx, `SELECT id::text FROM tk.ticket WHERE id = $1::uuid FOR UPDATE`, id).Scan(&got)
+}
+
+type TicketWrite struct {
+	Title                         string
+	Description                   string
+	Type                          string
+	Priority                      string
+	Source                        string
+	BusinessImpact                string
+	ExpectedOutcome               string
+	IsCore                        bool
+	AcceptanceFeedback            string
+	ActualLaunchedAt              string
+	AssigneeType                  string
+	AssigneeMemberID              string
+	AssigneeExternalWorkspaceSlug string
+	AssigneeExternalID            string
+	AssigneeName                  string
+	ReporterMemberID              string
+	ReporterName                  string
+	ReporterEmail                 string
+	DueDate                       string
+	EstimatedPoints               int
+	RelatedTicketID               string
+	Status                        string
+	UpdatedByMemberID             string
+}
+
+func (s *Store) NextTicketNumber(ctx context.Context) (string, error) {
+	var number string
+	err := s.q.QueryRow(ctx, `SELECT 'TKT-' || nextval('tk.ticket_number_seq')::text`).Scan(&number)
+	return number, err
+}
+
+func (s *Store) CreateTicket(ctx context.Context, number string, w TicketWrite, createdByMemberID string) (Ticket, error) {
+	var id string
+	err := s.q.QueryRow(ctx, `INSERT INTO tk.ticket (
+		ticket_number, title, description, type, priority, status, source,
+		business_impact, expected_outcome, is_core, acceptance_feedback, actual_launched_at,
+		assignee_type, assignee_member_id, assignee_external_workspace_slug, assignee_external_id, assignee_name,
+		reporter_member_id, reporter_name, reporter_email, due_date, estimated_points, related_ticket_id,
+		created_by_member_id, updated_by_member_id
+	) VALUES (
+		$1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, NULLIF($11, '')::date,
+		$12, NULLIF($13, '')::uuid, NULLIF($14, ''), NULLIF($15, '')::uuid, $16,
+		NULLIF($17, '')::uuid, $18, NULLIF($19, ''), NULLIF($20, '')::date, $21, NULLIF($22, '')::uuid,
+		$23::uuid, $24::uuid
+	) RETURNING id::text`,
+		number, w.Title, w.Description, w.Type, w.Priority, w.Source,
+		w.BusinessImpact, w.ExpectedOutcome, w.IsCore, w.AcceptanceFeedback, w.ActualLaunchedAt,
+		w.AssigneeType, w.AssigneeMemberID, w.AssigneeExternalWorkspaceSlug, w.AssigneeExternalID, w.AssigneeName,
+		w.ReporterMemberID, w.ReporterName, w.ReporterEmail, w.DueDate, w.EstimatedPoints, w.RelatedTicketID,
+		createdByMemberID, createdByMemberID).Scan(&id)
+	if err != nil {
+		return Ticket{}, err
+	}
+	return s.GetTicketByID(ctx, id)
+}
+
+func (s *Store) UpdateTicket(ctx context.Context, id string, w TicketWrite, expectedRevision int64) (Ticket, error) {
+	var outID string
+	query := `UPDATE tk.ticket SET
+		title = $2, description = $3, type = $4, priority = $5, source = $6,
+		business_impact = $7, expected_outcome = $8, is_core = $9,
+		acceptance_feedback = $10, actual_launched_at = NULLIF($11, '')::date,
+		assignee_type = $12, assignee_member_id = NULLIF($13, '')::uuid,
+		assignee_external_workspace_slug = NULLIF($14, ''), assignee_external_id = NULLIF($15, '')::uuid,
+		assignee_name = $16, reporter_member_id = NULLIF($17, '')::uuid,
+		reporter_name = $18, reporter_email = NULLIF($19, ''), due_date = NULLIF($20, '')::date,
+		estimated_points = $21, related_ticket_id = NULLIF($22, '')::uuid,
+		updated_by_member_id = $23::uuid, revision = revision + 1, updated_at = now()
+		WHERE id = $1::uuid`
+	args := []any{id, w.Title, w.Description, w.Type, w.Priority, w.Source, w.BusinessImpact,
+		w.ExpectedOutcome, w.IsCore, w.AcceptanceFeedback, w.ActualLaunchedAt, w.AssigneeType,
+		w.AssigneeMemberID, w.AssigneeExternalWorkspaceSlug, w.AssigneeExternalID, w.AssigneeName,
+		w.ReporterMemberID, w.ReporterName, w.ReporterEmail, w.DueDate, w.EstimatedPoints,
+		w.RelatedTicketID, w.UpdatedByMemberID}
+	if expectedRevision > 0 {
+		args = append(args, expectedRevision)
+		query += fmt.Sprintf(" AND revision = $%d", len(args))
+	}
+	query += " RETURNING id::text"
+	err := s.q.QueryRow(ctx, query, args...).Scan(&outID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Ticket{}, conflict("revision_conflict", "ticket was modified by another request")
+	}
+	if err != nil {
+		return Ticket{}, err
+	}
+	return s.GetTicketByID(ctx, outID)
+}
+
+func (s *Store) TransitionTicketRow(ctx context.Context, id, status, feedback, launchedAt, updatedByMemberID string) (Ticket, error) {
+	var outID string
+	err := s.q.QueryRow(ctx, `UPDATE tk.ticket SET
+		status = $2,
+		acceptance_feedback = CASE WHEN $2 = 'deferred' THEN $3 ELSE acceptance_feedback END,
+		actual_launched_at = CASE WHEN $2 = 'launched' THEN NULLIF($4, '')::date ELSE actual_launched_at END,
+		updated_by_member_id = $5::uuid, revision = revision + 1, updated_at = now()
+		WHERE id = $1::uuid RETURNING id::text`,
+		id, status, feedback, launchedAt, updatedByMemberID).Scan(&outID)
+	if err != nil {
+		return Ticket{}, err
+	}
+	return s.GetTicketByID(ctx, outID)
+}
+
+func (s *Store) InsertTicketActivity(ctx context.Context, ticketID, actorType, actorUserID, actorMemberID, actorName, action string, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = s.q.Exec(ctx, `INSERT INTO tk.ticket_activity
+		(ticket_id, actor_type, actor_user_id, actor_member_id, actor_name, action, payload)
+		VALUES ($1::uuid, $2, NULLIF($3, '')::uuid, NULLIF($4, '')::uuid, $5, $6, $7::jsonb)`,
+		ticketID, actorType, actorUserID, actorMemberID, actorName, action, string(raw))
+	return err
+}
+
+func (s *Store) ListMessages(ctx context.Context, ticketID string, limit int) ([]Message, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	var out []Message
+	err := s.listJSON(ctx, &out, `SELECT row_to_json(t) FROM (
+		SELECT id::text AS id, ticket_id::text AS ticket_id, COALESCE(parent_id::text, '') AS parent_id,
+		       author_type, COALESCE(author_member_id::text, '') AS author_member_id, author_name,
+		       COALESCE(author_email, '') AS author_email, body, pinned, resolved,
+		       COALESCE(to_char(edited_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS edited_at,
+		       COALESCE(to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS deleted_at,
+		       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+		       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at
+		FROM tk.ticket_message WHERE ticket_id = $1::uuid AND deleted_at IS NULL
+		ORDER BY created_at ASC, id ASC LIMIT $2
+	) t`, ticketID, limit)
+	return out, err
+}
+
+func (s *Store) ListActivities(ctx context.Context, ticketID string, limit int) ([]Activity, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	var out []Activity
+	err := s.listJSON(ctx, &out, `SELECT row_to_json(t) FROM (
+		SELECT id::text AS id, ticket_id::text AS ticket_id, actor_type,
+		       COALESCE(actor_user_id::text, '') AS actor_user_id,
+		       COALESCE(actor_member_id::text, '') AS actor_member_id,
+		       actor_name, action, payload,
+		       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
+		FROM tk.ticket_activity WHERE ticket_id = $1::uuid
+		ORDER BY created_at DESC, id DESC LIMIT $2
+	) t`, ticketID, limit)
+	return out, err
+}
+
+func (s *Store) GetMessage(ctx context.Context, id string) (Message, error) {
+	var m Message
+	err := s.rowJSON(ctx, &m, `SELECT row_to_json(t) FROM (
+		SELECT id::text AS id, ticket_id::text AS ticket_id, COALESCE(parent_id::text, '') AS parent_id,
+		       author_type, COALESCE(author_member_id::text, '') AS author_member_id, author_name,
+		       COALESCE(author_email, '') AS author_email, body, pinned, resolved,
+		       COALESCE(to_char(edited_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS edited_at,
+		       COALESCE(to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS deleted_at,
+		       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+		       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at
+		FROM tk.ticket_message
+	 ) t WHERE t.id = $1`, id)
+	return m, err
+}
+
+func (s *Store) CreateMessage(ctx context.Context, ticketID, parentID, authorMemberID, authorName, authorEmail, body string) (Message, error) {
+	var id string
+	err := s.q.QueryRow(ctx, `INSERT INTO tk.ticket_message
+		(ticket_id, parent_id, author_type, author_member_id, author_name, author_email, body)
+		VALUES ($1::uuid, NULLIF($2, '')::uuid, 'member', NULLIF($3, '')::uuid, $4, NULLIF($5, ''), $6)
+		RETURNING id::text`, ticketID, parentID, authorMemberID, authorName, authorEmail, body).Scan(&id)
+	if err != nil {
+		return Message{}, err
+	}
+	return s.GetMessage(ctx, id)
+}
+
+func (s *Store) UpdateMessage(ctx context.Context, id, body string) (Message, error) {
+	tag, err := s.q.Exec(ctx, `UPDATE tk.ticket_message SET body = $2, edited_at = now(), updated_at = now()
+		WHERE id = $1::uuid AND deleted_at IS NULL`, id, body)
+	if err != nil {
+		return Message{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return Message{}, notFound("message_not_found", "message not found")
+	}
+	return s.GetMessage(ctx, id)
+}
+
+func (s *Store) DeleteMessage(ctx context.Context, id string) error {
+	tag, err := s.q.Exec(ctx, `UPDATE tk.ticket_message SET deleted_at = now(), updated_at = now()
+		WHERE id = $1::uuid AND deleted_at IS NULL`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return notFound("message_not_found", "message not found")
+	}
+	return nil
+}
+
+func (s *Store) ListTasks(ctx context.Context, ticketID string) ([]Task, error) {
+	var out []Task
+	err := s.listJSON(ctx, &out, taskSelect+" WHERE t.ticket_id = $1 ORDER BY linked_at ASC, id ASC", ticketID)
+	return out, err
+}
+
+func (s *Store) GetTask(ctx context.Context, id string) (Task, error) {
+	var t Task
+	err := s.rowJSON(ctx, &t, whereID(taskSelect, "t.id"), id)
+	return t, err
+}
+
+func (s *Store) CreateTask(ctx context.Context, ticketID, projectID, linkedByMemberID string, snap IssueSnapshot) (Task, error) {
+	var id string
+	err := s.q.QueryRow(ctx, `INSERT INTO tk.ticket_task (
+		ticket_id, ticket_project_id, workspace_id, workspace_slug, workspace_name,
+		issue_id, issue_identifier, project_id, title, description, status, status_category,
+		status_name, priority, assignee_type, assignee_id, assignee_name, due_date,
+		created_at, updated_at, sync_status, last_synced_at, linked_by_member_id
+	) VALUES (
+		$1::uuid, $2::uuid, $3::uuid, $4, $5,
+		$6::uuid, $7, NULLIF($8, '')::uuid, $9, NULLIF($10, ''), $11, NULLIF($12, ''),
+		$13, $14, NULLIF($15, ''), NULLIF($16, '')::uuid, $17, NULLIF($18, '')::date,
+		COALESCE(NULLIF($19, '')::timestamptz, now()),
+		COALESCE(NULLIF($20, '')::timestamptz, now()),
+		'synced', now(), $21::uuid
+	) RETURNING id::text`,
+		ticketID, projectID, snap.WorkspaceID, snap.WorkspaceSlug, snap.WorkspaceName,
+		snap.ID, snap.Identifier, snap.ProjectID, snap.Title, snap.Description, snap.Status, snap.StatusCode,
+		snap.StatusName, snap.Priority, snap.AssigneeType, snap.AssigneeID, snap.AssigneeName, snap.DueDate,
+		snap.CreatedAt, snap.UpdatedAt, linkedByMemberID).Scan(&id)
+	if err != nil {
+		return Task{}, err
+	}
+	return s.GetTask(ctx, id)
+}
+
+func (s *Store) DeleteTask(ctx context.Context, id string) (Task, error) {
+	task, err := s.GetTask(ctx, id)
+	if err != nil {
+		return Task{}, err
+	}
+	tag, err := s.q.Exec(ctx, `DELETE FROM tk.ticket_task WHERE id = $1::uuid`, id)
+	if err != nil {
+		return Task{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return Task{}, notFound("task_not_found", "task not found")
+	}
+	return task, nil
+}
+
+func (s *Store) MemberReportsToBusinessManager(ctx context.Context, reporterMemberID, managerMemberID string) (bool, error) {
+	var ok bool
+	err := s.q.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM tk.ticket_member
+		WHERE id = $1::uuid AND manager_member_id = $2::uuid AND role = 'business'
+	)`, reporterMemberID, managerMemberID).Scan(&ok)
+	return ok, err
+}
+
+func (s *Store) GetTaskByIssue(ctx context.Context, workspaceID, issueID string) (Task, error) {
+	var t Task
+	err := s.rowJSON(ctx, &t, taskSelect+` WHERE t.workspace_id = $1 AND t.issue_id = $2`, workspaceID, issueID)
+	return t, err
+}
+
+func (s *Store) UpdateTaskSnapshot(ctx context.Context, workspaceID, issueID string, snap IssueSnapshot) (Task, error) {
+	tag, err := s.q.Exec(ctx, `UPDATE tk.ticket_task SET
+		title=$3, description=NULLIF($4,''), status=$5, status_category=NULLIF($6,''), status_name=$7,
+		priority=$8, assignee_type=NULLIF($9,''), assignee_id=NULLIF($10,'')::uuid, assignee_name=$11,
+		project_id=NULLIF($12,'')::uuid, due_date=NULLIF($13,'')::date,
+		created_at=COALESCE(NULLIF($14,'')::timestamptz, created_at),
+		updated_at=COALESCE(NULLIF($15,'')::timestamptz, updated_at),
+		last_synced_at=now(), sync_status='synced'
+		WHERE workspace_id=$1::uuid AND issue_id=$2::uuid`,
+		workspaceID, issueID, snap.Title, snap.Description, snap.Status, snap.StatusCode, snap.StatusName,
+		snap.Priority, snap.AssigneeType, snap.AssigneeID, snap.AssigneeName, snap.ProjectID, snap.DueDate,
+		snap.CreatedAt, snap.UpdatedAt)
+	if err != nil {
+		return Task{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return Task{}, pgx.ErrNoRows
+	}
+	return s.GetTaskByIssue(ctx, workspaceID, issueID)
+}
+
+func (s *Store) MarkTaskIssueDeleted(ctx context.Context, workspaceID, issueID string) (Task, error) {
+	tag, err := s.q.Exec(ctx, `UPDATE tk.ticket_task SET sync_status='failed', last_synced_at=now()
+		WHERE workspace_id=$1::uuid AND issue_id=$2::uuid`, workspaceID, issueID)
+	if err != nil {
+		return Task{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return Task{}, pgx.ErrNoRows
+	}
+	return s.GetTaskByIssue(ctx, workspaceID, issueID)
+}
+
+func (s *Store) ListStaleTasks(ctx context.Context, cutoff string, limit int) ([]Task, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var out []Task
+	err := s.listJSON(ctx, &out, taskSelect+` WHERE NULLIF(t.last_synced_at, '') IS NULL OR t.last_synced_at::timestamptz < $1::timestamptz ORDER BY NULLIF(t.last_synced_at, '') NULLS FIRST LIMIT $2`, cutoff, limit)
+	return out, err
+}
+
+type IdempotencyRecord struct {
+	Key            string          `json:"key"`
+	UserID         string          `json:"user_id"`
+	Endpoint       string          `json:"endpoint"`
+	RequestHash    string          `json:"request_hash"`
+	ResourceType   string          `json:"resource_type"`
+	ResourceID     string          `json:"resource_id"`
+	ResponseStatus int             `json:"response_status"`
+	ResponseBody   json.RawMessage `json:"response_body"`
+}
+
+func (s *Store) GetIdempotency(ctx context.Context, userID, key string) (IdempotencyRecord, error) {
+	var rec IdempotencyRecord
+	err := s.rowJSON(ctx, &rec, `SELECT row_to_json(t) FROM (
+		SELECT key, user_id::text AS user_id, endpoint, request_hash, resource_type,
+		       COALESCE(resource_id::text,'') AS resource_id, COALESCE(response_status,0) AS response_status,
+		       response_body
+		FROM tk.ticket_idempotency WHERE user_id=$1::uuid AND key=$2
+	) t`, userID, key)
+	return rec, err
+}
+
+func (s *Store) SaveIdempotency(ctx context.Context, userID, key, endpoint, hash, resourceType, resourceID string, status int, responseBody any) error {
+	raw, err := json.Marshal(responseBody)
+	if err != nil {
+		return err
+	}
+	_, err = s.q.Exec(ctx, `INSERT INTO tk.ticket_idempotency
+		(key, user_id, endpoint, request_hash, resource_type, resource_id, response_status, response_body, expires_at)
+		VALUES ($2, $1::uuid, $3, $4, $5, NULLIF($6,'')::uuid, $7, $8::jsonb, now() + interval '24 hours')
+		ON CONFLICT (user_id, key) DO UPDATE SET
+			endpoint=EXCLUDED.endpoint, request_hash=EXCLUDED.request_hash, resource_type=EXCLUDED.resource_type,
+			resource_id=EXCLUDED.resource_id, response_status=EXCLUDED.response_status,
+			response_body=EXCLUDED.response_body, expires_at=EXCLUDED.expires_at`,
+		userID, key, endpoint, hash, resourceType, resourceID, status, string(raw))
+	return err
+}

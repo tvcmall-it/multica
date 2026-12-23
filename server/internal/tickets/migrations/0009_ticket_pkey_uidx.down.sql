@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS tk.ticket_pkey_uidx;

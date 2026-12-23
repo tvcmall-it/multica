@@ -1,0 +1,1 @@
+ALTER TABLE tk.ticket_plan_key_result ADD CONSTRAINT ticket_plan_key_result_pkey PRIMARY KEY USING INDEX ticket_plan_key_result_pkey_uidx;
