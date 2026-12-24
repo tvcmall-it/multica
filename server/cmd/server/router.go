@@ -1941,6 +1941,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/tasks/{taskId}/session", h.PinTaskSession)
 	})
 
+	// Ticket module handler is constructed before the public MCP gateway so the
+	// same service can also expose its dedicated ticket MCP endpoint.
+	ticketsHandler := tickets.NewHandler(tickets.Deps{Pool: pool, IssueService: h.IssueService, TaskService: h.TaskService})
+	tickets.RegisterEventListeners(h.Bus, ticketsHandler)
+
 	// Public Multica MCP Gateway (Streamable HTTP JSON-RPC 2.0, MUL-10911)
 	// and OAuth 2.1 Authorization Server (MUL-10948).
 	// Accepts Bearer OAuth 2.1 access tokens (moa_) and personal access tokens
@@ -1986,6 +1991,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Handle("/w/{slug}/mcp", mcpService)
 		r.Handle("/api/mcp", mcpService)
 		r.Handle("/api/w/{slug}/mcp", mcpService)
+		// Dedicated ticket MCP endpoint: ticket-scoped tools, same PAT/OAuth
+		// bearer authentication and rate limiting as the public gateway.
+		r.Handle("/api/tickets/v1/mcp", ticketsHandler.MCPHandler())
 	})
 
 	// Public Plugin Action API. This is the stable, globally versioned contract
@@ -2048,9 +2056,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/me", h.GetMe)
 		// Ticket module: self-contained backend mounted inside the authenticated
 		// user-scoped group, outside workspace-scoped routes (ticket data is global).
-		ticketsHandler := tickets.NewHandler(tickets.Deps{Pool: pool, IssueService: h.IssueService, TaskService: h.TaskService})
 		tickets.RegisterRoutes(r, ticketsHandler)
-		tickets.RegisterEventListeners(h.Bus, ticketsHandler)
 		// A task token authenticates as its runtime owner whoever triggered
 		// the run. The profile is who the person is, so changing it needs that
 		// owner behind the run (RequireSelf) or a human credential; the other
