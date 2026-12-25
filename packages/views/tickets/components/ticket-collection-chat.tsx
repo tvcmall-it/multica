@@ -355,42 +355,51 @@ function CollectionMessageRow({ item }: { item: TicketCollectionMessage }) {
         data-collection-message
         data-author-type="member"
         data-status={item.status}
-        className="flex flex-col items-end gap-1"
+        className="flex items-start justify-end gap-3"
       >
-        <div
-          className={cn(
-            "max-w-[85%] rounded-2xl px-3.5 py-2.5 text-body leading-relaxed",
-            failed
-              ? "bg-destructive/10 text-destructive"
-              : "bg-muted/60 text-foreground",
-          )}
-        >
-          {pending ? (
-            streamingBody ? (
+        <div className="flex min-w-0 max-w-[85%] flex-col items-end gap-1">
+          <div
+            className={cn(
+              "rounded-2xl px-3.5 py-2.5 text-body leading-relaxed",
+              failed
+                ? "bg-destructive/10 text-destructive"
+                : "bg-muted/60 text-foreground",
+            )}
+          >
+            {pending ? (
+              streamingBody ? (
+                <ReadonlyContent
+                  content={streamingBody}
+                  className="text-body leading-relaxed text-foreground"
+                />
+              ) : (
+                <p className="animate-pulse text-body text-muted-foreground motion-reduce:animate-none">
+                  {t(($) => $.collection.pending)}
+                </p>
+              )
+            ) : failed ? (
+              <p className="whitespace-pre-wrap break-words text-body text-destructive">
+                {t(($) => $.collection.failed)}
+                {item.error ? `：${item.error}` : ""}
+              </p>
+            ) : (
               <ReadonlyContent
-                content={streamingBody}
+                content={item.body}
                 className="text-body leading-relaxed text-foreground"
               />
-            ) : (
-              <p className="animate-pulse text-body text-muted-foreground motion-reduce:animate-none">
-                {t(($) => $.collection.pending)}
-              </p>
-            )
-          ) : failed ? (
-            <p className="whitespace-pre-wrap break-words text-body text-destructive">
-              {t(($) => $.collection.failed)}
-              {item.error ? `：${item.error}` : ""}
-            </p>
-          ) : (
-            <ReadonlyContent
-              content={item.body}
-              className="text-body leading-relaxed text-foreground"
-            />
-          )}
+            )}
+          </div>
+          <span className="pr-1 text-caption text-muted-foreground">
+            {timeAgo(normalizeTicketTime(item.createdAt))}
+          </span>
         </div>
-        <span className="pr-1 text-caption text-muted-foreground">
-          {timeAgo(normalizeTicketTime(item.createdAt))}
-        </span>
+        <InitialAvatar
+          name={item.authorName}
+          avatarUrl={item.authorAvatarUrl}
+          size="md"
+          kind="member"
+          className="mt-0.5 shrink-0"
+        />
       </div>
     );
   }
