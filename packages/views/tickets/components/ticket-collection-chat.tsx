@@ -1,0 +1,414 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { useT, useTimeAgo } from "../../i18n";
+import { ReadonlyContent } from "../../editor";
+import { cn } from "@multica/ui/lib/utils";
+import { ticketApi, subscribeTicketEvents } from "../api";
+import {
+  applyCollectionDelta,
+  collectionErrorMessage,
+  mapCollectionState,
+} from "../collection";
+import { InitialAvatar } from "../labels";
+import { normalizeTicketTime } from "../time";
+import type {
+  TicketCollectionMessage,
+  TicketCollectionState,
+} from "../types";
+
+const EMPTY_COLLECTION_STATE: TicketCollectionState = {
+  items: [],
+  configured: false,
+};
+
+export interface TicketCollectionConversation {
+  state: TicketCollectionState;
+  loading: boolean;
+  error: string | null;
+  sending: boolean;
+  start: (seed?: string) => Promise<void>;
+  sendMessage: (body: string) => Promise<void>;
+  reset: () => Promise<void>;
+  clear: () => void;
+  reload: () => Promise<void>;
+}
+
+/**
+ * Loads and drives the requirement-collection conversation. It uses the same
+ * ticket SSE stream as discussions so streamed agent replies appear live, with
+ * a polling fallback while a reply is pending.
+ */
+export function useTicketCollectionConversation(): TicketCollectionConversation {
+  const [state, setState] = useState<TicketCollectionState>(
+    EMPTY_COLLECTION_STATE,
+  );
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const sessionId = state.session?.id ?? "";
+  const sessionIdRef = useRef("");
+  sessionIdRef.current = sessionId;
+  const deltaVersionRef = useRef(0);
+  const latestDeltasRef = useRef(new Map<string, string>());
+  const generationRef = useRef(0);
+
+  const clear = useCallback(() => {
+    generationRef.current += 1;
+    deltaVersionRef.current = 0;
+    latestDeltasRef.current.clear();
+    setState(EMPTY_COLLECTION_STATE);
+    setLoading(false);
+    setError(null);
+    setSending(false);
+  }, []);
+
+  const load = useCallback(async (targetId?: string) => {
+    const id = targetId ?? sessionIdRef.current;
+    if (!id) return;
+    const generation = generationRef.current;
+    const version = deltaVersionRef.current;
+    try {
+      const dto = await ticketApi.getCollectionSession(id);
+      if (generationRef.current !== generation) return;
+      const mapped = mapCollectionState(dto);
+      if (deltaVersionRef.current !== version) {
+        setState({
+          ...mapped,
+          items: mapped.items.map((item) => {
+            if (item.status !== "pending") return item;
+            const streamed = latestDeltasRef.current.get(item.id);
+            return streamed !== undefined ? { ...item, body: streamed } : item;
+          }),
+        });
+        return;
+      }
+      setState(mapped);
+      setError(null);
+    } catch (err) {
+      if (generationRef.current !== generation) return;
+      setError(collectionErrorMessage(err).message ?? "load_failed");
+    }
+  }, []);
+
+  const start = useCallback(
+    async (seed?: string) => {
+      const generation = ++generationRef.current;
+      deltaVersionRef.current = 0;
+      latestDeltasRef.current.clear();
+      setLoading(true);
+      setError(null);
+      setSending(false);
+      try {
+        const dto = await ticketApi.getOrCreateCollectionSession();
+        if (generationRef.current !== generation) return;
+        const mapped = mapCollectionState(dto);
+        setState(mapped);
+        setLoading(false);
+        if (
+          mapped.configured &&
+          mapped.session &&
+          mapped.session.status === "active" &&
+          mapped.items.length === 0 &&
+          seed &&
+          seed.trim()
+        ) {
+          setSending(true);
+          try {
+            const posted = await ticketApi.postCollectionMessage(
+              mapped.session.id,
+              { body: seed.trim() },
+            );
+            if (generationRef.current !== generation) return;
+            setState(mapCollectionState(posted));
+          } catch {
+            if (generationRef.current !== generation) return;
+            try {
+              await load(mapped.session.id);
+            } catch {
+              // The composer remains available for a manual retry.
+            }
+          } finally {
+            if (generationRef.current === generation) setSending(false);
+          }
+        }
+      } catch (err) {
+        if (generationRef.current !== generation) return;
+        setError(collectionErrorMessage(err).message ?? "load_failed");
+        setState(EMPTY_COLLECTION_STATE);
+        setLoading(false);
+      }
+    },
+    [load],
+  );
+
+  const sendMessage = useCallback(async (body: string) => {
+    const id = sessionIdRef.current;
+    if (!id) return;
+    const generation = generationRef.current;
+    setSending(true);
+    try {
+      const dto = await ticketApi.postCollectionMessage(id, {
+        body: body.trim(),
+      });
+      if (generationRef.current !== generation) return;
+      setState(mapCollectionState(dto));
+      setError(null);
+    } catch (err) {
+      if (generationRef.current === generation) {
+        try {
+          await load(id);
+        } catch {
+          // Keep the previous state; the caller surfaces the error toast.
+        }
+      }
+      throw err;
+    } finally {
+      if (generationRef.current === generation) setSending(false);
+    }
+  }, [load]);
+
+  const reset = useCallback(async () => {
+    const id = sessionIdRef.current;
+    if (!id) return;
+    const generation = ++generationRef.current;
+    deltaVersionRef.current = 0;
+    latestDeltasRef.current.clear();
+    const dto = await ticketApi.resetCollectionSession(id);
+    if (generationRef.current !== generation) return;
+    setState(mapCollectionState(dto));
+    setError(null);
+  }, []);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    const unsubscribe = subscribeTicketEvents({
+      onEvent: (event) => {
+        if (event.event === "ticket_collection:delta") {
+          if (event.data.session_id !== sessionId) return;
+          deltaVersionRef.current += 1;
+          latestDeltasRef.current.set(event.data.message_id, event.data.body);
+          setState((prev) =>
+            applyCollectionDelta(prev, event.data.message_id, event.data.body),
+          );
+          return;
+        }
+        if (
+          event.event === "ticket_collection:updated" &&
+          event.data.session_id === sessionId
+        ) {
+          void load(sessionId);
+        }
+      },
+    });
+    return unsubscribe;
+  }, [load, sessionId]);
+
+  const hasPending = state.items.some((item) => item.status === "pending");
+  useEffect(() => {
+    if (!hasPending || !sessionId) return;
+    const timer = window.setInterval(() => {
+      void load(sessionId);
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [hasPending, load, sessionId]);
+
+  return {
+    state,
+    loading,
+    error,
+    sending,
+    start,
+    sendMessage,
+    reset,
+    clear,
+    reload: load,
+  };
+}
+
+function collectionSetupErrorText(
+  errorCode: string | undefined,
+  issue: string | undefined,
+  t: ReturnType<typeof useT<"tickets">>["t"],
+): string {
+  switch (errorCode) {
+    case "requirement_collector_not_configured":
+      return t(($) => $.collection.not_configured);
+    case "requirement_collector_not_allowed":
+    case "requirement_collector_not_found":
+    case "requirement_collector_workspace_mismatch":
+    case "requirement_collector_archived":
+    case "requirement_collector_no_runtime":
+    case "agent_invocation_not_allowed":
+    case "agent_settings_invalid":
+      return t(($) => $.collection.unavailable);
+    default:
+      return issue || t(($) => $.collection.unavailable);
+  }
+}
+
+export function TicketCollectionMessages({
+  state,
+  loading,
+  error,
+}: {
+  state: TicketCollectionState;
+  loading: boolean;
+  error: string | null;
+}) {
+  const { t } = useT("tickets");
+  const listRef = useRef<HTMLDivElement>(null);
+  const followRef = useRef(true);
+
+  const scrollToEnd = useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    list.scrollTop = list.scrollHeight;
+  }, []);
+
+  useLayoutEffect(() => {
+    if (state.items.length === 0) return;
+    if (followRef.current) scrollToEnd();
+  }, [scrollToEnd, state.items]);
+
+  const onScroll = useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    followRef.current =
+      list.scrollHeight - list.scrollTop - list.clientHeight < 96;
+  }, []);
+
+  const showSetupIssue = !loading && !state.configured && !state.session;
+  const setupText = collectionSetupErrorText(state.errorCode, state.issue, t);
+
+  return (
+    <div
+      ref={listRef}
+      data-mc="ticket-collection-chat"
+      data-collection-scroll
+      onScroll={onScroll}
+      className="min-h-0 flex-1 overflow-y-auto bg-background p-4 [overflow-anchor:none]"
+    >
+      <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4">
+        {loading && state.items.length === 0 ? (
+          <p className="my-auto py-8 text-center text-label text-muted-foreground">
+            {t(($) => $.collection.loading)}
+          </p>
+        ) : showSetupIssue ? (
+          <div
+            data-mc="ticket-collection-unavailable"
+            className="my-auto flex flex-col items-center gap-3 rounded-xl border border-dashed border-border/70 bg-surface-raised px-4 py-8 text-center"
+          >
+            <p className="text-body font-medium text-foreground">
+              {setupText}
+            </p>
+            <a
+              href="/tickets/settings?tab=requirements&section=requirement-collector"
+              className="rounded-md bg-brand/10 px-3 py-1.5 text-label font-medium text-brand transition-colors hover:bg-brand/15"
+            >
+              {t(($) => $.collection.open_settings)}
+            </a>
+          </div>
+        ) : error && state.items.length === 0 ? (
+          <p className="my-auto py-8 text-center text-label text-destructive">
+            {t(($) => $.collection.load_failed)}
+          </p>
+        ) : state.items.length === 0 ? (
+          <div className="my-auto flex flex-col items-center gap-2 py-8 text-center">
+            <InitialAvatar
+              name={state.agent?.name ?? "需求收集智能体"}
+              avatarUrl={state.agent?.avatarUrl}
+              size="md"
+              kind="agent"
+            />
+            <p className="max-w-md text-label leading-relaxed text-muted-foreground">
+              {t(($) => $.collection.empty)}
+            </p>
+          </div>
+        ) : (
+          state.items.map((item) => (
+            <CollectionMessageRow key={item.id} item={item} />
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CollectionMessageRow({ item }: { item: TicketCollectionMessage }) {
+  const { t } = useT("tickets");
+  const timeAgo = useTimeAgo();
+  const isAgent = item.authorType === "agent";
+  const pending = item.status === "pending";
+  const failed = item.status === "failed";
+  const streamingBody = pending ? item.body.trim() : "";
+
+  return (
+    <div
+      data-collection-message
+      data-author-type={item.authorType}
+      data-status={item.status}
+      className="flex items-start gap-3"
+    >
+      <InitialAvatar
+        name={item.authorName}
+        avatarUrl={item.authorAvatarUrl}
+        size="md"
+        kind={isAgent ? "agent" : "member"}
+        className="mt-0.5 shrink-0"
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="text-label font-semibold text-foreground">
+            {item.authorName}
+          </span>
+          {isAgent && (
+            <span className="rounded-full bg-brand/10 px-2 py-0.5 text-micro font-medium text-brand">
+              {t(($) => $.collection.agent_badge)}
+            </span>
+          )}
+          <span className="text-caption text-muted-foreground">
+            {timeAgo(normalizeTicketTime(item.createdAt))}
+          </span>
+        </div>
+        <div
+          className={cn(
+            "mt-1.5 rounded-lg border px-3.5 py-3 shadow-surface",
+            failed
+              ? "border-destructive/30 bg-destructive/5"
+              : "border-border/60 bg-surface-raised",
+          )}
+        >
+          {pending ? (
+            streamingBody ? (
+              <ReadonlyContent
+                content={streamingBody}
+                className="text-body leading-relaxed text-foreground"
+              />
+            ) : (
+              <p className="animate-pulse text-body text-muted-foreground motion-reduce:animate-none">
+                {t(($) => $.collection.pending)}
+              </p>
+            )
+          ) : failed ? (
+            <p className="whitespace-pre-wrap break-words text-body text-destructive">
+              {t(($) => $.collection.failed)}
+              {item.error ? `：${item.error}` : ""}
+            </p>
+          ) : (
+            <ReadonlyContent
+              content={item.body}
+              className="text-body leading-relaxed text-foreground"
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

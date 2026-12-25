@@ -59,6 +59,9 @@ func (s *Service) loadAgentSettingsRecord(ctx context.Context) (AgentSettings, e
 	if value, ok := raw[SettingAgentAllowlist]; ok {
 		_ = json.Unmarshal(value, &settings.Allowlist)
 	}
+	if value, ok := raw[SettingRequirementCollectorAgentID]; ok {
+		_ = json.Unmarshal(value, &settings.RequirementCollectorAgentID)
+	}
 	if settings.Allowlist == nil {
 		settings.Allowlist = []string{}
 	}
@@ -435,11 +438,12 @@ func (s *Service) publishCommentDelta(ticketID, messageID, body string) {
 }
 
 type agentStreamState struct {
-	runID          string
-	ticketID       string
-	replyMessageID string
-	target         string
-	body           string
+	runID               string
+	ticketID            string
+	collectionSessionID string
+	replyMessageID      string
+	target              string
+	body                string
 }
 
 // registerAgentStream starts tracking live transcript events for a ticket
@@ -517,8 +521,16 @@ func (s *Service) handleAgentTaskMessage(ctx context.Context, msg protocol.TaskM
 		next = ""
 	}
 	state.body = next
-	ticketID, replyMessageID, target := state.ticketID, state.replyMessageID, state.target
+	ticketID, collectionSessionID, replyMessageID, target := state.ticketID, state.collectionSessionID, state.replyMessageID, state.target
 	s.streamMu.Unlock()
+	if target == agentRunTargetCollection {
+		if err := s.store.UpdateCollectionMessageBody(ctx, replyMessageID, next); err != nil {
+			slog.Warn("ticket collection stream update failed", "session_id", collectionSessionID, "error", err)
+			return
+		}
+		s.publishCollectionDelta(collectionSessionID, replyMessageID, next)
+		return
+	}
 	if target == agentRunTargetComment {
 		if err := s.store.UpdateAgentMessageBody(ctx, replyMessageID, next); err != nil {
 			slog.Warn("ticket comment stream update failed", "ticket_id", ticketID, "error", err)

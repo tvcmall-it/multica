@@ -29,9 +29,10 @@ type syncEvent struct {
 }
 
 type sseMessage struct {
-	Event    string
-	TicketID string
-	Data     []byte
+	Event               string
+	TicketID            string
+	CollectionSessionID string
+	Data                []byte
 }
 
 type sseClient struct {
@@ -381,6 +382,15 @@ func (h *Handler) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case msg, ok := <-client.ch:
 			if !ok {
 				return
+			}
+			if msg.CollectionSessionID != "" {
+				session, err := h.svc.store.GetCollectionSessionByID(r.Context(), msg.CollectionSessionID)
+				if err != nil || session.MemberID != p.Member.ID {
+					continue
+				}
+				fmt.Fprintf(w, "event: %s\ndata: %s\n\n", msg.Event, string(msg.Data))
+				flusher.Flush()
+				continue
 			}
 			t, err := h.svc.store.GetTicketByID(r.Context(), msg.TicketID)
 			if err != nil {

@@ -62,13 +62,13 @@ export function TicketChatDock({
     if (open) return;
     const unsubscribe = subscribeTicketEvents({
       onEvent: (event) => {
-        if (event.data.ticket_id !== ticketId) return;
         if (
           event.event !== "ticket_discussion:delta" &&
           event.event !== "ticket_discussion:updated"
         ) {
           return;
         }
+        if (event.data.ticket_id !== ticketId) return;
         const messageId = event.data.message_id;
         if (!messageId) return;
         if (dismissedMessageIdRef.current === messageId) return;

@@ -22,6 +22,7 @@ import {
   replaceTicketListFromApi,
   replaceTicketSummary,
   setTicketMutationSync,
+  upsertTicket,
 } from "./mock-data";
 import {
   setPermissionMutationSync,
@@ -540,6 +541,15 @@ export function loadTicketScope(scope: TicketListScope): Promise<Ticket[]> {
   });
   ticketScopeRequests.set(scope, tracked);
   return tracked;
+}
+
+/** Inserts a ticket returned by a create endpoint into the local cache. */
+export function importCreatedTicket(dto: TicketDTO): Ticket {
+  const bundle = mapTicket(dto, dto, null, new Map(), new Map());
+  upsertTicket(bundle.ticket);
+  rememberTicketBundle(bundle);
+  invalidateTicketScopeCache();
+  return bundle.ticket;
 }
 
 export function invalidateTicketScopeCache(scope?: TicketListScope): void {

@@ -33,6 +33,7 @@ type Service struct {
 	// message events, accumulate assistant text, and forward deltas over SSE.
 	streamMu     sync.Mutex
 	agentStreams map[string]*agentStreamState
+	collectionMu sync.Mutex
 }
 
 func NewService(pool *pgxpool.Pool) *Service {

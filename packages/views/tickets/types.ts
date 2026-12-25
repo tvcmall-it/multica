@@ -235,6 +235,50 @@ export interface TicketDiscussionState {
   configured: boolean;
 }
 
+export interface TicketCollectionSession {
+  id: string;
+  memberId: string;
+  agentId: string;
+  workspaceId: string;
+  actorUserId: string;
+  chatSessionId: string;
+  status: "active" | "committed" | "cancelled";
+  ticketId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TicketCollectionAgent {
+  id: string;
+  name: string;
+  description?: string;
+  avatarUrl?: string;
+}
+
+export interface TicketCollectionMessage {
+  id: string;
+  sessionId: string;
+  authorType: "member" | "agent";
+  authorMemberId?: string;
+  authorAgentId?: string;
+  authorName: string;
+  authorAvatarUrl?: string;
+  body: string;
+  status: "complete" | "pending" | "failed";
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TicketCollectionState {
+  session?: TicketCollectionSession;
+  agent?: TicketCollectionAgent;
+  items: TicketCollectionMessage[];
+  configured: boolean;
+  errorCode?: string;
+  issue?: string;
+}
+
 export interface TicketAgentSettings {
   workspaceId: string;
   workspaceName?: string;

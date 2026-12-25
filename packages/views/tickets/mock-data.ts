@@ -2735,6 +2735,10 @@ export interface CreateTicketInput {
   actor?: string;
 }
 
+export function upsertTicket(ticket: Ticket): void {
+  ticketStore.set(ticket.ticketNumber.toUpperCase(), ticket);
+}
+
 export function addTicket(input: CreateTicketInput): Ticket {
   const ticketNumber = nextTicketNumber(input.projectId);
   const at = "12/18 12:30";

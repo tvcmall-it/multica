@@ -141,6 +141,11 @@ func RegisterRoutes(r chi.Router, h *Handler) {
 		r.Post("/releases/{id}/transitions", h.handleTransitionRelease)
 
 		r.Get("/dashboard", h.handleDashboard)
+		r.Post("/collection/sessions", h.handleGetOrCreateCollectionSession)
+		r.Get("/collection/sessions/{id}", h.handleGetCollectionSession)
+		r.Post("/collection/sessions/{id}/messages", h.handlePostCollectionMessage)
+		r.Post("/collection/sessions/{id}/reset", h.handleResetCollectionSession)
+		r.Post("/collection/sessions/{id}/commit", h.handleCommitCollectionSession)
 		r.Get("/events", h.handleEvents)
 	})
 }

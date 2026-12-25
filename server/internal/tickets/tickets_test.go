@@ -143,6 +143,9 @@ func cleanupTicketMember(t *testing.T, memberID string) {
 		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_agent_session WHERE ticket_id=$1::uuid`, id)
 	}
 	_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket WHERE created_by_member_id = $1::uuid OR reporter_member_id = $1::uuid`, memberID)
+	_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_collection_run WHERE session_id IN (SELECT id FROM tk.ticket_collection_session WHERE member_id = $1::uuid)`, memberID)
+	_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_collection_message WHERE session_id IN (SELECT id FROM tk.ticket_collection_session WHERE member_id = $1::uuid)`, memberID)
+	_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_collection_session WHERE member_id = $1::uuid`, memberID)
 	_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_subscriber WHERE member_id = $1::uuid`, memberID)
 	_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member_project WHERE member_id = $1::uuid`, memberID)
 	_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_admin_audit WHERE actor_member_id = $1::uuid`, memberID)
@@ -861,6 +864,124 @@ func TestTicketDiscussionAgentChatEnqueueAndReply(t *testing.T) {
 	if env.svc.isAgentStreamTracked(run[0].ChatTaskID) {
 		t.Fatal("expected completed ticket agent stream to be untracked")
 	}
+}
+
+func TestTicketCollectionAgentChatAndCommit(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	isolateTicketAgentSettings(t, env)
+
+	empty, err := env.svc.GetOrCreateCollectionSession(ctx, env.owner)
+	if err != nil {
+		t.Fatalf("get unconfigured collection: %v", err)
+	}
+	if empty.Configured || empty.ErrorCode != "requirement_collector_not_configured" || len(empty.Items) != 0 {
+		t.Fatalf("unexpected unconfigured collection state: %+v", empty)
+	}
+
+	runtimeID := env.fx.Runtime(t, "ticket-collection-runtime")
+	agentID := env.fx.Agent(t, "需求收集专员", runtimeID)
+	t.Cleanup(func() { _, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1::uuid`, agentID) })
+	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
+		WorkspaceID:                 env.workspaceID,
+		ActorUserID:                 env.userID,
+		Allowlist:                   []string{agentID},
+		RequirementCollectorAgentID: agentID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	env.svc.taskSvc = service.NewTaskService(env.svc.queries, testPool, nil, events.New())
+
+	state, err := env.svc.GetOrCreateCollectionSession(ctx, env.owner)
+	if err != nil {
+		t.Fatalf("get configured collection: %v", err)
+	}
+	if !state.Configured || state.Session == nil || state.Session.Status != "active" || state.Agent == nil || state.Agent.ID != agentID || state.Agent.Name != "需求收集专员" {
+		t.Fatalf("unexpected collection state: %+v", state)
+	}
+	sessionID := state.Session.ID
+
+	state, err = env.svc.PostCollectionMessage(ctx, env.owner, sessionID, CollectionMessageInput{Body: "想做一个需求收集对话创建工单的功能"})
+	if err != nil {
+		t.Fatalf("post collection message: %v", err)
+	}
+	if len(state.Items) != 2 || state.Items[0].Status != "complete" || state.Items[0].AuthorType != "member" || state.Items[1].Status != "pending" || state.Items[1].AuthorType != "agent" || state.Items[1].AuthorAgentID != agentID {
+		t.Fatalf("unexpected collection after post: %+v", state.Items)
+	}
+	runs, err := env.svc.store.ListPendingCollectionRuns(ctx, sessionID)
+	if err != nil || len(runs) != 1 || runs[0].ChatTaskID == "" || runs[0].ReplyMessageID != state.Items[1].ID {
+		t.Fatalf("collection run not created: %+v err=%v", runs, err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1::uuid`, runs[0].ChatTaskID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1::uuid`, runs[0].ChatSessionID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1::uuid`, runs[0].ChatSessionID)
+	})
+	if !env.svc.isAgentStreamTracked(runs[0].ChatTaskID) {
+		t.Fatal("expected collection agent task to be streamed")
+	}
+	if _, err := env.svc.PostCollectionMessage(ctx, env.owner, sessionID, CollectionMessageInput{Body: "另一条消息"}); err == nil {
+		t.Fatal("expected posting while collection reply is pending to be rejected")
+	}
+	env.svc.handleAgentTaskMessage(ctx, protocol.TaskMessagePayload{TaskID: runs[0].ChatTaskID, Type: "text", Content: "请补充目标用户"})
+	state, err = env.svc.GetCollectionSession(ctx, env.owner, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Items[1].Body != "请补充目标用户" || state.Items[1].Status != "pending" {
+		t.Fatalf("streamed collection reply not applied: %+v", state.Items[1])
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1::uuid`, runs[0].ChatTaskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO chat_message (chat_session_id, role, content, task_id) VALUES ($1::uuid, 'assistant', $2, $3::uuid)`,
+		runs[0].ChatSessionID, "请补充目标用户和验收标准。", runs[0].ChatTaskID); err != nil {
+		t.Fatal(err)
+	}
+	state, err = env.svc.GetCollectionSession(ctx, env.owner, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Items[1].Status != "complete" || state.Items[1].Body != "请补充目标用户和验收标准。" {
+		t.Fatalf("collection reply not reconciled: %+v", state.Items[1])
+	}
+	if env.svc.isAgentStreamTracked(runs[0].ChatTaskID) {
+		t.Fatal("expected completed collection stream to be untracked")
+	}
+
+	ticket, err := env.svc.CommitCollectionSession(ctx, env.owner, sessionID, CreateTicketInput{
+		Title:       "需求收集创建的工单",
+		Description: "",
+		Type:        "feature",
+		Priority:    "p2",
+		Source:      "business",
+	})
+	if err != nil {
+		t.Fatalf("commit collection: %v", err)
+	}
+	if ticket.ID == "" || ticket.Title != "需求收集创建的工单" || ticket.Description == "" || !strings.Contains(ticket.Description, "请补充目标用户和验收标准") {
+		t.Fatalf("unexpected committed ticket: %+v", ticket)
+	}
+	committed, err := env.svc.GetCollectionSession(ctx, env.owner, sessionID)
+	if err != nil || committed.Session == nil || committed.Session.Status != "committed" || committed.Session.TicketID != ticket.ID {
+		t.Fatalf("collection session not marked committed: %+v err=%v", committed, err)
+	}
+	again, err := env.svc.CommitCollectionSession(ctx, env.owner, sessionID, CreateTicketInput{Title: "重复提交"})
+	if err != nil || again.ID != ticket.ID {
+		t.Fatalf("collection commit not idempotent: %+v err=%v", again, err)
+	}
+
+	reset, err := env.svc.ResetCollectionSession(ctx, env.owner, sessionID)
+	if err != nil || reset.Session == nil || reset.Session.Status != "active" || reset.Session.ID == sessionID {
+		t.Fatalf("reset collection: %+v err=%v", reset, err)
+	}
+	if len(reset.Items) != 0 {
+		t.Fatalf("expected reset session to be empty: %+v", reset.Items)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1::uuid`, reset.Session.ChatSessionID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1::uuid`, reset.Session.ChatSessionID)
+	})
 }
 
 func TestTicketCommentMentionTriggersAgentReply(t *testing.T) {

@@ -125,6 +125,50 @@ export interface DiscussionStateDTO {
   configured: boolean;
 }
 
+export interface CollectionSessionDTO {
+  id: string;
+  member_id: string;
+  agent_id: string;
+  workspace_id: string;
+  actor_user_id: string;
+  chat_session_id: string;
+  status: string;
+  ticket_id?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CollectionMessageDTO {
+  id: string;
+  session_id: string;
+  author_type: string;
+  author_member_id?: string;
+  author_agent_id?: string;
+  author_name: string;
+  author_avatar_url?: string;
+  body: string;
+  status: string;
+  error?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CollectionAgentDTO {
+  id: string;
+  name: string;
+  description?: string;
+  avatar_url?: string;
+}
+
+export interface CollectionStateDTO {
+  session?: CollectionSessionDTO;
+  agent?: CollectionAgentDTO;
+  items: CollectionMessageDTO[];
+  configured: boolean;
+  error_code?: string;
+  issue?: string;
+}
+
 export interface AgentSettingWorkspaceDTO {
   id: string;
   name: string;
@@ -411,6 +455,28 @@ export const ticketApi = {
       `/tickets/${encodeURIComponent(ref)}/discussion/messages`,
       body,
     ),
+  getOrCreateCollectionSession: () =>
+    jsonRequest<CollectionStateDTO>("POST", "/collection/sessions"),
+  getCollectionSession: (id: string) =>
+    request<CollectionStateDTO>(`/collection/sessions/${encodeURIComponent(id)}`),
+  postCollectionMessage: (id: string, body: { body: string }) =>
+    jsonRequest<CollectionStateDTO>(
+      "POST",
+      `/collection/sessions/${encodeURIComponent(id)}/messages`,
+      body,
+    ),
+  resetCollectionSession: (id: string) =>
+    jsonRequest<CollectionStateDTO>(
+      "POST",
+      `/collection/sessions/${encodeURIComponent(id)}/reset`,
+      {},
+    ),
+  commitCollectionSession: (id: string, body: CreateTicketPayload) =>
+    jsonRequest<TicketDTO>(
+      "POST",
+      `/collection/sessions/${encodeURIComponent(id)}/commit`,
+      body,
+    ),
   getAgentSettings: () => request<AgentSettingsDTO>("/settings/agent"),
   updateAgentSettings: (body: {
     workspace_id: string;
@@ -477,6 +543,8 @@ export type TicketStreamEvent =
   | { event: "ticket_task:issue_deleted"; data: { ticket_id: string; task_id: string; issue_id: string; workspace_id: string } }
   | { event: "ticket_discussion:updated"; data: { ticket_id: string; message_id?: string; emitted_at?: string } }
   | { event: "ticket_discussion:delta"; data: { ticket_id: string; message_id: string; body: string; emitted_at?: string } }
+  | { event: "ticket_collection:updated"; data: { session_id: string; message_id?: string; emitted_at?: string } }
+  | { event: "ticket_collection:delta"; data: { session_id: string; message_id: string; body: string; emitted_at?: string } }
   | { event: "ticket_message:updated"; data: { ticket_id: string; message_id?: string; emitted_at?: string } }
   | { event: "ticket_message:delta"; data: { ticket_id: string; message_id: string; body: string; emitted_at?: string } };
 
@@ -522,6 +590,20 @@ export function subscribeTicketEvents(
       // Ignore malformed frames.
     }
   };
+  const onCollectionUpdated = (e: MessageEvent) => {
+    try {
+      handlers.onEvent?.({ event: "ticket_collection:updated", data: JSON.parse(e.data) });
+    } catch {
+      // Ignore malformed frames.
+    }
+  };
+  const onCollectionDelta = (e: MessageEvent) => {
+    try {
+      handlers.onEvent?.({ event: "ticket_collection:delta", data: JSON.parse(e.data) });
+    } catch {
+      // Ignore malformed frames.
+    }
+  };
   const onMessageUpdated = (e: MessageEvent) => {
     try {
       handlers.onEvent?.({ event: "ticket_message:updated", data: JSON.parse(e.data) });
@@ -541,6 +623,8 @@ export function subscribeTicketEvents(
   source.addEventListener("ticket_task:issue_deleted", onDeleted as EventListener);
   source.addEventListener("ticket_discussion:updated", onDiscussionUpdated as EventListener);
   source.addEventListener("ticket_discussion:delta", onDiscussionDelta as EventListener);
+  source.addEventListener("ticket_collection:updated", onCollectionUpdated as EventListener);
+  source.addEventListener("ticket_collection:delta", onCollectionDelta as EventListener);
   source.addEventListener("ticket_message:updated", onMessageUpdated as EventListener);
   source.addEventListener("ticket_message:delta", onMessageDelta as EventListener);
   source.onerror = () => handlers.onError?.();
