@@ -943,23 +943,75 @@ describe("ticket workbench pages", () => {
     expect(screen.queryByRole("menuitem", { name: /王敏/ })).not.toBeInTheDocument();
   });
 
-  it("opens the create dialog in manual mode without a switch-to-agent button", () => {
-    renderPage(<TicketsWorkbenchPage />, "/tickets");
-    fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
-    const dialog = screen.getByRole("dialog");
-    expect(dialog).toBeInTheDocument();
-    expect(
-      screen.getByRole("textbox", { name: "Describe the ticket in one sentence" }),
-    ).toBeInTheDocument();
-    expect(within(dialog).queryByText("No project")).not.toBeInTheDocument();
-    expect(within(dialog).queryByText("Project")).not.toBeInTheDocument();
-    expect(within(dialog).queryByText("Version")).not.toBeInTheDocument();
-    expect(
-      within(dialog).queryByRole("button", { name: /Switch to agent/ }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(dialog).getByRole("button", { name: /Create ticket/ }),
-    ).toBeInTheDocument();
+  it("opens the create dialog in manual mode and switches to agent mode", () => {
+    replaceTicketAgentSettings({
+      workspaceId: "ws-1",
+      workspaceName: "tvc_v0",
+      allowlist: ["agent-1", "agent-2"],
+      defaultAgentId: "agent-1",
+      actorUserId: "user-1",
+      canManage: true,
+      workspaces: [{ id: "ws-1", name: "tvc_v0", slug: "tvc-v0" }],
+      members: [],
+      agents: [
+        { id: "agent-1", name: "需求澄清专家" },
+        { id: "agent-2", name: "业务咖" },
+      ],
+    });
+    try {
+      renderPage(<TicketsWorkbenchPage />, "/tickets");
+      fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
+      const dialog = screen.getByRole("dialog");
+      expect(dialog).toBeInTheDocument();
+      expect(
+        screen.getByRole("textbox", { name: "Describe the ticket in one sentence" }),
+      ).toBeInTheDocument();
+      expect(within(dialog).queryByText("No project")).not.toBeInTheDocument();
+      expect(within(dialog).queryByText("Project")).not.toBeInTheDocument();
+      expect(within(dialog).queryByText("Version")).not.toBeInTheDocument();
+      expect(
+        within(dialog).getByRole("button", { name: /Switch to Agent/i }),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByRole("button", { name: /Create ticket/ }),
+      ).toBeInTheDocument();
+
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: /Switch to Agent/i }),
+      );
+      expect(
+        within(dialog).getAllByText("Create with agent").length,
+      ).toBeGreaterThan(0);
+      expect(within(dialog).getByText("Created by")).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(/需求澄清专家 will start working right after creation/),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByRole("button", { name: /需求澄清专家/ }),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByRole("textbox", { name: /Tell the agent what to do/ }),
+      ).toBeInTheDocument();
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: /Switch to Manual/i }),
+      );
+      expect(
+        within(dialog).getAllByText("Create manually").length,
+      ).toBeGreaterThan(0);
+      expect(
+        within(dialog).getByRole("textbox", { name: "Describe the ticket in one sentence" }),
+      ).toBeInTheDocument();
+    } finally {
+      replaceTicketAgentSettings({
+        workspaceId: "",
+        allowlist: [],
+        actorUserId: "",
+        canManage: false,
+        workspaces: [],
+        members: [],
+        agents: [],
+      });
+    }
   });
 });
 

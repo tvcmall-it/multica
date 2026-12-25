@@ -17,6 +17,11 @@ import {
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import { Switch } from "@multica/ui/components/ui/switch";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@multica/ui/components/ui/tooltip";
 import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
 import {
   DropdownMenu,
@@ -91,12 +96,6 @@ export interface CreateTicketDialogDefaults {
 
 type CreateMode = "agent" | "manual";
 
-const MOCK_AGENTS = [
-  { id: "agent-mika", name: "Mika" },
-  { id: "agent-coder", name: "编码助手" },
-  { id: "agent-frontend", name: "前端工程" },
-];
-
 const WORKBENCH_SOURCES: TicketSource[] = ["business", "product", "developer"];
 
 const SEND_SHORTCUT = createShortcutChord("Enter", { primary: true });
@@ -113,6 +112,7 @@ export function CreateTicketDialog({
   defaults?: CreateTicketDialogDefaults;
 }) {
   const { t } = useT("tickets");
+  const { t: tModals } = useT("modals");
   const labels = useTicketLabels();
   const locale = useLocale();
   const user = useAuthStore((state) => state.user);
@@ -191,6 +191,7 @@ export function CreateTicketDialog({
         ? { type: "agent", id: defaultAgent.id, name: defaultAgent.name }
         : { type: "none", name: "" },
     );
+    setActorId(defaultAgent?.id ?? agentSettings.agents[0]?.id ?? "");
     setExpectedLaunchedAt(addDaysDateOnly(14));
   }, [
     open,
@@ -201,7 +202,9 @@ export function CreateTicketDialog({
   ]);
 
   const typeOptions = ticketTypesForSource(source);
-  const selectedActor = MOCK_AGENTS.find((agent) => agent.id === actorId);
+  const ticketAgentSettings = getTicketAgentSettings();
+  const availableAgents = ticketAgentSettings.agents;
+  const selectedActor = availableAgents.find((item) => item.id === actorId);
   const relatedTicket = relatedTicketId ? findMockTicket(relatedTicketId) : undefined;
   const actorName = user?.name || user?.email || MOCK_CURRENT_USER;
 
@@ -239,7 +242,10 @@ export function CreateTicketDialog({
       source,
       reporterName: actorName,
       reporterEmail: user?.email,
-      assignee: selectedActor.name,
+      assignee: "未分配",
+      assigneeType: "none",
+      agentId: selectedActor.id,
+      agentName: selectedActor.name,
       status: "pending",
       relatedTicketId: relatedTicketId || undefined,
     });
@@ -307,10 +313,53 @@ export function CreateTicketDialog({
   };
 
   const switchToManualMode = () => {
+    if (selectedActor) {
+      setAgent({
+        type: "agent",
+        id: selectedActor.id,
+        name: selectedActor.name,
+      });
+    }
     setMode("manual");
     if (expanded && !description.trim()) {
       setDescription(t(($) => $.create.description_template));
     }
+  };
+
+  const switchToAgentMode = () => {
+    const latestTitle = (
+      titleEditorRef.current?.getText() ?? titleValueRef.current
+    ).trim();
+    const pendingDescription = descEditorRef.current?.flushPendingUpdate?.();
+    const latestDescription = (
+      pendingDescription ??
+      descEditorRef.current?.getMarkdown() ??
+      description
+    ).trim();
+    if (!prompt.trim()) {
+      const seeded = [latestTitle, latestDescription]
+        .filter(Boolean)
+        .join("\n\n");
+      if (seeded) setPrompt(seeded);
+    }
+    const preferredAgentId =
+      (agent.type === "agent" && agent.id ? agent.id : "") ||
+      actorId ||
+      ticketAgentSettings.defaultAgentId ||
+      availableAgents[0]?.id ||
+      "";
+    const validAgentId = availableAgents.some(
+      (item) => item.id === preferredAgentId,
+    )
+      ? preferredAgentId
+      : ticketAgentSettings.defaultAgentId &&
+          availableAgents.some(
+            (item) => item.id === ticketAgentSettings.defaultAgentId,
+          )
+        ? ticketAgentSettings.defaultAgentId
+        : availableAgents[0]?.id ?? "";
+    setActorId(validAgentId);
+    setMode("agent");
   };
 
   return (
@@ -398,7 +447,12 @@ export function CreateTicketDialog({
                   >
                     {selectedActor ? (
                       <>
-                        <InitialAvatar name={selectedActor.name} size="sm" kind="agent" />
+                        <InitialAvatar
+                          name={selectedActor.name}
+                          avatarUrl={selectedActor.avatarUrl}
+                          size="sm"
+                          kind="agent"
+                        />
                         <span className="text-foreground">{selectedActor.name}</span>
                       </>
                     ) : (
@@ -406,20 +460,25 @@ export function CreateTicketDialog({
                     )}
                     <ChevronDown className="size-3.5" />
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="w-56">
+                  <DropdownMenuContent align="start" className="max-h-72 w-56 overflow-y-auto">
                     <DropdownMenuGroup>
                       <DropdownMenuLabel>{t(($) => $.create.agents_group)}</DropdownMenuLabel>
-                      {MOCK_AGENTS.map((agent) => (
+                      {availableAgents.map((item) => (
                         <DropdownMenuItem
-                          key={agent.id}
-                          onClick={() => setActorId(agent.id)}
+                          key={item.id}
+                          onClick={() => setActorId(item.id)}
                           className="justify-between"
                         >
                           <span className="flex items-center gap-2">
-                            <InitialAvatar name={agent.name} size="sm" kind="agent" />
-                            {agent.name}
+                            <InitialAvatar
+                              name={item.name}
+                              avatarUrl={item.avatarUrl}
+                              size="sm"
+                              kind="agent"
+                            />
+                            {item.name}
                           </span>
-                          {agent.id === actorId && <Check />}
+                          {item.id === actorId && <Check />}
                         </DropdownMenuItem>
                       ))}
                     </DropdownMenuGroup>
@@ -448,6 +507,22 @@ export function CreateTicketDialog({
                 />
               </div>
             </div>
+
+            {selectedActor && (
+              <div className="flex shrink-0 items-center gap-1.5 px-5 pb-1.5 text-caption text-muted-foreground">
+                <InitialAvatar
+                  name={selectedActor.name}
+                  avatarUrl={selectedActor.avatarUrl}
+                  size="xs"
+                  kind="agent"
+                />
+                <span className="truncate">
+                  {tModals(($) => $.run_confirm.create_will_start, {
+                    name: selectedActor.name,
+                  })}
+                </span>
+              </div>
+            )}
 
             {/* Property toolbar */}
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pb-2">
@@ -525,7 +600,7 @@ export function CreateTicketDialog({
               <Button
                 size="sm"
                 onClick={submitAgent}
-                disabled={!prompt.trim() || !actorId}
+                disabled={!prompt.trim() || !selectedActor}
                 className="justify-self-end"
               >
                 {t(($) => $.create.submit_agent)}
@@ -687,6 +762,23 @@ export function CreateTicketDialog({
                   onSelect={(file) => descEditorRef.current?.uploadFile(file)}
                 />
               </div>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      onClick={switchToAgentMode}
+                      className="group relative flex shrink-0 cursor-pointer items-center gap-1.5 justify-self-end rounded-sm bg-brand/5 px-2 py-1 text-caption text-muted-foreground transition-colors hover:bg-brand/10 hover:text-foreground"
+                    >
+                      <ArrowLeftRight className="size-3.5 text-brand transition-transform duration-150 ease-ui-out group-hover:rotate-180 motion-reduce:transition-none" />
+                      {tModals(($) => $.create_issue.switch_to_agent)}
+                    </button>
+                  }
+                />
+                <TooltipContent side="top">
+                  {tModals(($) => $.create_issue.switch_to_agent_tooltip)}
+                </TooltipContent>
+              </Tooltip>
               <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-caption text-muted-foreground select-none">
                 <Switch size="sm" checked={keepOpen} onCheckedChange={setKeepOpen} />
                 {t(($) => $.create.create_another)}
