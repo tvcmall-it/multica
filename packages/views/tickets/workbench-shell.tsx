@@ -522,9 +522,15 @@ export function TicketWorkbenchShell({
                 <PanelSection label={t(($) => $.nav.section_settings)}>
                   <PanelList>
                     <PanelLink
-                      href={ticketPaths.ticketSettings()}
+                      href={`${ticketPaths.ticketSettings()}?tab=runtime`}
+                      label={t(($) => $.settings.runtime_section)}
+                      active={tabParam !== "requirements"}
+                      icon={<Bot />}
+                    />
+                    <PanelLink
+                      href={`${ticketPaths.ticketSettings()}?tab=requirements`}
                       label={t(($) => $.nav.settings_requirements)}
-                      active
+                      active={tabParam === "requirements"}
                       icon={<SettingsIcon />}
                     />
                   </PanelList>

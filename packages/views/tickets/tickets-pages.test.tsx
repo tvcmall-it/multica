@@ -1475,12 +1475,27 @@ describe("ticket discussion thread", () => {
 });
 
 describe("ticket settings page", () => {
-  it("shows the requirements submenu under settings", () => {
+  it("shows agent runtime first and requirements second under settings", () => {
     renderPage(<TicketsSettingsPage />, "/tickets/settings");
     const sidebar = document.querySelector('[data-mc="sidebar"]') as HTMLElement;
-    const link = within(sidebar).getByRole("link", { name: "Requirements" });
-    expect(link).toHaveAttribute("href", "/tickets/settings");
+    const runtime = within(sidebar).getByRole("link", { name: "Agent runtime" });
+    const requirements = within(sidebar).getByRole("link", {
+      name: "Requirements",
+    });
+    expect(runtime).toHaveAttribute("href", "/tickets/settings?tab=runtime");
+    expect(runtime).toHaveAttribute("aria-current", "page");
+    expect(requirements).toHaveAttribute(
+      "href",
+      "/tickets/settings?tab=requirements",
+    );
+    expect(requirements).not.toHaveAttribute("aria-current", "page");
     expect(within(sidebar).getAllByText("Settings").length).toBeGreaterThan(0);
+    expect(
+      screen.getByRole("heading", { name: "Agent runtime" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: "Default agent" }),
+    ).not.toBeInTheDocument();
   });
 
   it("loads agent workspace settings and saves the allowlist", async () => {
@@ -1527,8 +1542,8 @@ describe("ticket settings page", () => {
     try {
       renderPage(<TicketsSettingsPage />, "/tickets/settings");
       expect(
-        screen.getAllByText("Ticket agent settings").length,
-      ).toBeGreaterThan(0);
+        screen.getByRole("heading", { name: "Agent runtime" }),
+      ).toBeInTheDocument();
       expect(screen.getByText("需求澄清专家")).toBeInTheDocument();
       expect(
         document.querySelector(
@@ -1599,7 +1614,10 @@ describe("ticket settings page", () => {
       .spyOn(ticketApi, "updateAgentSettings")
       .mockResolvedValue(dto);
     try {
-      renderPage(<TicketsSettingsPage />, "/tickets/settings");
+      renderPage(<TicketsSettingsPage />, "/tickets/settings", "tab=requirements");
+      expect(
+        screen.getByRole("heading", { name: "Requirements" }),
+      ).toBeInTheDocument();
       const save = screen.getByRole("button", { name: "Save" });
       expect(save).toBeDisabled();
       const user = userEvent.setup();

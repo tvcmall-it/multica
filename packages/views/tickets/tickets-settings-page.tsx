@@ -12,11 +12,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@multica/ui/components/ui/select";
-import { CircleUser, Settings as SettingsIcon } from "@multica/ui/icons";
+import { Bot, CircleUser, Settings as SettingsIcon } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { ticketApi } from "./api";
 import { mapAgentSettings } from "./agent-settings";
 import { useT } from "../i18n";
+import { useOptionalNavigation } from "../navigation";
 import { PageHeader } from "../layout/page-header";
 import { InitialAvatar } from "./labels";
 import {
@@ -42,6 +43,11 @@ const SELECT_TRIGGER_CLASS = "h-9 w-full sm:w-64";
 
 export function TicketsSettingsPage() {
   const { t } = useT("tickets");
+  const navigation = useOptionalNavigation();
+  const settingsTab =
+    navigation?.searchParams.get("tab") === "requirements"
+      ? "requirements"
+      : "runtime";
   const initial = useMemo(() => getTicketAgentSettings(), []);
   const [saved, setSaved] = useState<TicketAgentSettings>(initial);
   const [workspaceId, setWorkspaceId] = useState(initial.workspaceId);
@@ -239,20 +245,33 @@ export function TicketsSettingsPage() {
         <PageHeader>
           <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
             <h1 className="flex min-w-0 items-center gap-2 px-2 text-body font-medium">
-              <SettingsIcon
-                aria-hidden="true"
-                className="size-4 shrink-0 text-muted-foreground"
-              />
-              <span className="truncate">{t(($) => $.settings.title)}</span>
+              {settingsTab === "runtime" ? (
+                <Bot
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+              ) : (
+                <SettingsIcon
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+              )}
+              <span className="truncate">
+                {settingsTab === "runtime"
+                  ? t(($) => $.settings.runtime_section)
+                  : t(($) => $.nav.settings_requirements)}
+              </span>
             </h1>
           </div>
         </PageHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
-            <p className="px-1 text-body text-muted-foreground">
-              {t(($) => $.settings.description)}
-            </p>
+            {settingsTab === "runtime" && (
+              <p className="px-1 text-body text-muted-foreground">
+                {t(($) => $.settings.description)}
+              </p>
+            )}
 
             {readOnly && (
               <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-caption text-muted-foreground">
@@ -260,275 +279,274 @@ export function TicketsSettingsPage() {
               </div>
             )}
 
-            <section className="flex flex-col gap-2.5">
-              <h2 className={cn(SECTION_HEADING_CLASS, "text-caption font-medium text-muted-foreground")}>
-                {t(($) => $.settings.defaults_section)}
-              </h2>
-              <div className={CARD_CLASS}>
-                <div className={ROW_CLASS}>
-                  <div className={ROW_TEXT_CLASS}>
-                    <label
-                      htmlFor="ticket-default-agent"
-                      className={ROW_LABEL_CLASS}
+            {settingsTab === "requirements" && (
+              <section className="flex flex-col gap-2.5">
+                <h2 className={cn(SECTION_HEADING_CLASS, "text-caption font-medium text-muted-foreground")}>
+                  {t(($) => $.settings.defaults_section)}
+                </h2>
+                <div className={CARD_CLASS}>
+                  <div className={ROW_CLASS}>
+                    <div className={ROW_TEXT_CLASS}>
+                      <label
+                        htmlFor="ticket-default-agent"
+                        className={ROW_LABEL_CLASS}
+                      >
+                        {t(($) => $.settings.default_agent_label)}
+                      </label>
+                      <p className={ROW_HINT_CLASS}>
+                        {t(($) => $.settings.default_agent_hint)}
+                      </p>
+                    </div>
+                    <Select
+                      items={defaultAgentItems}
+                      value={defaultAgentId || NONE_VALUE}
+                      onValueChange={(value) =>
+                        setDefaultAgentId(
+                          !value || value === NONE_VALUE ? "" : value,
+                        )
+                      }
+                      disabled={
+                        readOnly ||
+                        saving ||
+                        !workspaceId ||
+                        loadingOptions ||
+                        defaultAgentOptions.length === 0
+                      }
                     >
-                      {t(($) => $.settings.default_agent_label)}
-                    </label>
-                    <p className={ROW_HINT_CLASS}>
-                      {t(($) => $.settings.default_agent_hint)}
-                    </p>
-                  </div>
-                  <Select
-                    items={defaultAgentItems}
-                    value={defaultAgentId || NONE_VALUE}
-                    onValueChange={(value) =>
-                      setDefaultAgentId(
-                        !value || value === NONE_VALUE ? "" : value,
-                      )
-                    }
-                    disabled={
-                      readOnly ||
-                      saving ||
-                      !workspaceId ||
-                      loadingOptions ||
-                      defaultAgentOptions.length === 0
-                    }
-                  >
-                    <SelectTrigger
-                      id="ticket-default-agent"
-                      size="sm"
-                      className={SELECT_TRIGGER_CLASS}
-                      aria-label={t(($) => $.settings.default_agent_label)}
-                    >
-                      <SelectValue>
-                        <span className="flex min-w-0 items-center gap-2">
-                          {selectedDefaultAgent ? (
-                            <>
+                      <SelectTrigger
+                        id="ticket-default-agent"
+                        size="sm"
+                        className={SELECT_TRIGGER_CLASS}
+                        aria-label={t(($) => $.settings.default_agent_label)}
+                      >
+                        <SelectValue>
+                          <span className="flex min-w-0 items-center gap-2">
+                            {selectedDefaultAgent ? (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className="flex shrink-0 items-center"
+                                >
+                                  <InitialAvatar
+                                    name={selectedDefaultAgent.name}
+                                    avatarUrl={selectedDefaultAgent.avatarUrl}
+                                    size="xs"
+                                    kind="agent"
+                                  />
+                                </span>
+                                <span className="truncate">
+                                  {selectedDefaultAgent.name}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <CircleUser className="size-4 shrink-0 text-muted-foreground" />
+                                <span className="truncate text-muted-foreground">
+                                  {t(($) => $.settings.default_agent_unset)}
+                                </span>
+                              </>
+                            )}
+                          </span>
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent align="end">
+                        <SelectGroup>
+                          <SelectItem value={NONE_VALUE}>
+                            <CircleUser className="size-4 shrink-0 text-muted-foreground" />
+                            <span className="truncate">
+                              {t(($) => $.settings.default_agent_unset)}
+                            </span>
+                          </SelectItem>
+                          {defaultAgentOptions.map((agent) => (
+                            <SelectItem key={agent.id} value={agent.id}>
                               <span
                                 aria-hidden="true"
                                 className="flex shrink-0 items-center"
                               >
                                 <InitialAvatar
-                                  name={selectedDefaultAgent.name}
-                                  avatarUrl={selectedDefaultAgent.avatarUrl}
+                                  name={agent.name}
+                                  avatarUrl={agent.avatarUrl}
                                   size="xs"
                                   kind="agent"
                                 />
                               </span>
-                              <span className="truncate">
-                                {selectedDefaultAgent.name}
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <CircleUser className="size-4 shrink-0 text-muted-foreground" />
-                              <span className="truncate text-muted-foreground">
-                                {t(($) => $.settings.default_agent_unset)}
-                              </span>
-                            </>
-                          )}
-                        </span>
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent align="end">
-                      <SelectGroup>
-                        <SelectItem value={NONE_VALUE}>
-                          <CircleUser className="size-4 shrink-0 text-muted-foreground" />
-                          <span className="truncate">
-                            {t(($) => $.settings.default_agent_unset)}
-                          </span>
-                        </SelectItem>
-                        {defaultAgentOptions.map((agent) => (
-                          <SelectItem key={agent.id} value={agent.id}>
-                            <span
-                              aria-hidden="true"
-                              className="flex shrink-0 items-center"
-                            >
-                              <InitialAvatar
-                                name={agent.name}
-                                avatarUrl={agent.avatarUrl}
-                                size="xs"
-                                kind="agent"
-                              />
-                            </span>
-                            <span className="truncate">{agent.name}</span>
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
+                              <span className="truncate">{agent.name}</span>
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
-              </div>
-            </section>
+              </section>
+            )}
 
-            <section className="flex flex-col gap-2.5">
-              <h2 className={cn(SECTION_HEADING_CLASS, "text-caption font-medium text-muted-foreground")}>
-                {t(($) => $.settings.runtime_section)}
-              </h2>
+            {settingsTab === "runtime" && (
               <div className={cn(CARD_CLASS, "divide-y divide-border")}>
-                <div className={ROW_CLASS}>
-                  <div className={ROW_TEXT_CLASS}>
-                    <label
-                      htmlFor="ticket-agent-workspace"
-                      className={ROW_LABEL_CLASS}
-                    >
-                      {t(($) => $.settings.workspace_label)}
-                    </label>
-                    <p className={ROW_HINT_CLASS}>
-                      {t(($) => $.settings.workspace_hint)}
-                    </p>
-                  </div>
-                  <Select
-                    items={workspaceItems}
-                    value={workspaceId || NONE_VALUE}
-                    onValueChange={(value) =>
-                      void changeWorkspace(
-                        !value || value === NONE_VALUE ? "" : value,
-                      )
-                    }
-                    disabled={readOnly || saving}
-                  >
-                    <SelectTrigger
-                      id="ticket-agent-workspace"
-                      size="sm"
-                      className={SELECT_TRIGGER_CLASS}
-                      aria-label={t(($) => $.settings.workspace_label)}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent align="end">
-                      <SelectGroup>
-                        {workspaceItems.map((item) => (
-                          <SelectItem key={item.value} value={item.value}>
-                            {item.label}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className={ROW_CLASS}>
-                  <div className={ROW_TEXT_CLASS}>
-                    <label
-                      htmlFor="ticket-agent-actor"
-                      className={ROW_LABEL_CLASS}
-                    >
-                      {t(($) => $.settings.actor_label)}
-                    </label>
-                    <p className={ROW_HINT_CLASS}>
-                      {t(($) => $.settings.actor_hint)}
-                    </p>
-                  </div>
-                  <Select
-                    items={actorItems}
-                    value={actorUserId || NONE_VALUE}
-                    onValueChange={(value) => {
-                      if (value && value !== NONE_VALUE) {
-                        setActorUserId(value);
-                      } else {
-                        setActorUserId("");
-                      }
-                    }}
-                    disabled={
-                      readOnly ||
-                      saving ||
-                      !workspaceId ||
-                      loadingOptions
-                    }
-                  >
-                    <SelectTrigger
-                      id="ticket-agent-actor"
-                      size="sm"
-                      className={SELECT_TRIGGER_CLASS}
-                      aria-label={t(($) => $.settings.actor_label)}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent align="end">
-                      <SelectGroup>
-                        {actorItems.map((item) => (
-                          <SelectItem key={item.value} value={item.value}>
-                            {item.label}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="px-4 py-3.5">
-                  <div className={ROW_TEXT_CLASS}>
-                    <div className={ROW_LABEL_CLASS}>
-                      {t(($) => $.settings.allowlist_label)}
+                  <div className={ROW_CLASS}>
+                    <div className={ROW_TEXT_CLASS}>
+                      <label
+                        htmlFor="ticket-agent-workspace"
+                        className={ROW_LABEL_CLASS}
+                      >
+                        {t(($) => $.settings.workspace_label)}
+                      </label>
+                      <p className={ROW_HINT_CLASS}>
+                        {t(($) => $.settings.workspace_hint)}
+                      </p>
                     </div>
-                    <p className={ROW_HINT_CLASS}>
-                      {t(($) => $.settings.allowlist_hint)}
-                    </p>
+                    <Select
+                      items={workspaceItems}
+                      value={workspaceId || NONE_VALUE}
+                      onValueChange={(value) =>
+                        void changeWorkspace(
+                          !value || value === NONE_VALUE ? "" : value,
+                        )
+                      }
+                      disabled={readOnly || saving}
+                    >
+                      <SelectTrigger
+                        id="ticket-agent-workspace"
+                        size="sm"
+                        className={SELECT_TRIGGER_CLASS}
+                        aria-label={t(($) => $.settings.workspace_label)}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent align="end">
+                        <SelectGroup>
+                          {workspaceItems.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>
+                              {item.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
                   </div>
-                  <div className="mt-3 overflow-hidden rounded-lg border border-border bg-background/40">
-                    {!workspaceId ? (
-                      <p className="px-3 py-3 text-caption text-muted-foreground">
-                        {t(($) => $.settings.select_workspace_first)}
+
+                  <div className={ROW_CLASS}>
+                    <div className={ROW_TEXT_CLASS}>
+                      <label
+                        htmlFor="ticket-agent-actor"
+                        className={ROW_LABEL_CLASS}
+                      >
+                        {t(($) => $.settings.actor_label)}
+                      </label>
+                      <p className={ROW_HINT_CLASS}>
+                        {t(($) => $.settings.actor_hint)}
                       </p>
-                    ) : loadingOptions ? (
-                      <p className="px-3 py-3 text-caption text-muted-foreground">
-                        {t(($) => $.settings.loading_agents)}
-                      </p>
-                    ) : agents.length === 0 ? (
-                      <p className="px-3 py-3 text-caption text-muted-foreground">
-                        {t(($) => $.settings.no_agents)}
-                      </p>
-                    ) : (
-                      <div className="divide-y divide-border/60">
-                        {agents.map((agent) => {
-                          const checked = allowlist.includes(agent.id);
-                          return (
-                            <label
-                              key={agent.id}
-                              className={cn(
-                                "flex cursor-pointer items-start gap-3 px-3 py-2.5 transition-colors hover:bg-muted/40",
-                                (readOnly || saving) &&
-                                  "cursor-default opacity-70",
-                              )}
-                            >
-                              <Checkbox
-                                checked={checked}
-                                disabled={readOnly || saving}
-                                onCheckedChange={(next) =>
-                                  toggleAgent(agent.id, Boolean(next))
-                                }
-                                className="mt-1"
-                              />
-                              <span
-                                aria-hidden="true"
-                                className="mt-0.5 flex shrink-0 items-center"
-                              >
-                                <InitialAvatar
-                                  name={agent.name}
-                                  avatarUrl={agent.avatarUrl}
-                                  size="sm"
-                                  kind="agent"
-                                />
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="block truncate text-body font-medium text-foreground">
-                                  {agent.name}
-                                </span>
-                                {agent.description && (
-                                  <span className="mt-0.5 block text-caption text-muted-foreground">
-                                    {agent.description}
-                                  </span>
-                                )}
-                              </span>
-                            </label>
-                          );
-                        })}
+                    </div>
+                    <Select
+                      items={actorItems}
+                      value={actorUserId || NONE_VALUE}
+                      onValueChange={(value) => {
+                        if (value && value !== NONE_VALUE) {
+                          setActorUserId(value);
+                        } else {
+                          setActorUserId("");
+                        }
+                      }}
+                      disabled={
+                        readOnly ||
+                        saving ||
+                        !workspaceId ||
+                        loadingOptions
+                      }
+                    >
+                      <SelectTrigger
+                        id="ticket-agent-actor"
+                        size="sm"
+                        className={SELECT_TRIGGER_CLASS}
+                        aria-label={t(($) => $.settings.actor_label)}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent align="end">
+                        <SelectGroup>
+                          {actorItems.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>
+                              {item.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="px-4 py-3.5">
+                    <div className={ROW_TEXT_CLASS}>
+                      <div className={ROW_LABEL_CLASS}>
+                        {t(($) => $.settings.allowlist_label)}
                       </div>
-                    )}
+                      <p className={ROW_HINT_CLASS}>
+                        {t(($) => $.settings.allowlist_hint)}
+                      </p>
+                    </div>
+                    <div className="mt-3 overflow-hidden rounded-lg border border-border bg-background/40">
+                      {!workspaceId ? (
+                        <p className="px-3 py-3 text-caption text-muted-foreground">
+                          {t(($) => $.settings.select_workspace_first)}
+                        </p>
+                      ) : loadingOptions ? (
+                        <p className="px-3 py-3 text-caption text-muted-foreground">
+                          {t(($) => $.settings.loading_agents)}
+                        </p>
+                      ) : agents.length === 0 ? (
+                        <p className="px-3 py-3 text-caption text-muted-foreground">
+                          {t(($) => $.settings.no_agents)}
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-border/60">
+                          {agents.map((agent) => {
+                            const checked = allowlist.includes(agent.id);
+                            return (
+                              <label
+                                key={agent.id}
+                                className={cn(
+                                  "flex cursor-pointer items-start gap-3 px-3 py-2.5 transition-colors hover:bg-muted/40",
+                                  (readOnly || saving) &&
+                                    "cursor-default opacity-70",
+                                )}
+                              >
+                                <Checkbox
+                                  checked={checked}
+                                  disabled={readOnly || saving}
+                                  onCheckedChange={(next) =>
+                                    toggleAgent(agent.id, Boolean(next))
+                                  }
+                                  className="mt-1"
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className="mt-0.5 flex shrink-0 items-center"
+                                >
+                                  <InitialAvatar
+                                    name={agent.name}
+                                    avatarUrl={agent.avatarUrl}
+                                    size="sm"
+                                    kind="agent"
+                                  />
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-body font-medium text-foreground">
+                                    {agent.name}
+                                  </span>
+                                  {agent.description && (
+                                    <span className="mt-0.5 block text-caption text-muted-foreground">
+                                      {agent.description}
+                                    </span>
+                                  )}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            </section>
+            )}
 
             {!readOnly && (
               <div className="flex items-center justify-end gap-2 px-1 pt-1">
