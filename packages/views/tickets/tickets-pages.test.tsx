@@ -1562,6 +1562,7 @@ describe("ticket settings page", () => {
           workspace_id: "ws-1",
           allowlist: ["agent-1", "agent-2"],
           default_agent_id: "",
+          requirement_collector_agent_id: "",
           actor_user_id: "user-1",
         });
       });
@@ -1636,6 +1637,76 @@ describe("ticket settings page", () => {
           workspace_id: "ws-1",
           allowlist: ["agent-1", "agent-2"],
           default_agent_id: "agent-2",
+          requirement_collector_agent_id: "",
+          actor_user_id: "user-1",
+        });
+      });
+    } finally {
+      updateSpy.mockRestore();
+    }
+  });
+
+  it("selects and saves a single requirement collector agent", async () => {
+    const initial = {
+      workspaceId: "ws-1",
+      workspaceName: "tvc_v0",
+      allowlist: ["agent-1", "agent-2"],
+      defaultAgentId: "agent-1",
+      actorUserId: "user-1",
+      actorName: "Alfred",
+      actorEmail: "alfred@example.com",
+      canManage: true,
+      workspaces: [{ id: "ws-1", name: "tvc_v0", slug: "tvc-v0" }],
+      members: [
+        { userId: "user-1", name: "Alfred", email: "alfred@example.com" },
+      ],
+      agents: [
+        { id: "agent-1", name: "需求澄清专家", description: "需求澄清" },
+        { id: "agent-2", name: "业务咖", description: "业务分析" },
+      ],
+    };
+    replaceTicketAgentSettings(initial);
+    const dto = {
+      workspace_id: "ws-1",
+      workspace_name: "tvc_v0",
+      allowlist: ["agent-1", "agent-2"],
+      default_agent_id: "agent-1",
+      requirement_collector_agent_id: "agent-2",
+      actor_user_id: "user-1",
+      actor_name: "Alfred",
+      actor_email: "alfred@example.com",
+      can_manage: true,
+      workspaces: [{ id: "ws-1", name: "tvc_v0", slug: "tvc-v0" }],
+      members: [{ user_id: "user-1", name: "Alfred", email: "alfred@example.com" }],
+      agents: [
+        { id: "agent-1", name: "需求澄清专家", description: "需求澄清" },
+        { id: "agent-2", name: "业务咖", description: "业务分析" },
+      ],
+    };
+    const updateSpy = vi
+      .spyOn(ticketApi, "updateAgentSettings")
+      .mockResolvedValue(dto);
+    try {
+      renderPage(<TicketsSettingsPage />, "/tickets/settings", "tab=requirements");
+      const save = screen.getByRole("button", { name: "Save" });
+      expect(save).toBeDisabled();
+      const user = userEvent.setup();
+      await user.click(
+        screen.getByRole("combobox", { name: "Requirement collector agent" }),
+      );
+      const option = await screen.findByRole("option", { name: "业务咖" });
+      await user.click(option);
+      expect(
+        screen.getByRole("combobox", { name: "Requirement collector agent" }),
+      ).toHaveTextContent("业务咖");
+      expect(save).toBeEnabled();
+      fireEvent.click(save);
+      await waitFor(() => {
+        expect(updateSpy).toHaveBeenCalledWith({
+          workspace_id: "ws-1",
+          allowlist: ["agent-1", "agent-2"],
+          default_agent_id: "agent-1",
+          requirement_collector_agent_id: "agent-2",
           actor_user_id: "user-1",
         });
       });

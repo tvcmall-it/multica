@@ -240,6 +240,7 @@ export interface TicketAgentSettings {
   workspaceName?: string;
   allowlist: string[];
   defaultAgentId?: string;
+  requirementCollectorAgentId?: string;
   actorUserId: string;
   actorName?: string;
   actorEmail?: string;

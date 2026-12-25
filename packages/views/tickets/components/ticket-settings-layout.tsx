@@ -393,6 +393,17 @@ export function TicketSettingsSidebar({
         description: t(($) => $.settings.default_agent_hint),
         keywords: ["default agent", "agent", "默认智能体", "智能体"],
       },
+      {
+        tab: "requirements",
+        anchor: "requirement-collector",
+        title: t(($) => $.settings.requirement_collector_label),
+        description: t(($) => $.settings.requirement_collector_hint),
+        keywords: [
+          "requirement collector agent",
+          "collector",
+          "需求收集智能体",
+        ],
+      },
     ],
     [t],
   );

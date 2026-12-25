@@ -593,7 +593,10 @@
     "default_agent_label": "默认智能体",
     "default_agent_hint": "新建工单时默认选中的智能体，仍可在创建工单时修改。",
     "default_agent_unset": "不设置（未分配）",
-    "default_agent_none_available": "暂无可用智能体"
+    "default_agent_none_available": "暂无可用智能体",
+    "requirement_collector_label": "需求收集智能体",
+    "requirement_collector_hint": "用于收集和澄清需求的智能体，只能选择一个。",
+    "requirement_collector_unset": "不设置（未分配）"
   },
   "discussion": {
     "title": "讨论",

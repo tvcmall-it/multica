@@ -67,6 +67,8 @@ export function TicketsSettingsPage() {
   const [defaultAgentId, setDefaultAgentId] = useState(
     initial.defaultAgentId ?? "",
   );
+  const [requirementCollectorAgentId, setRequirementCollectorAgentId] =
+    useState(initial.requirementCollectorAgentId ?? "");
   const [allowlist, setAllowlist] = useState<string[]>(initial.allowlist);
   const [members, setMembers] = useState<TicketAgentSettingMember[]>(initial.members);
   const [agents, setAgents] = useState<TicketAgentSettingAgent[]>(initial.agents);
@@ -80,6 +82,8 @@ export function TicketsSettingsPage() {
     workspaceId !== saved.workspaceId ||
     actorUserId !== saved.actorUserId ||
     defaultAgentId !== (saved.defaultAgentId ?? "") ||
+    requirementCollectorAgentId !==
+      (saved.requirementCollectorAgentId ?? "") ||
     JSON.stringify([...allowlist].sort()) !==
       JSON.stringify([...saved.allowlist].sort());
 
@@ -199,15 +203,35 @@ export function TicketsSettingsPage() {
     [defaultAgentOptions, t],
   );
 
+  const requirementCollectorItems = useMemo(
+    () => [
+      {
+        value: NONE_VALUE,
+        label: t(($) => $.settings.requirement_collector_unset),
+      },
+      ...defaultAgentOptions.map((agent) => ({
+        value: agent.id,
+        label: agent.name,
+      })),
+    ],
+    [defaultAgentOptions, t],
+  );
+
   const selectedDefaultAgent = defaultAgentId
     ? defaultAgentOptions.find((agent) => agent.id === defaultAgentId) ??
       agents.find((agent) => agent.id === defaultAgentId)
+    : undefined;
+  const selectedCollectorAgent = requirementCollectorAgentId
+    ? defaultAgentOptions.find(
+        (agent) => agent.id === requirementCollectorAgentId,
+      ) ?? agents.find((agent) => agent.id === requirementCollectorAgentId)
     : undefined;
 
   const changeWorkspace = async (nextWorkspaceId: string) => {
     setWorkspaceId(nextWorkspaceId);
     setActorUserId("");
     setDefaultAgentId("");
+    setRequirementCollectorAgentId("");
     setAllowlist([]);
     if (!nextWorkspaceId) {
       setMembers([]);
@@ -259,6 +283,7 @@ export function TicketsSettingsPage() {
         workspace_id: workspaceId,
         allowlist,
         default_agent_id: defaultAgentId,
+        requirement_collector_agent_id: requirementCollectorAgentId,
         actor_user_id: actorUserId,
       });
       const mapped = mapAgentSettings(dto);
@@ -267,6 +292,9 @@ export function TicketsSettingsPage() {
       setWorkspaceId(mapped.workspaceId);
       setActorUserId(mapped.actorUserId);
       setDefaultAgentId(mapped.defaultAgentId ?? "");
+      setRequirementCollectorAgentId(
+        mapped.requirementCollectorAgentId ?? "",
+      );
       setAllowlist(mapped.allowlist);
       setMembers(mapped.members);
       setAgents(mapped.agents);
@@ -423,6 +451,104 @@ export function TicketsSettingsPage() {
                               <CircleUser className="size-4 shrink-0 text-muted-foreground" />
                               <span className="truncate">
                                 {t(($) => $.settings.default_agent_unset)}
+                              </span>
+                            </SelectItem>
+                            {defaultAgentOptions.map((agent) => (
+                              <SelectItem key={agent.id} value={agent.id}>
+                                <span
+                                  aria-hidden="true"
+                                  className="flex shrink-0 items-center"
+                                >
+                                  <InitialAvatar
+                                    name={agent.name}
+                                    avatarUrl={agent.avatarUrl}
+                                    size="xs"
+                                    kind="agent"
+                                  />
+                                </span>
+                                <span className="truncate">{agent.name}</span>
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </TicketSettingsRow>
+                    <TicketSettingsRow
+                      anchor="requirement-collector"
+                      label={t(($) => $.settings.requirement_collector_label)}
+                      description={t(
+                        ($) => $.settings.requirement_collector_hint,
+                      )}
+                      size="select-wide"
+                    >
+                      <Select
+                        items={requirementCollectorItems}
+                        value={requirementCollectorAgentId || NONE_VALUE}
+                        onValueChange={(value) =>
+                          setRequirementCollectorAgentId(
+                            !value || value === NONE_VALUE ? "" : value,
+                          )
+                        }
+                        disabled={
+                          readOnly ||
+                          saving ||
+                          !workspaceId ||
+                          loadingOptions ||
+                          defaultAgentOptions.length === 0
+                        }
+                      >
+                        <SelectTrigger
+                          id="ticket-requirement-collector-agent"
+                          size="sm"
+                          className="w-full"
+                          aria-label={t(
+                            ($) => $.settings.requirement_collector_label,
+                          )}
+                        >
+                          <SelectValue>
+                            <span className="flex min-w-0 items-center gap-2">
+                              {selectedCollectorAgent ? (
+                                <>
+                                  <span
+                                    aria-hidden="true"
+                                    className="flex shrink-0 items-center"
+                                  >
+                                    <InitialAvatar
+                                      name={selectedCollectorAgent.name}
+                                      avatarUrl={
+                                        selectedCollectorAgent.avatarUrl
+                                      }
+                                      size="xs"
+                                      kind="agent"
+                                    />
+                                  </span>
+                                  <span className="truncate">
+                                    {selectedCollectorAgent.name}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <CircleUser className="size-4 shrink-0 text-muted-foreground" />
+                                  <span className="truncate text-muted-foreground">
+                                    {t(
+                                      ($) =>
+                                        $.settings.requirement_collector_unset,
+                                    )}
+                                  </span>
+                                </>
+                              )}
+                            </span>
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent align="end">
+                          <SelectGroup>
+                            <SelectItem value={NONE_VALUE}>
+                              <CircleUser className="size-4 shrink-0 text-muted-foreground" />
+                              <span className="truncate">
+                                {t(
+                                  ($) =>
+                                    $.settings.requirement_collector_unset,
+                                )}
                               </span>
                             </SelectItem>
                             {defaultAgentOptions.map((agent) => (

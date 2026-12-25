@@ -602,7 +602,10 @@
     "default_agent_label": "Default agent",
     "default_agent_hint": "Selected by default when creating a ticket; you can still change it in the create dialog.",
     "default_agent_unset": "Not set (unassigned)",
-    "default_agent_none_available": "No agents available"
+    "default_agent_none_available": "No agents available",
+    "requirement_collector_label": "Агент сбора требований",
+    "requirement_collector_hint": "Агент для сбора и уточнения требований. Можно выбрать только одного.",
+    "requirement_collector_unset": "Не задано (не назначено)"
   },
   "discussion": {
     "title": "Discussion",

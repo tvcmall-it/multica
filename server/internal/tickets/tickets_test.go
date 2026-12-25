@@ -615,7 +615,7 @@ func isolateTicketAgentSettings(t *testing.T, env *testEnv) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		for _, key := range []string{SettingAgentWorkspaceID, SettingAgentAllowlist, SettingAgentActorUserID, SettingDefaultAgentID} {
+		for _, key := range []string{SettingAgentWorkspaceID, SettingAgentAllowlist, SettingAgentActorUserID, SettingDefaultAgentID, SettingRequirementCollectorAgentID} {
 			if raw, ok := prev[key]; ok {
 				var value any
 				_ = json.Unmarshal(raw, &value)
@@ -635,6 +635,9 @@ func isolateTicketAgentSettings(t *testing.T, env *testEnv) {
 		t.Fatal(err)
 	}
 	if err := env.svc.store.UpsertTicketSetting(ctx, SettingDefaultAgentID, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svc.store.UpsertTicketSetting(ctx, SettingRequirementCollectorAgentID, "", ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -668,13 +671,14 @@ func TestAgentSettingsConfigPersistence(t *testing.T) {
 	agentID := env.fx.Agent(t, "需求澄清专家", "")
 	t.Cleanup(func() { _, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1::uuid`, agentID) })
 	withAgent, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
-		WorkspaceID:    env.workspaceID,
-		ActorUserID:    env.userID,
-		Allowlist:      []string{agentID},
-		DefaultAgentID: agentID,
+		WorkspaceID:                 env.workspaceID,
+		ActorUserID:                 env.userID,
+		Allowlist:                   []string{agentID},
+		DefaultAgentID:              agentID,
+		RequirementCollectorAgentID: agentID,
 	})
-	if err != nil || len(withAgent.Allowlist) != 1 || withAgent.Allowlist[0] != agentID || withAgent.DefaultAgentID != agentID {
-		t.Fatalf("save allowlist and default agent: %+v err=%v", withAgent, err)
+	if err != nil || len(withAgent.Allowlist) != 1 || withAgent.Allowlist[0] != agentID || withAgent.DefaultAgentID != agentID || withAgent.RequirementCollectorAgentID != agentID {
+		t.Fatalf("save allowlist, default and collector agent: %+v err=%v", withAgent, err)
 	}
 	if len(withAgent.Agents) == 0 || withAgent.Agents[0].Name != "需求澄清专家" {
 		t.Fatalf("expected workspace agents in settings response: %+v", withAgent)
@@ -690,6 +694,14 @@ func TestAgentSettingsConfigPersistence(t *testing.T) {
 		t.Fatal("expected default agent outside allowlist to be rejected")
 	}
 	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
+		WorkspaceID:                 env.workspaceID,
+		ActorUserID:                 env.userID,
+		Allowlist:                   []string{agentID},
+		RequirementCollectorAgentID: otherAgentID,
+	}); err == nil {
+		t.Fatal("expected requirement collector agent outside allowlist to be rejected")
+	}
+	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
 		WorkspaceID: env.workspaceID,
 		ActorUserID: env.userID,
 		Allowlist:   []string{agentID},
@@ -697,8 +709,8 @@ func TestAgentSettingsConfigPersistence(t *testing.T) {
 		t.Fatalf("clear default agent while keeping allowlist: %v", err)
 	}
 	clearedDefault, err := env.svc.GetAgentSettings(ctx, env.owner)
-	if err != nil || clearedDefault.DefaultAgentID != "" || len(clearedDefault.Allowlist) != 1 {
-		t.Fatalf("default agent did not clear: %+v err=%v", clearedDefault, err)
+	if err != nil || clearedDefault.DefaultAgentID != "" || clearedDefault.RequirementCollectorAgentID != "" || len(clearedDefault.Allowlist) != 1 {
+		t.Fatalf("default and collector agents did not clear: %+v err=%v", clearedDefault, err)
 	}
 	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
 		WorkspaceID: env.workspaceID,
@@ -708,7 +720,7 @@ func TestAgentSettingsConfigPersistence(t *testing.T) {
 		t.Fatalf("clear allowlist: %v", err)
 	}
 	reloaded, err := env.svc.GetAgentSettings(ctx, env.owner)
-	if err != nil || reloaded.WorkspaceID != env.workspaceID || reloaded.ActorUserID != env.userID || reloaded.DefaultAgentID != "" {
+	if err != nil || reloaded.WorkspaceID != env.workspaceID || reloaded.ActorUserID != env.userID || reloaded.DefaultAgentID != "" || reloaded.RequirementCollectorAgentID != "" {
 		t.Fatalf("settings did not persist: %+v err=%v", reloaded, err)
 	}
 	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
@@ -718,7 +730,7 @@ func TestAgentSettingsConfigPersistence(t *testing.T) {
 		t.Fatal("expected unknown allowlist agent to be rejected")
 	}
 	cleared, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{})
-	if err != nil || cleared.WorkspaceID != "" || cleared.ActorUserID != "" || len(cleared.Allowlist) != 0 || cleared.DefaultAgentID != "" {
+	if err != nil || cleared.WorkspaceID != "" || cleared.ActorUserID != "" || len(cleared.Allowlist) != 0 || cleared.DefaultAgentID != "" || cleared.RequirementCollectorAgentID != "" {
 		t.Fatalf("clear settings: %+v err=%v", cleared, err)
 	}
 }

@@ -7,6 +7,8 @@ export function mapAgentSettings(dto: AgentSettingsDTO): TicketAgentSettings {
     workspaceName: dto.workspace_name || undefined,
     allowlist: dto.allowlist ?? [],
     defaultAgentId: dto.default_agent_id || undefined,
+    requirementCollectorAgentId:
+      dto.requirement_collector_agent_id || undefined,
     actorUserId: dto.actor_user_id || "",
     actorName: dto.actor_name || undefined,
     actorEmail: dto.actor_email || undefined,

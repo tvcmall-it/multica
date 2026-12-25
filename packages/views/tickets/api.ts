@@ -149,6 +149,7 @@ export interface AgentSettingsDTO {
   workspace_name?: string;
   allowlist: string[];
   default_agent_id?: string;
+  requirement_collector_agent_id?: string;
   actor_user_id: string;
   actor_name?: string;
   actor_email?: string;
@@ -415,6 +416,7 @@ export const ticketApi = {
     workspace_id: string;
     allowlist: string[];
     default_agent_id?: string;
+    requirement_collector_agent_id?: string;
     actor_user_id: string;
   }) => jsonRequest<AgentSettingsDTO>("PUT", "/settings/agent", body),
   getAgentSettingOptions: (workspaceId: string) =>

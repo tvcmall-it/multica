@@ -596,7 +596,10 @@
     "default_agent_label": "Default agent",
     "default_agent_hint": "Selected by default when creating a ticket; you can still change it in the create dialog.",
     "default_agent_unset": "Not set (unassigned)",
-    "default_agent_none_available": "No agents available"
+    "default_agent_none_available": "No agents available",
+    "requirement_collector_label": "Agent de collecte des exigences",
+    "requirement_collector_hint": "Agent utilisé pour recueillir et clarifier les exigences. Un seul peut être sélectionné.",
+    "requirement_collector_unset": "Non défini (non attribué)"
   },
   "discussion": {
     "title": "Discussion",
