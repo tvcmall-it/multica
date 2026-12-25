@@ -768,6 +768,8 @@ export interface ClientUsageRequest {
 export interface LoginResponse {
   token: string;
   user: User;
+  is_new_user?: boolean;
+  ticket_role?: string;
 }
 
 /** Response header carrying the plan's enforced dashboard history limit. */
@@ -1062,9 +1064,12 @@ export class ApiClient {
     if (!doc) throw new Error(`Malformed response from ${endpoint}`);
     return doc;
   }
-  async listDocTree(): Promise<DocTree> {
+  async listDocTree(options?: { workspace?: WorkspaceScope }): Promise<DocTree> {
     return parseWithFallback(
-      await this.fetch<unknown>("/api/docs"),
+      await this.fetch<unknown>(
+        "/api/docs",
+        options?.workspace ? { headers: workspaceHeader(options.workspace) } : undefined,
+      ),
       DocTreeSchema,
       { folders: [], docs: [] },
       { endpoint: "GET /api/docs" },
@@ -1515,7 +1520,18 @@ export class ApiClient {
       else if (res.status === 403 && isAccessNotAllowedBody(body)) {
         this.handleUnauthorized(credentialUsed, ACCESS_NOT_ALLOWED_CODE);
       }
-      const logLevel = res.status === 404 ? "warn" : "error";
+      // AuthInitializer probes /api/me before any session exists; a 401 there
+      // is the normal signed-out state, not an application error worth
+      // surfacing as a dev-overlay console error on the login page. Other 4xx
+      // responses are expected client-side outcomes (validation, permission
+      // denials) handled by callers; log them as warnings so Next.js does not
+      // cover the page with a dev error overlay.
+      const isSignedOutProbe = res.status === 401 && path === "/api/me";
+      const logLevel = isSignedOutProbe
+        ? "debug"
+        : res.status >= 400 && res.status < 500
+          ? "warn"
+          : "error";
       this.logger[logLevel](`← ${res.status} ${path}`, { rid, duration: `${Date.now() - start}ms`, error: message });
       observer?.onEnd({ requestId: rid, status: res.status, error: message });
       throw new ApiError(message, res.status, res.statusText, body, parseRetryAfter(res.headers.get("Retry-After")));
@@ -1544,6 +1560,12 @@ export class ApiClient {
    * endpoints (packages/ee); parse the result before using it.
    */
   request(path: string, init?: RequestInit): Promise<unknown> {
+    if (typeof FormData !== "undefined" && init?.body instanceof FormData) {
+      return this.fetchRaw(path, init).then(async (res) => {
+        if (res.status === 204) return undefined;
+        return res.json();
+      });
+    }
     return this.fetch<unknown>(path, init);
   }
 
@@ -1964,30 +1986,30 @@ export class ApiClient {
     );
   }
 
-  async searchIssues(params: { q: string; limit?: number; offset?: number; include_closed?: boolean; signal?: AbortSignal }): Promise<SearchIssuesResponse> {
+  async searchIssues(params: { q: string; limit?: number; offset?: number; include_closed?: boolean; signal?: AbortSignal; workspace?: WorkspaceScope }): Promise<SearchIssuesResponse> {
     const search = new URLSearchParams({ q: params.q });
     if (params.limit !== undefined) search.set("limit", String(params.limit));
     if (params.offset !== undefined) search.set("offset", String(params.offset));
     if (params.include_closed) search.set("include_closed", "true");
-    const raw = await this.fetch<unknown>(
-      `/api/issues/search?${search}`,
-      params.signal ? { signal: params.signal } : undefined,
-    );
+    const init: RequestInit = {};
+    if (params.signal) init.signal = params.signal;
+    if (params.workspace) init.headers = workspaceHeader(params.workspace);
+    const raw = await this.fetch<unknown>(`/api/issues/search?${search}`, init);
     return parseWithFallback(raw, SearchIssuesResponseSchema, EMPTY_SEARCH_ISSUES_RESPONSE, {
       endpoint: "GET /api/issues/search",
     });
   }
 
-  async searchProjects(params: { q: string; limit?: number; offset?: number; include_closed?: boolean; include_archived?: boolean; signal?: AbortSignal }): Promise<SearchProjectsResponse> {
+  async searchProjects(params: { q: string; limit?: number; offset?: number; include_closed?: boolean; include_archived?: boolean; signal?: AbortSignal; workspace?: WorkspaceScope }): Promise<SearchProjectsResponse> {
     const search = new URLSearchParams({ q: params.q });
     if (params.limit !== undefined) search.set("limit", String(params.limit));
     if (params.offset !== undefined) search.set("offset", String(params.offset));
     if (params.include_closed) search.set("include_closed", "true");
     if (params.include_archived) search.set("include_archived", "true");
-    const raw = await this.fetch<unknown>(
-      `/api/projects/search?${search}`,
-      params.signal ? { signal: params.signal } : undefined,
-    );
+    const init: RequestInit = {};
+    if (params.signal) init.signal = params.signal;
+    if (params.workspace) init.headers = workspaceHeader(params.workspace);
+    const raw = await this.fetch<unknown>(`/api/projects/search?${search}`, init);
     return parseWithFallback(raw, SearchProjectsResponseSchema, EMPTY_SEARCH_PROJECTS_RESPONSE, {
       endpoint: "GET /api/projects/search",
     });
@@ -5916,9 +5938,15 @@ export class ApiClient {
 
   // Issue status catalog (MUL-6243). Reads are open to any workspace member;
   // the mutations below are owner/admin only and return 403 otherwise.
-  async listIssueStatuses(includeArchived = false): Promise<ListIssueStatusesResponse> {
+  async listIssueStatuses(
+    includeArchived = false,
+    options?: { workspace?: WorkspaceScope },
+  ): Promise<ListIssueStatusesResponse> {
     const query = includeArchived ? "?include_archived=true" : "";
-    const raw = await this.fetch<unknown>(`/api/issue-statuses${query}`);
+    const raw = await this.fetch<unknown>(
+      `/api/issue-statuses${query}`,
+      options?.workspace ? { headers: workspaceHeader(options.workspace) } : undefined,
+    );
     return parseWithFallback(raw, ListIssueStatusesResponseSchema, EMPTY_LIST_ISSUE_STATUSES_RESPONSE, {
       endpoint: "GET /api/issue-statuses",
     });
@@ -6291,8 +6319,11 @@ export class ApiClient {
   }
 
   // Squads
-  async listSquads(): Promise<Squad[]> {
-    const raw = await this.fetch<unknown>(`/api/squads`);
+  async listSquads(options?: { workspace?: WorkspaceScope }): Promise<Squad[]> {
+    const raw = await this.fetch<unknown>(
+      `/api/squads`,
+      options?.workspace ? { headers: workspaceHeader(options.workspace) } : undefined,
+    );
     return parseWithFallback(raw, SquadListSchema, EMPTY_SQUAD_LIST, {
       endpoint: "GET /api/squads",
     }) as Squad[];

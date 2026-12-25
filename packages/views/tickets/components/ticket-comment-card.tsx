@@ -28,6 +28,7 @@ import {
   Copy,
   CornerUpLeft,
   Link2,
+  Loader2,
   MessageSquarePlus,
   MoreHorizontal,
   Paperclip,
@@ -92,6 +93,7 @@ export function TicketCommentCard({
   actorName,
   onChanged,
   onCreateRequirement,
+  mentionWorkspaceId,
   threadRootId,
   onReplyRequested,
   isReply = false,
@@ -101,7 +103,9 @@ export function TicketCommentCard({
   replies?: TicketMessage[];
   actorName: string;
   onChanged: () => void;
-  onCreateRequirement: (draftTitle: string) => void;
+  onCreateRequirement?: (draftTitle: string) => void;
+  /** Workspace context for the shared @mention picker. */
+  mentionWorkspaceId?: string;
   /** Root comment id used to attach nested replies. */
   threadRootId?: string;
   /** Lets a nested reply focus the root card's reply composer. */
@@ -119,6 +123,9 @@ export function TicketCommentCard({
   const editRef = useRef<ContentEditorRef>(null);
   const replyRef = useRef<ContentEditorRef>(null);
   const rootId = threadRootId ?? message.id;
+  const isAgent = message.author === "agent";
+  const pending = message.status === "pending";
+  const failed = message.status === "failed";
   const contentPreview = message.body
     .replace(/[#>*_`~-]/g, "")
     .replace(/\s+/g, " ")
@@ -232,8 +239,10 @@ export function TicketCommentCard({
         <div className="flex items-start gap-2.5">
           <InitialAvatar
             name={message.authorName}
+            avatarUrl={message.authorAvatarUrl}
             size="md"
-            className={cn(message.author === "support" && "text-brand")}
+            kind={isAgent ? "agent" : "member"}
+            className={cn(message.author === "support" && !isAgent && "text-brand")}
           />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -252,6 +261,15 @@ export function TicketCommentCard({
                   {new Date(normalizeTicketTime(message.at)).toLocaleString(locale)}
                 </TooltipContent>
               </Tooltip>
+              {pending && (
+                <span className="inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground">
+                  <Loader2
+                    className="size-3 animate-spin motion-reduce:animate-none"
+                    aria-hidden
+                  />
+                  {t(($) => $.discussion.pending)}
+                </span>
+              )}
               {message.pinned && (
                 <span className="inline-flex shrink-0 cursor-default items-center gap-1 text-caption font-medium text-muted-foreground">
                   <Pin className="h-3 w-3" aria-hidden />
@@ -282,7 +300,7 @@ export function TicketCommentCard({
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
-            {!collapsed && (
+            {!collapsed && !pending && (
               <>
               <DropdownMenu>
                 <DropdownMenuTrigger
@@ -348,10 +366,12 @@ export function TicketCommentCard({
                         ))}
                       </DropdownMenuSubContent>
                     </DropdownMenuSub>
-                    <DropdownMenuItem onClick={startEdit}>
-                      <Pencil />
-                      {t(($) => $.detail.comment_edit)}
-                    </DropdownMenuItem>
+                    {!isAgent && (
+                      <DropdownMenuItem onClick={startEdit}>
+                        <Pencil />
+                        {t(($) => $.detail.comment_edit)}
+                      </DropdownMenuItem>
+                    )}
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
                   <DropdownMenuGroup>
@@ -367,12 +387,16 @@ export function TicketCommentCard({
                         ? t(($) => $.detail.comment_unpin)
                         : t(($) => $.detail.comment_pin)}
                     </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => onCreateRequirement(commentExcerpt(message.body))}
-                    >
-                      <MessageSquarePlus />
-                      {t(($) => $.detail.comment_create_requirement)}
-                    </DropdownMenuItem>
+                    {onCreateRequirement && (
+                      <DropdownMenuItem
+                        onClick={() =>
+                          onCreateRequirement(commentExcerpt(message.body))
+                        }
+                      >
+                        <MessageSquarePlus />
+                        {t(($) => $.detail.comment_create_requirement)}
+                      </DropdownMenuItem>
+                    )}
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
                   <DropdownMenuGroup>
@@ -435,7 +459,7 @@ export function TicketCommentCard({
                     ariaLabel={t(($) => $.detail.comment_edit)}
                     onUpdate={setEditValue}
                     onUploadFile={uploadTicketEditorFile}
-                    disableMentions
+                    mentionWorkspaceId={mentionWorkspaceId}
                     debounceMs={100}
                     className="min-h-20"
                   />
@@ -456,6 +480,18 @@ export function TicketCommentCard({
                   </Button>
                 </div>
               </div>
+            ) : pending ? (
+              message.body.trim() ? (
+                <ReadonlyContent
+                  content={message.body}
+                  className="mt-2 text-body leading-relaxed text-foreground"
+                />
+              ) : null
+            ) : failed ? (
+              <p className="mt-2 whitespace-pre-wrap break-words text-body text-destructive">
+                {t(($) => $.discussion.failed)}
+                {message.error ? `：${message.error}` : ""}
+              </p>
             ) : (
               <ReadonlyContent
                 content={message.body}
@@ -498,6 +534,7 @@ export function TicketCommentCard({
               actorName={actorName}
               onChanged={onChanged}
               onCreateRequirement={onCreateRequirement}
+              mentionWorkspaceId={mentionWorkspaceId}
               threadRootId={rootId}
               onReplyRequested={() => setReplying(true)}
               isReply
@@ -521,7 +558,7 @@ export function TicketCommentCard({
                     onUpdate={setReplyValue}
                     onSubmit={submitReply}
                     onUploadFile={uploadTicketEditorFile}
-                    disableMentions
+                    mentionWorkspaceId={mentionWorkspaceId}
                     debounceMs={100}
                     className="min-h-16"
                   />

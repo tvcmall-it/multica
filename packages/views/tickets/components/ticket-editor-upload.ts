@@ -1,36 +1,36 @@
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
+import { ticketApi } from "../api";
 
 /**
- * Mock upload transport for the ticket editors. ContentEditor owns paste,
- * drop, and upload placeholders; this only turns a File into the UploadResult
- * shape it settles into so pasted images preview locally without a backend.
+ * Uploads a ticket editor file to the ticket backend and returns a durable
+ * URL that survives reloads. ContentEditor owns paste, drop, and upload
+ * placeholders; this settles them into the persisted attachment record.
  */
 export async function uploadTicketEditorFile(
   file: File,
-  uploadId: string,
+  _uploadId: string,
 ): Promise<UploadResult> {
-  const url =
-    typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
-      ? URL.createObjectURL(file)
-      : "";
-  const now = new Date().toISOString();
+  const uploaded = await ticketApi.uploadAttachment(file);
+  const url = uploaded.url;
+  const downloadUrl = uploaded.download_url || url;
+  const markdownUrl = uploaded.markdown_url || url;
   return {
-    id: `att-${uploadId}`,
-    workspace_id: "mock",
+    id: uploaded.id,
+    workspace_id: "",
     issue_id: null,
     comment_id: null,
     chat_session_id: null,
     chat_message_id: null,
     uploader_type: "member",
-    uploader_id: "mock-user",
-    filename: file.name || "image.png",
+    uploader_id: "",
+    filename: uploaded.filename,
     url,
-    download_url: url,
-    markdown_url: url,
-    content_type: file.type || "application/octet-stream",
-    size_bytes: file.size,
-    created_at: now,
+    download_url: downloadUrl,
+    markdown_url: markdownUrl,
+    content_type: uploaded.content_type,
+    size_bytes: uploaded.size_bytes,
+    created_at: uploaded.created_at || new Date().toISOString(),
     link: url,
-    markdownLink: url,
+    markdownLink: markdownUrl,
   };
 }

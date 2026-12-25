@@ -34,7 +34,7 @@ export function docCommentsOptions(wsId: string, docId: string) {
 export function docTreeOptions(wsId: string) {
   return queryOptions({
     queryKey: docKeys.tree(wsId),
-    queryFn: () => api.listDocTree(),
+    queryFn: () => api.listDocTree({ workspace: { workspaceId: wsId } }),
     staleTime: 30_000,
   });
 }

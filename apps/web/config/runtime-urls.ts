@@ -107,6 +107,58 @@ export function resolveBrowserWsUrl(env: RuntimeEnv): string | undefined {
   return apiUrl ? tryDeriveWsUrl(apiUrl) : undefined;
 }
 
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.toLowerCase();
+  return LOOPBACK_HOSTNAMES.has(normalized) || normalized.startsWith("127.");
+}
+
+function requestHostname(hostHeader: string | undefined): string | undefined {
+  const raw = hostHeader?.split(",")[0]?.trim();
+  if (!raw) return undefined;
+  try {
+    return new URL(`http://${raw}`).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
+function rewriteLoopbackHostname(rawUrl: string | undefined, hostname: string): string | undefined {
+  if (!rawUrl) return rawUrl;
+  try {
+    const url = new URL(rawUrl);
+    if (!isLoopbackHostname(url.hostname)) return rawUrl;
+    url.hostname = hostname;
+    return url.toString().replace(/\/+$/, "");
+  } catch {
+    return rawUrl;
+  }
+}
+
+/**
+ * Browser runtime URLs for the current request host. When the deployment is
+ * configured with loopback URLs (the default local dev setup), a browser on
+ * the LAN must talk to the API/WS through the same host it reached the web
+ * app on; rewriting per request keeps localhost working while making
+ * http://<lan-ip>:<web-port> work without changing .env.
+ */
+export function resolveBrowserRuntimeUrlsForRequest(
+  env: RuntimeEnv,
+  hostHeader: string | undefined,
+): { apiBaseUrl: string | undefined; wsUrl: string | undefined } {
+  const apiBaseUrl = resolveBrowserApiBaseUrl(env);
+  const wsUrl = resolveBrowserWsUrl(env);
+  const hostname = requestHostname(hostHeader);
+  if (!hostname || isLoopbackHostname(hostname)) {
+    return { apiBaseUrl, wsUrl };
+  }
+  return {
+    apiBaseUrl: rewriteLoopbackHostname(apiBaseUrl, hostname),
+    wsUrl: rewriteLoopbackHostname(wsUrl, hostname),
+  };
+}
+
 export function runtimeRewriteDestination(
   pathname: string,
   env: RuntimeEnv,

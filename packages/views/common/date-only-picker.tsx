@@ -40,6 +40,10 @@ interface DateOnlyPickerProps {
   emptyLabel: string;
   /** Paint the value with `text-destructive` when it is in the past (due dates). */
   highlightOverdue?: boolean;
+  /** Earliest selectable calendar day ("YYYY-MM-DD", inclusive). */
+  minDate?: string;
+  /** Include the year in the default trigger's date label. */
+  showYear?: boolean;
   /** Fully custom trigger contents (replaces the icon + date/placeholder). */
   trigger?: React.ReactNode;
   /** Custom trigger element (e.g. a pill button). */
@@ -102,11 +106,13 @@ export function DateOnlyPopoverBody({
   emptyLabel,
   onSelect,
   onClear,
+  minDate,
 }: {
   value: string | null | undefined;
   emptyLabel: string;
   onSelect: (dateOnly: string) => void;
   onClear: () => void;
+  minDate?: string;
 }) {
   const { t: common } = useT("common");
   const { t: inbox } = useT("inbox");
@@ -123,7 +129,10 @@ export function DateOnlyPopoverBody({
   const trimmed = query.trim();
   const now = new Date();
   const parsed = trimmed ? parseNaturalDateOnly(trimmed, now, { locale }) : { candidates: [] };
-  const candidates = parsed.candidates;
+  const candidates = parsed.candidates.filter(
+    (candidate) => !minDate || candidate.dateOnly >= minDate,
+  );
+  const minDateObj = minDate ? dateOnlyToLocalDate(minDate) : undefined;
   const rawIndex = navState.query === query ? navState.index : 0;
   const activeIndex =
     candidates.length === 0 ? -1 : Math.min(Math.max(rawIndex, 0), candidates.length - 1);
@@ -282,6 +291,7 @@ export function DateOnlyPopoverBody({
         month={month}
         onMonthChange={setMonth}
         defaultMonth={date}
+        disabled={minDateObj ? { before: minDateObj } : undefined}
         onSelect={(d: Date | undefined) => {
           if (d) onSelect(toDateOnly(d));
           else onClear();
@@ -297,7 +307,8 @@ function DateTriggerContent({
   icon,
   placeholder,
   highlightOverdue = false,
-}: Pick<DateOnlyPickerProps, "value" | "icon" | "placeholder" | "highlightOverdue">) {
+  showYear = false,
+}: Pick<DateOnlyPickerProps, "value" | "icon" | "placeholder" | "highlightOverdue" | "showYear">) {
   const locale = useLocale();
   const date = dateOnlyToLocalDate(value);
   const overdue = highlightOverdue && isPastDateOnly(value);
@@ -306,7 +317,11 @@ function DateTriggerContent({
       {icon}
       {date ? (
         <span className={overdue ? "text-destructive" : ""}>
-          {formatDateOnly(value, { month: "short", day: "numeric" }, locale)}
+          {formatDateOnly(
+            value,
+            { ...(showYear ? { year: "numeric" as const } : {}), month: "short", day: "numeric" },
+            locale,
+          )}
         </span>
       ) : (
         <span className="text-muted-foreground">{placeholder}</span>
@@ -322,6 +337,8 @@ function DateOnlyPickerImpl({
   placeholder,
   emptyLabel,
   highlightOverdue = false,
+  minDate,
+  showYear = false,
   trigger: customTrigger,
   triggerRender,
   tooltip,
@@ -345,6 +362,7 @@ function DateOnlyPickerImpl({
           icon={icon}
           placeholder={placeholder}
           highlightOverdue={highlightOverdue}
+          showYear={showYear}
         />
       )}
     </PopoverTrigger>
@@ -363,6 +381,7 @@ function DateOnlyPickerImpl({
         <DateOnlyPopoverBody
           value={value}
           emptyLabel={emptyLabel}
+          minDate={minDate}
           onSelect={(next) => {
             onChange(next);
             setOpen(false);

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 type Deps struct {
@@ -26,17 +27,19 @@ type Deps struct {
 }
 
 type Handler struct {
-	svc       *Service
-	hub       *sseHub
-	syncQueue chan syncEvent
-	syncOnce  sync.Once
+	svc              *Service
+	hub              *sseHub
+	syncQueue        chan syncEvent
+	agentStreamQueue chan protocol.TaskMessagePayload
+	syncOnce         sync.Once
 }
 
 func NewHandler(deps Deps) *Handler {
 	h := &Handler{
-		svc:       NewService(deps.Pool),
-		hub:       newSSEHub(),
-		syncQueue: make(chan syncEvent, ticketSyncQueueSize),
+		svc:              NewService(deps.Pool),
+		hub:              newSSEHub(),
+		syncQueue:        make(chan syncEvent, ticketSyncQueueSize),
+		agentStreamQueue: make(chan protocol.TaskMessagePayload, 2048),
 	}
 	h.svc.issueSvc = deps.IssueService
 	h.svc.taskSvc = deps.TaskService
@@ -97,7 +100,11 @@ func RegisterRoutes(r chi.Router, h *Handler) {
 		r.Put("/settings/agent", h.handleUpdateAgentSettings)
 		r.Get("/settings/agent/options", h.handleGetAgentSettingOptions)
 
+		r.Post("/attachments", h.handleUploadAttachment)
+		r.Get("/attachments/{id}/content", h.handleGetAttachmentContent)
+
 		r.Get("/tickets", h.handleListTickets)
+		r.Get("/tickets/summary", h.handleGetTicketSummary)
 		r.Post("/tickets", h.handleCreateTicket)
 		r.Get("/tickets/{ref}", h.handleGetTicket)
 		r.Patch("/tickets/{ref}", h.handleUpdateTicket)
@@ -405,6 +412,15 @@ func (h *Handler) handleListTickets(w http.ResponseWriter, r *http.Request) {
 		next = strconv.Itoa(offset + len(items))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "next_cursor": next})
+}
+
+func (h *Handler) handleGetTicketSummary(w http.ResponseWriter, r *http.Request) {
+	summary, err := h.svc.GetTicketSummary(r.Context(), principalFrom(r.Context()))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
 }
 
 func (h *Handler) handleCreateTicket(w http.ResponseWriter, r *http.Request) {

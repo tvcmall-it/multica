@@ -32,7 +32,7 @@ type ProjectSearchParams = Parameters<typeof api.searchProjects>[0] & { scope?: 
  * server otherwise. Results have the server's shape and order either way.
  */
 export async function searchIssues(params: SearchParams): Promise<SearchIssuesResponse> {
-  const local = await getLocalSearchIndex().searchIssues(params);
+  const local = params.workspace ? null : await getLocalSearchIndex().searchIssues(params);
   if (local) return local;
   if (params.signal?.aborted) return { issues: [] };
   const { scope: _scope, ...apiParams } = params;
@@ -41,7 +41,7 @@ export async function searchIssues(params: SearchParams): Promise<SearchIssuesRe
 
 /** Project search with the same local-first behavior as `searchIssues`. */
 export async function searchProjects(params: ProjectSearchParams): Promise<SearchProjectsResponse> {
-  const local = await getLocalSearchIndex().searchProjects(params);
+  const local = params.workspace ? null : await getLocalSearchIndex().searchProjects(params);
   if (local) return local;
   if (params.signal?.aborted) return { projects: [] };
   const { scope: _scope, ...apiParams } = params;
@@ -54,7 +54,7 @@ export async function searchProjects(params: ProjectSearchParams): Promise<Searc
  * serving; falls back cleanly to `api.searchIssues` otherwise.
  */
 export async function searchIssuesLite(params: SearchParams): Promise<SearchIssuesLiteResponse> {
-  const local = await getLocalSearchIndex().searchIssuesLite(params);
+  const local = params.workspace ? null : await getLocalSearchIndex().searchIssuesLite(params);
   if (local) return local;
   if (params.signal?.aborted) return { issues: [] };
   const { scope: _scope, ...apiParams } = params;
@@ -107,7 +107,7 @@ export async function resolveSearchIssue(candidate: SearchIssueLite): Promise<Is
  * falls back cleanly to `api.searchProjects` otherwise.
  */
 export async function searchProjectsLite(params: ProjectSearchParams): Promise<SearchProjectsLiteResponse> {
-  const local = await getLocalSearchIndex().searchProjectsLite(params);
+  const local = params.workspace ? null : await getLocalSearchIndex().searchProjectsLite(params);
   if (local) return local;
   if (params.signal?.aborted) return { projects: [] };
   const { scope: _scope, ...apiParams } = params;

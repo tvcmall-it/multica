@@ -13,6 +13,7 @@ const (
 	SettingAgentWorkspaceID = "TICKET_AGENT_WORKSPACE_ID"
 	SettingAgentAllowlist   = "TICKET_AGENT_ALLOWLIST"
 	SettingAgentActorUserID = "TICKET_AGENT_ACTOR_USER_ID"
+	SettingDefaultAgentID   = "TICKET_DEFAULT_AGENT_ID"
 )
 
 type AgentSettingWorkspace struct {
@@ -31,6 +32,7 @@ type AgentSettingAgent struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
+	AvatarURL   string `json:"avatar_url,omitempty"`
 }
 
 type AgentSettingOptions struct {
@@ -39,22 +41,24 @@ type AgentSettingOptions struct {
 }
 
 type AgentSettings struct {
-	WorkspaceID   string                  `json:"workspace_id"`
-	WorkspaceName string                  `json:"workspace_name,omitempty"`
-	Allowlist     []string                `json:"allowlist"`
-	ActorUserID   string                  `json:"actor_user_id"`
-	ActorName     string                  `json:"actor_name,omitempty"`
-	ActorEmail    string                  `json:"actor_email,omitempty"`
-	CanManage     bool                    `json:"can_manage"`
-	Workspaces    []AgentSettingWorkspace `json:"workspaces"`
-	Members       []AgentSettingMember    `json:"members"`
-	Agents        []AgentSettingAgent     `json:"agents"`
+	WorkspaceID    string                  `json:"workspace_id"`
+	WorkspaceName  string                  `json:"workspace_name,omitempty"`
+	Allowlist      []string                `json:"allowlist"`
+	DefaultAgentID string                  `json:"default_agent_id"`
+	ActorUserID    string                  `json:"actor_user_id"`
+	ActorName      string                  `json:"actor_name,omitempty"`
+	ActorEmail     string                  `json:"actor_email,omitempty"`
+	CanManage      bool                    `json:"can_manage"`
+	Workspaces     []AgentSettingWorkspace `json:"workspaces"`
+	Members        []AgentSettingMember    `json:"members"`
+	Agents         []AgentSettingAgent     `json:"agents"`
 }
 
 type AgentSettingsInput struct {
-	WorkspaceID string   `json:"workspace_id"`
-	Allowlist   []string `json:"allowlist"`
-	ActorUserID string   `json:"actor_user_id"`
+	WorkspaceID    string   `json:"workspace_id"`
+	Allowlist      []string `json:"allowlist"`
+	DefaultAgentID string   `json:"default_agent_id"`
+	ActorUserID    string   `json:"actor_user_id"`
 }
 
 func (s *Store) GetTicketSettings(ctx context.Context) (map[string]json.RawMessage, error) {
@@ -135,7 +139,8 @@ func (s *Store) ListWorkspaceAgentSettingMembers(ctx context.Context, workspaceI
 func (s *Store) ListWorkspaceAgentSettingAgents(ctx context.Context, workspaceID string) ([]AgentSettingAgent, error) {
 	var out []AgentSettingAgent
 	err := s.listJSON(ctx, &out, `SELECT row_to_json(t) FROM (
-		SELECT id::text AS id, name, COALESCE(description, '') AS description
+		SELECT id::text AS id, name, COALESCE(description, '') AS description,
+		       COALESCE(avatar_url, '') AS avatar_url
 		FROM agent
 		WHERE workspace_id = $1::uuid AND archived_at IS NULL
 		ORDER BY name ASC, id ASC
@@ -175,6 +180,9 @@ func (s *Service) GetAgentSettings(ctx context.Context, p Principal) (AgentSetti
 	}
 	if value, ok := raw[SettingAgentActorUserID]; ok {
 		_ = json.Unmarshal(value, &settings.ActorUserID)
+	}
+	if value, ok := raw[SettingDefaultAgentID]; ok {
+		_ = json.Unmarshal(value, &settings.DefaultAgentID)
 	}
 	if value, ok := raw[SettingAgentAllowlist]; ok {
 		_ = json.Unmarshal(value, &settings.Allowlist)
@@ -252,6 +260,7 @@ func (s *Service) UpdateAgentSettings(ctx context.Context, p Principal, in Agent
 	}
 	workspaceID := strings.TrimSpace(in.WorkspaceID)
 	actorUserID := strings.TrimSpace(in.ActorUserID)
+	defaultAgentID := strings.TrimSpace(in.DefaultAgentID)
 	allowlist := make([]string, 0, len(in.Allowlist))
 	seen := map[string]bool{}
 	for _, item := range in.Allowlist {
@@ -264,7 +273,7 @@ func (s *Service) UpdateAgentSettings(ctx context.Context, p Principal, in Agent
 	}
 
 	if workspaceID == "" {
-		if actorUserID != "" || len(allowlist) > 0 {
+		if actorUserID != "" || len(allowlist) > 0 || defaultAgentID != "" {
 			return AgentSettings{}, badRequest("workspace_required", "select an agent workspace before configuring agents")
 		}
 	} else {
@@ -296,19 +305,28 @@ func (s *Service) UpdateAgentSettings(ctx context.Context, p Principal, in Agent
 				return AgentSettings{}, badRequest("invalid_actor_user_id", "actor must be a member of the selected workspace")
 			}
 		}
-		if len(allowlist) > 0 {
+		var validAgents map[string]bool
+		if len(allowlist) > 0 || defaultAgentID != "" {
 			agents, err := s.store.ListWorkspaceAgentSettingAgents(ctx, workspaceID)
 			if err != nil {
 				return AgentSettings{}, err
 			}
-			valid := make(map[string]bool, len(agents))
+			validAgents = make(map[string]bool, len(agents))
 			for _, agent := range agents {
-				valid[agent.ID] = true
+				validAgents[agent.ID] = true
 			}
-			for _, id := range allowlist {
-				if !valid[id] {
-					return AgentSettings{}, badRequest("invalid_agent_allowlist", "an allowed agent does not belong to the selected workspace")
-				}
+		}
+		for _, id := range allowlist {
+			if !validAgents[id] {
+				return AgentSettings{}, badRequest("invalid_agent_allowlist", "an allowed agent does not belong to the selected workspace")
+			}
+		}
+		if defaultAgentID != "" {
+			if !looksLikeUUID(defaultAgentID) || !validAgents[defaultAgentID] {
+				return AgentSettings{}, badRequest("invalid_default_agent", "default agent does not belong to the selected workspace")
+			}
+			if len(allowlist) > 0 && !seen[defaultAgentID] {
+				return AgentSettings{}, badRequest("default_agent_not_allowed", "default agent must be in the allowlist")
 			}
 		}
 	}
@@ -323,14 +341,18 @@ func (s *Service) UpdateAgentSettings(ctx context.Context, p Principal, in Agent
 		if err := st.UpsertTicketSetting(ctx, SettingAgentActorUserID, actorUserID, p.Member.ID); err != nil {
 			return err
 		}
+		if err := st.UpsertTicketSetting(ctx, SettingDefaultAgentID, defaultAgentID, p.Member.ID); err != nil {
+			return err
+		}
 		return st.InsertAdminAudit(ctx, p, AuditEntry{
 			Action:     "agent_settings_updated",
 			TargetType: "permission",
 			TargetID:   "",
 			Payload: map[string]any{
-				"workspace_id":  workspaceID,
-				"allowlist":     allowlist,
-				"actor_user_id": actorUserID,
+				"workspace_id":     workspaceID,
+				"allowlist":        allowlist,
+				"actor_user_id":    actorUserID,
+				"default_agent_id": defaultAgentID,
 			},
 		})
 	})

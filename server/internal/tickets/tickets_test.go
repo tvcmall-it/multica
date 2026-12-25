@@ -21,6 +21,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 var (
@@ -222,7 +223,7 @@ func TestDepartmentMemberProjectAndPermissionFlow(t *testing.T) {
 	email2 := "ticket-test-2-" + uuid.NewString()[:8] + "@example.com"
 	f2 := testutil.New(testPool, env.workspaceID, env.userID)
 	user2 := f2.User(t, "Ticket Test Member Two", email2)
-	if _, err := env.svc.CreateMember(ctx, env.owner, MemberInput{Email: email2, Role: RoleProduct, DepartmentID: dept.ID, ProjectIDs: []string{projectID}}); err != nil {
+	if _, err := env.svc.CreateMember(ctx, env.owner, MemberInput{Email: email2, Role: RoleDeveloper, DepartmentID: dept.ID, ProjectIDs: []string{projectID}}); err != nil {
 		t.Fatalf("create member: %v", err)
 	}
 	projectID2 := env.fx.Project(t, "Unassigned Project")
@@ -289,9 +290,81 @@ func TestTicketLifecycleStateMachineAndRevision(t *testing.T) {
 	if _, err := env.svc.TransitionTicket(ctx, env.owner, ticket.ID, TransitionInput{To: TicketStatusLaunched, ActualLaunchedAt: "2026-12-23"}); err != nil {
 		t.Fatalf("launch: %v", err)
 	}
-	// optimistic update with stale revision conflicts
+}
+
+func TestProductRoleSeesAllTicketsAndProjects(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	projectA := env.fx.Project(t, "Product Visible A")
+	projectB := env.fx.Project(t, "Product Visible B")
+	ticketA, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{Title: "Owner ticket A", Type: "feature", Priority: "p2", Source: "business"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticketB, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{Title: "Owner ticket B", Type: "feature", Priority: "p2", Source: "business"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	email := "ticket-product-all-" + uuid.NewString()[:8] + "@example.com"
+	f := testutil.New(testPool, env.workspaceID, env.userID)
+	userID := f.User(t, "Product All Viewer", email)
+	member, err := env.svc.CreateMember(ctx, env.owner, MemberInput{Email: email, Role: RoleProduct})
+	if err != nil {
+		t.Fatalf("create product member: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_admin_audit WHERE target_id = $1::uuid`, member.ID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member_project WHERE member_id = $1::uuid`, member.ID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member WHERE id = $1::uuid`, member.ID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM public."user" WHERE id = $1::uuid`, userID)
+	})
+	product, err := env.svc.Authenticate(ctx, userID)
+	if err != nil {
+		t.Fatalf("authenticate product: %v", err)
+	}
+	items, _, err := env.svc.ListTickets(ctx, product, TicketFilters{Limit: 100})
+	if err != nil {
+		t.Fatalf("list tickets as product: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, item := range items {
+		seen[item.ID] = true
+	}
+	if !seen[ticketA.ID] || !seen[ticketB.ID] {
+		t.Fatalf("product role should see tickets from all projects: %+v", items)
+	}
+	if _, err := env.svc.GetTicket(ctx, product, ticketA.ID); err != nil {
+		t.Fatalf("product get ticket: %v", err)
+	}
+	projects, err := env.svc.ListProjects(ctx, product)
+	if err != nil {
+		t.Fatalf("list projects as product: %v", err)
+	}
+	projectIDs := map[string]bool{}
+	for _, item := range projects {
+		projectIDs[item.ID] = true
+	}
+	if !projectIDs[projectA] || !projectIDs[projectB] {
+		t.Fatalf("product role should list all projects: %+v", projects)
+	}
+}
+
+func TestTicketContentEditOnlyByReporterWhilePending(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{Title: "Original title", Description: "Original description", Type: "feature", Priority: "p1", Source: "product"})
+	if err != nil {
+		t.Fatalf("create ticket: %v", err)
+	}
+
+	// Reporter can edit content while pending; stale revisions still conflict.
 	title := "Updated title"
-	if _, err := env.svc.UpdateTicket(ctx, env.owner, ticket.ID, UpdateTicketInput{Title: &title, Revision: &ticket.Revision}); err == nil {
+	staleRevision := ticket.Revision - 1
+	if staleRevision == ticket.Revision {
+		staleRevision = ticket.Revision + 1
+	}
+	if _, err := env.svc.UpdateTicket(ctx, env.owner, ticket.ID, UpdateTicketInput{Title: &title, Revision: &staleRevision}); err == nil {
 		t.Fatal("update with stale revision should conflict")
 	}
 	fresh, err := env.svc.GetTicket(ctx, env.owner, ticket.ID)
@@ -302,8 +375,56 @@ func TestTicketLifecycleStateMachineAndRevision(t *testing.T) {
 	if _, err := env.svc.UpdateTicket(ctx, env.owner, ticket.ID, UpdateTicketInput{Type: &badType, Revision: &fresh.Revision}); err == nil {
 		t.Fatal("expected update to reject ticket type for source")
 	}
-	if _, err := env.svc.UpdateTicket(ctx, env.owner, ticket.ID, UpdateTicketInput{Title: &title, Revision: &fresh.Revision}); err != nil {
-		t.Fatalf("update with fresh revision: %v", err)
+	updated, err := env.svc.UpdateTicket(ctx, env.owner, ticket.ID, UpdateTicketInput{Title: &title, Revision: &fresh.Revision})
+	if err != nil || updated.Title != title {
+		t.Fatalf("reporter update while pending: ticket=%+v err=%v", updated, err)
+	}
+
+	// Another admin member can view the ticket but cannot edit its content.
+	email2 := "ticket-edit-admin-" + uuid.NewString()[:8] + "@example.com"
+	f2 := testutil.New(testPool, env.workspaceID, env.userID)
+	user2 := f2.User(t, "Other Ticket Admin", email2)
+	member2, err := env.svc.CreateMember(ctx, env.owner, MemberInput{Email: email2, Role: RoleAdmin})
+	if err != nil {
+		t.Fatalf("create second admin: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_admin_audit WHERE target_id = $1::uuid`, member2.ID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member_project WHERE member_id = $1::uuid`, member2.ID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member WHERE id = $1::uuid`, member2.ID)
+	})
+	other, err := env.svc.Authenticate(ctx, user2)
+	if err != nil {
+		t.Fatalf("authenticate second admin: %v", err)
+	}
+	otherTitle := "Hijacked title"
+	_, err = env.svc.UpdateTicket(ctx, other, ticket.ID, UpdateTicketInput{Title: &otherTitle})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != "ticket_edit_forbidden" || apiErr.Status != http.StatusForbidden {
+		t.Fatalf("non-reporter content update error = %v, want ticket_edit_forbidden", err)
+	}
+
+	// After acceptance, even the reporter cannot change content anymore.
+	if _, err := env.svc.TransitionTicket(ctx, env.owner, ticket.ID, TransitionInput{To: TicketStatusAccepted}); err != nil {
+		t.Fatalf("accept ticket: %v", err)
+	}
+	description := "Changed after acceptance"
+	_, err = env.svc.UpdateTicket(ctx, env.owner, ticket.ID, UpdateTicketInput{Description: &description})
+	apiErr = nil
+	if !errors.As(err, &apiErr) || apiErr.Code != "ticket_edit_locked" || apiErr.Status != http.StatusConflict {
+		t.Fatalf("reporter accepted-ticket update error = %v, want ticket_edit_locked", err)
+	}
+
+	// Review workflow fields remain available to reviewers with review_ticket.
+	isCore := true
+	reviewed, err := env.svc.UpdateTicket(ctx, other, ticket.ID, UpdateTicketInput{IsCore: &isCore})
+	if err != nil || !reviewed.IsCore {
+		t.Fatalf("reviewer core flag update: ticket=%+v err=%v", reviewed, err)
+	}
+	note := "Accepted by reviewer"
+	reviewed, err = env.svc.UpdateTicket(ctx, other, ticket.ID, UpdateTicketInput{AcceptanceFeedback: &note})
+	if err != nil || reviewed.AcceptanceFeedback != note {
+		t.Fatalf("reviewer acceptance note update: ticket=%+v err=%v", reviewed, err)
 	}
 }
 
@@ -494,7 +615,7 @@ func isolateTicketAgentSettings(t *testing.T, env *testEnv) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		for _, key := range []string{SettingAgentWorkspaceID, SettingAgentAllowlist, SettingAgentActorUserID} {
+		for _, key := range []string{SettingAgentWorkspaceID, SettingAgentAllowlist, SettingAgentActorUserID, SettingDefaultAgentID} {
 			if raw, ok := prev[key]; ok {
 				var value any
 				_ = json.Unmarshal(raw, &value)
@@ -511,6 +632,9 @@ func isolateTicketAgentSettings(t *testing.T, env *testEnv) {
 		t.Fatal(err)
 	}
 	if err := env.svc.store.UpsertTicketSetting(ctx, SettingAgentActorUserID, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svc.store.UpsertTicketSetting(ctx, SettingDefaultAgentID, "", ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -544,15 +668,37 @@ func TestAgentSettingsConfigPersistence(t *testing.T) {
 	agentID := env.fx.Agent(t, "需求澄清专家", "")
 	t.Cleanup(func() { _, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1::uuid`, agentID) })
 	withAgent, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
-		WorkspaceID: env.workspaceID,
-		ActorUserID: env.userID,
-		Allowlist:   []string{agentID},
+		WorkspaceID:    env.workspaceID,
+		ActorUserID:    env.userID,
+		Allowlist:      []string{agentID},
+		DefaultAgentID: agentID,
 	})
-	if err != nil || len(withAgent.Allowlist) != 1 || withAgent.Allowlist[0] != agentID {
-		t.Fatalf("save allowlist: %+v err=%v", withAgent, err)
+	if err != nil || len(withAgent.Allowlist) != 1 || withAgent.Allowlist[0] != agentID || withAgent.DefaultAgentID != agentID {
+		t.Fatalf("save allowlist and default agent: %+v err=%v", withAgent, err)
 	}
 	if len(withAgent.Agents) == 0 || withAgent.Agents[0].Name != "需求澄清专家" {
 		t.Fatalf("expected workspace agents in settings response: %+v", withAgent)
+	}
+	otherAgentID := env.fx.Agent(t, "业务咖", "")
+	t.Cleanup(func() { _, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1::uuid`, otherAgentID) })
+	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
+		WorkspaceID:    env.workspaceID,
+		ActorUserID:    env.userID,
+		Allowlist:      []string{agentID},
+		DefaultAgentID: otherAgentID,
+	}); err == nil {
+		t.Fatal("expected default agent outside allowlist to be rejected")
+	}
+	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
+		WorkspaceID: env.workspaceID,
+		ActorUserID: env.userID,
+		Allowlist:   []string{agentID},
+	}); err != nil {
+		t.Fatalf("clear default agent while keeping allowlist: %v", err)
+	}
+	clearedDefault, err := env.svc.GetAgentSettings(ctx, env.owner)
+	if err != nil || clearedDefault.DefaultAgentID != "" || len(clearedDefault.Allowlist) != 1 {
+		t.Fatalf("default agent did not clear: %+v err=%v", clearedDefault, err)
 	}
 	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
 		WorkspaceID: env.workspaceID,
@@ -562,7 +708,7 @@ func TestAgentSettingsConfigPersistence(t *testing.T) {
 		t.Fatalf("clear allowlist: %v", err)
 	}
 	reloaded, err := env.svc.GetAgentSettings(ctx, env.owner)
-	if err != nil || reloaded.WorkspaceID != env.workspaceID || reloaded.ActorUserID != env.userID {
+	if err != nil || reloaded.WorkspaceID != env.workspaceID || reloaded.ActorUserID != env.userID || reloaded.DefaultAgentID != "" {
 		t.Fatalf("settings did not persist: %+v err=%v", reloaded, err)
 	}
 	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
@@ -572,7 +718,7 @@ func TestAgentSettingsConfigPersistence(t *testing.T) {
 		t.Fatal("expected unknown allowlist agent to be rejected")
 	}
 	cleared, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{})
-	if err != nil || cleared.WorkspaceID != "" || cleared.ActorUserID != "" || len(cleared.Allowlist) != 0 {
+	if err != nil || cleared.WorkspaceID != "" || cleared.ActorUserID != "" || len(cleared.Allowlist) != 0 || cleared.DefaultAgentID != "" {
 		t.Fatalf("clear settings: %+v err=%v", cleared, err)
 	}
 }
@@ -653,6 +799,38 @@ func TestTicketDiscussionAgentChatEnqueueAndReply(t *testing.T) {
 		_, _ = testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1::uuid`, run[0].ChatSessionID)
 		_, _ = testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1::uuid`, run[0].ChatSessionID)
 	})
+	// Live transcript chunks stream into the pending reply; tool/thinking
+	// frames reset the trailing answer segment.
+	if !env.svc.isAgentStreamTracked(run[0].ChatTaskID) {
+		t.Fatal("expected ticket agent chat task to be tracked for streaming")
+	}
+	streamBodyExpectation := ""
+	stream := func(msgType, content string) {
+		env.svc.handleAgentTaskMessage(ctx, protocol.TaskMessagePayload{
+			TaskID:  run[0].ChatTaskID,
+			Type:    msgType,
+			Content: content,
+		})
+		state, err := env.svc.GetDiscussion(ctx, env.owner, ticket.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(state.Items) != 2 || state.Items[1].Status != "pending" {
+			t.Fatalf("unexpected discussion while streaming: %+v", state.Items)
+		}
+		if got := state.Items[1].Body; got != streamBodyExpectation {
+			t.Fatalf("streamed body = %q, want %q", got, streamBodyExpectation)
+		}
+	}
+	stream("thinking", "内部思考")
+	streamBodyExpectation = "请补充"
+	stream("text", "请补充")
+	streamBodyExpectation = "请补充目标用户"
+	stream("text", "目标用户")
+	streamBodyExpectation = ""
+	stream("tool_use", "")
+	streamBodyExpectation = "请补充目标用户和验收标准。"
+	stream("text", "请补充目标用户和验收标准。")
 	// Simulate daemon completion: terminal task row + assistant chat message.
 	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1::uuid`, run[0].ChatTaskID); err != nil {
 		t.Fatal(err)
@@ -667,6 +845,115 @@ func TestTicketDiscussionAgentChatEnqueueAndReply(t *testing.T) {
 	}
 	if len(state.Items) != 2 || state.Items[1].Status != "complete" || state.Items[1].Body != "请补充目标用户和验收标准。" {
 		t.Fatalf("agent reply not reconciled: %+v", state.Items)
+	}
+	if env.svc.isAgentStreamTracked(run[0].ChatTaskID) {
+		t.Fatal("expected completed ticket agent stream to be untracked")
+	}
+}
+
+func TestTicketCommentMentionTriggersAgentReply(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	isolateTicketAgentSettings(t, env)
+	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{Title: "Mention ticket", Type: "feature", Priority: "p2", Source: "business"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeID := env.fx.Runtime(t, "ticket-comment-runtime")
+	agentID := env.fx.Agent(t, "流程验证专员", runtimeID)
+	squadID := env.fx.Squad(t, "需求澄清小队", agentID)
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM squad WHERE id = $1::uuid`, squadID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1::uuid`, agentID)
+	})
+	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
+		WorkspaceID: env.workspaceID,
+		ActorUserID: env.userID,
+		Allowlist:   []string{agentID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	env.svc.taskSvc = service.NewTaskService(env.svc.queries, testPool, nil, events.New())
+
+	root, err := env.svc.CreateMessage(ctx, env.owner, ticket.ID, MessageInput{
+		Body: fmt.Sprintf("[@流程验证专员](mention://agent/%s) 请确认当前进度", agentID),
+	})
+	if err != nil {
+		t.Fatalf("create comment with agent mention: %v", err)
+	}
+	messages, _, err := env.svc.Timeline(ctx, env.owner, ticket.ID, "comments")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 2 {
+		t.Fatalf("expected member comment + pending agent reply, got %+v", messages)
+	}
+	if messages[0].ID != root.ID || messages[0].AuthorType != "member" {
+		t.Fatalf("unexpected root comment: %+v", messages[0])
+	}
+	reply := messages[1]
+	if reply.AuthorType != "agent" || reply.AuthorAgentID != agentID || reply.AuthorName != "流程验证专员" || reply.ParentID != root.ID || reply.Status != "pending" {
+		t.Fatalf("unexpected agent reply: %+v", reply)
+	}
+	runs, err := env.svc.store.ListPendingTicketAgentRuns(ctx, ticket.ID)
+	if err != nil || len(runs) != 1 || runs[0].Target != agentRunTargetComment || runs[0].ChatTaskID == "" || runs[0].ReplyMessageID != reply.ID {
+		t.Fatalf("unexpected mention agent run: %+v err=%v", runs, err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1::uuid`, runs[0].ChatTaskID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1::uuid`, runs[0].ChatSessionID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1::uuid`, runs[0].ChatSessionID)
+	})
+	if !env.svc.isAgentStreamTracked(runs[0].ChatTaskID) {
+		t.Fatal("expected mention reply chat task to be tracked for streaming")
+	}
+	env.svc.handleAgentTaskMessage(ctx, protocol.TaskMessagePayload{TaskID: runs[0].ChatTaskID, Type: "text", Content: "正在确认"})
+	messages, _, err = env.svc.Timeline(ctx, env.owner, ticket.ID, "comments")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if messages[1].Body != "正在确认" || messages[1].Status != "pending" {
+		t.Fatalf("streamed reply body not applied: %+v", messages[1])
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1::uuid`, runs[0].ChatTaskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO chat_message (chat_session_id, role, content, task_id) VALUES ($1::uuid, 'assistant', $2, $3::uuid)`,
+		runs[0].ChatSessionID, "当前进度已确认。", runs[0].ChatTaskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.reconcileTicketAgentRuns(ctx, ticket.ID); err != nil {
+		t.Fatal(err)
+	}
+	messages, _, err = env.svc.Timeline(ctx, env.owner, ticket.ID, "comments")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if messages[1].Status != "complete" || messages[1].Body != "当前进度已确认。" {
+		t.Fatalf("agent reply not reconciled: %+v", messages[1])
+	}
+	// A reply inside an existing thread still gets a sibling answer under the
+	// root comment, and squad mentions route to the squad leader.
+	child, err := env.svc.CreateMessage(ctx, env.owner, ticket.ID, MessageInput{
+		ParentID: root.ID,
+		Body:     fmt.Sprintf("[@需求澄清小队](mention://squad/%s) 继续", squadID),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, _, err = env.svc.Timeline(ctx, env.owner, ticket.ID, "comments")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 4 {
+		t.Fatalf("expected threaded squad reply, got %+v", messages)
+	}
+	squadReply := messages[3]
+	if squadReply.ParentID != root.ID || squadReply.AuthorType != "agent" || squadReply.AuthorAgentID != agentID || squadReply.Status != "pending" {
+		t.Fatalf("squad mention should reply under the root comment: %+v", squadReply)
+	}
+	if child.ParentID != root.ID {
+		t.Fatalf("reply parent = %q, want %q", child.ParentID, root.ID)
 	}
 }
 
@@ -693,25 +980,36 @@ func TestTicketAgentAssignee(t *testing.T) {
 	}
 	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{
 		Title: "Agent assigned", Type: "feature", Priority: "p2", Source: "business",
-		AssigneeType: "agent", AssigneeAgentID: agentID,
+		AssigneeType: "member", AssigneeMemberID: env.owner.Member.ID, AgentID: agentID,
 	})
 	if err != nil {
-		t.Fatalf("create with agent assignee: %v", err)
+		t.Fatalf("create with member and agent: %v", err)
 	}
-	if ticket.AssigneeType != "agent" || ticket.AssigneeAgentID != agentID || ticket.AssigneeName != "需求澄清专家" {
-		t.Fatalf("unexpected agent assignee: %+v", ticket)
+	if ticket.AssigneeType != "member" || ticket.AssigneeMemberID != env.owner.Member.ID || ticket.AgentID != agentID || ticket.AgentName != "需求澄清专家" {
+		t.Fatalf("unexpected member + agent: %+v", ticket)
 	}
-	noneType := "none"
-	cleared, err := env.svc.UpdateTicket(ctx, env.owner, ticket.ID, UpdateTicketInput{AssigneeType: &noneType})
-	if err != nil || cleared.AssigneeType != "none" || cleared.AssigneeAgentID != "" || cleared.AssigneeName != "" {
-		t.Fatalf("clear agent assignee: %+v err=%v", cleared, err)
+	emptyAgent := ""
+	cleared, err := env.svc.UpdateTicket(ctx, env.owner, ticket.ID, UpdateTicketInput{AgentID: &emptyAgent})
+	if err != nil || cleared.AgentID != "" || cleared.AgentName != "" {
+		t.Fatalf("clear agent: %+v err=%v", cleared, err)
 	}
-	agentType := "agent"
-	reassigned, err := env.svc.UpdateTicket(ctx, env.owner, ticket.ID, UpdateTicketInput{
-		AssigneeType: &agentType, AssigneeAgentID: &agentID,
-	})
-	if err != nil || reassigned.AssigneeType != "agent" || reassigned.AssigneeAgentID != agentID || reassigned.AssigneeName != "需求澄清专家" {
+	if cleared.AssigneeType != "member" || cleared.AssigneeMemberID != env.owner.Member.ID {
+		t.Fatalf("clearing agent must keep member assignee: %+v", cleared)
+	}
+	reassigned, err := env.svc.UpdateTicket(ctx, env.owner, ticket.ID, UpdateTicketInput{AgentID: &agentID})
+	if err != nil || reassigned.AgentID != agentID || reassigned.AgentName != "需求澄清专家" {
 		t.Fatalf("reassign agent: %+v err=%v", reassigned, err)
+	}
+	if reassigned.AssigneeType != "member" || reassigned.AssigneeMemberID != env.owner.Member.ID {
+		t.Fatalf("assigning agent must keep member assignee: %+v", reassigned)
+	}
+	// Legacy assignee-as-agent input still maps to the independent agent field.
+	legacy, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{
+		Title: "Legacy agent", Type: "feature", Priority: "p2", Source: "business",
+		AssigneeType: "agent", AssigneeAgentID: agentID,
+	})
+	if err != nil || legacy.AgentID != agentID || legacy.AgentName != "需求澄清专家" || legacy.AssigneeType != "none" {
+		t.Fatalf("legacy agent assignee: %+v err=%v", legacy, err)
 	}
 }
 
@@ -909,5 +1207,123 @@ func TestFromNewIssueIdempotentAndEventSync(t *testing.T) {
 	after, err := env.svc.store.GetTask(ctx, task.ID)
 	if err != nil || after.SyncStatus != "failed" {
 		t.Fatalf("task after delete sync = %+v err=%v", after, err)
+	}
+}
+
+func TestTicketNeedsInfoTransition(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{
+		Title: "Needs info ticket", Description: "incomplete", Type: "feature", Priority: "p2", Source: "business",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := env.svc.TransitionTicket(ctx, env.owner, ticket.ID, TransitionInput{To: TicketStatusNeedsInfo, Reason: "missing acceptance criteria"})
+	if err != nil {
+		t.Fatalf("pending -> needs_info: %v", err)
+	}
+	if got.Status != TicketStatusNeedsInfo {
+		t.Fatalf("status = %q, want needs_info", got.Status)
+	}
+	if got.AcceptanceFeedback != "missing acceptance criteria" {
+		t.Fatalf("acceptance_feedback = %q, want reason fallback", got.AcceptanceFeedback)
+	}
+	if _, err := env.svc.TransitionTicket(ctx, env.owner, ticket.ID, TransitionInput{To: TicketStatusPending}); err != nil {
+		t.Fatalf("needs_info -> pending: %v", err)
+	}
+	if _, err := env.svc.TransitionTicket(ctx, env.owner, ticket.ID, TransitionInput{To: TicketStatusNeedsInfo}); err != nil {
+		t.Fatalf("pending -> needs_info again: %v", err)
+	}
+	accepted, err := env.svc.TransitionTicket(ctx, env.owner, ticket.ID, TransitionInput{To: TicketStatusAccepted})
+	if err != nil {
+		t.Fatalf("needs_info -> accepted: %v", err)
+	}
+	if accepted.Status != TicketStatusAccepted {
+		t.Fatalf("status = %q, want accepted", accepted.Status)
+	}
+}
+
+func TestTicketAttachmentUploadAndContent(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	data := []byte("\x89PNG\r\n\x1a\nfake-image-bytes")
+	upload, err := env.svc.UploadTicketAttachment(ctx, env.owner, "shot.png", "image/png", data)
+	if err != nil {
+		t.Fatalf("upload attachment: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_attachment WHERE id = $1::uuid`, upload.ID)
+	})
+	if upload.Filename != "shot.png" || upload.ContentType != "image/png" || upload.SizeBytes != int64(len(data)) {
+		t.Fatalf("unexpected upload metadata: %+v", upload)
+	}
+	wantURL := "/api/tickets/v1/attachments/" + upload.ID + "/content"
+	if upload.URL != wantURL || upload.MarkdownURL != wantURL || upload.DownloadURL != wantURL {
+		t.Fatalf("unexpected upload urls: %+v", upload)
+	}
+	filename, contentType, got, err := env.svc.GetTicketAttachmentContent(ctx, env.owner, upload.ID)
+	if err != nil {
+		t.Fatalf("get attachment content: %v", err)
+	}
+	if filename != "shot.png" || contentType != "image/png" || !bytes.Equal(got, data) {
+		t.Fatalf("unexpected attachment body: %q %q %d", filename, contentType, len(got))
+	}
+	if _, _, _, err := env.svc.GetTicketAttachmentContent(ctx, env.owner, "not-a-uuid"); err == nil {
+		t.Fatal("expected invalid attachment id to fail")
+	}
+}
+
+func TestTicketListScopeFilters(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	mine, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{
+		Title: "Assigned to owner", Type: "feature", Priority: "p2", Source: "business",
+		AssigneeType: "member", AssigneeMemberID: env.member.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unassigned, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{
+		Title: "Unassigned mine", Type: "feature", Priority: "p2", Source: "business",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasTicket := func(items []Ticket, id string) bool {
+		for _, item := range items {
+			if item.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	assigned, _, err := env.svc.ListTickets(ctx, env.owner, TicketFilters{Scope: "mine", Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasTicket(assigned, mine.ID) || hasTicket(assigned, unassigned.ID) {
+		t.Fatalf("scope=mine items = %v, want assigned ticket only", assigned)
+	}
+	submitted, _, err := env.svc.ListTickets(ctx, env.owner, TicketFilters{Scope: "submitted", Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasTicket(submitted, mine.ID) || !hasTicket(submitted, unassigned.ID) {
+		t.Fatalf("scope=submitted items missing owner tickets: %v", submitted)
+	}
+	all, _, err := env.svc.ListTickets(ctx, env.owner, TicketFilters{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasTicket(all, mine.ID) || !hasTicket(all, unassigned.ID) {
+		t.Fatalf("unscoped items missing owner tickets: %v", all)
+	}
+	summary, err := env.svc.GetTicketSummary(ctx, env.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Total < 2 || summary.NoProject < 2 {
+		t.Fatalf("summary = %+v, want both unprojected tickets counted", summary)
 	}
 }

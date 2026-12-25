@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   resolveBrowserApiBaseUrl,
+  resolveBrowserRuntimeUrlsForRequest,
   resolveBrowserWsUrl,
   resolveDevDocsUrl,
   resolveDevRemoteApiUrl,
@@ -398,5 +399,46 @@ describe("dev-only fallbacks", () => {
 
   it("falls back to the local docs port", () => {
     expect(resolveDevDocsUrl({})).toBe("http://localhost:4000");
+  });
+});
+
+describe("resolveBrowserRuntimeUrlsForRequest", () => {
+  const env = {
+    NEXT_PUBLIC_API_URL: "http://localhost:18211",
+    NEXT_PUBLIC_WS_URL: "ws://localhost:18211/ws",
+  };
+
+  it("keeps loopback URLs unchanged for localhost requests", () => {
+    expect(resolveBrowserRuntimeUrlsForRequest(env, "localhost:13131")).toEqual({
+      apiBaseUrl: "http://localhost:18211",
+      wsUrl: "ws://localhost:18211/ws",
+    });
+  });
+
+  it("rewrites loopback URLs to the LAN host that reached the app", () => {
+    expect(
+      resolveBrowserRuntimeUrlsForRequest(env, "192.168.0.129:13131"),
+    ).toEqual({
+      apiBaseUrl: "http://192.168.0.129:18211",
+      wsUrl: "ws://192.168.0.129:18211/ws",
+    });
+  });
+
+  it("uses the first forwarded host and never rewrites non-loopback config", () => {
+    expect(
+      resolveBrowserRuntimeUrlsForRequest(
+        {
+          NEXT_PUBLIC_API_URL: "https://api.example.com",
+          NEXT_PUBLIC_WS_URL: "wss://api.example.com/ws",
+        },
+        "192.168.0.129:13131, proxy.local",
+      ),
+    ).toEqual({
+      apiBaseUrl: "https://api.example.com",
+      wsUrl: "wss://api.example.com/ws",
+    });
+    expect(
+      resolveBrowserRuntimeUrlsForRequest(env, "192.168.0.129:13131, proxy.local").apiBaseUrl,
+    ).toBe("http://192.168.0.129:18211");
   });
 });

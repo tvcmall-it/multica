@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -111,6 +112,18 @@ func TestGetDingTalkLoginConfig(t *testing.T) {
 	}
 	if strings.Contains(fmt.Sprintf("%+v", disabled), "client-secret") {
 		t.Fatal("config response must never expose the client secret")
+	}
+
+	t.Setenv(dingtalklogin.EnvRedirectURI, "http://localhost:13131/auth/callback,http://192.168.0.129:13131/auth/callback")
+	lanReq := httptest.NewRequest(http.MethodGet, "/api/auth/dingtalk/config", nil)
+	lanReq.Header.Set("Origin", "http://192.168.0.129:13131")
+	var multi DingTalkLoginConfigResponse
+	testutil.Call(t, testHandler.GetDingTalkLoginConfig, lanReq).Want(http.StatusOK).JSON(&multi)
+	if multi.RedirectURI != "http://192.168.0.129:13131/auth/callback" {
+		t.Fatalf("LAN request redirect_uri = %q", multi.RedirectURI)
+	}
+	if len(multi.RedirectURIs) != 2 {
+		t.Fatalf("redirect_uris = %#v", multi.RedirectURIs)
 	}
 }
 
@@ -351,6 +364,9 @@ func TestDingTalkLoginSuccessfulExistingUser(t *testing.T) {
 	if got.Token == "" || got.User.ID != userID || got.User.Email != email || got.User.Name != "DingTalk Existing" {
 		t.Fatalf("unexpected login response: token present=%t user=%+v", got.Token != "", got.User)
 	}
+	if got.IsNewUser {
+		t.Fatal("existing DingTalk user must not be marked new")
+	}
 	var authCookie, csrfCookie *http.Cookie
 	for _, cookie := range resp.Result().Cookies() {
 		switch cookie.Name {
@@ -388,6 +404,7 @@ func TestDingTalkLoginCreatesNewUser(t *testing.T) {
 	configureDingTalkLoginEnv(t, srv.URL)
 	h := newTestHandler(Config{AllowSignup: true})
 	h.Queries = testHandler.Queries
+	h.DB = testPool
 	h.Analytics = analytics.NoopClient{}
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/dingtalk", bytes.NewBufferString(`{"code":"test-code"}`))
@@ -395,6 +412,9 @@ func TestDingTalkLoginCreatesNewUser(t *testing.T) {
 	testutil.Call(t, h.DingTalkLogin, req).Want(http.StatusOK).JSON(&got)
 	if got.Token == "" || got.User.Email != email || got.User.Name != "DingTalk New User" {
 		t.Fatalf("unexpected new-user login response: %+v", got.User)
+	}
+	if !got.IsNewUser || got.TicketRole != "business" {
+		t.Fatalf("new DingTalk user flags = is_new=%t role=%q, want true/business", got.IsNewUser, got.TicketRole)
 	}
 	var name string
 	var avatarURL *string
@@ -404,6 +424,15 @@ func TestDingTalkLoginCreatesNewUser(t *testing.T) {
 	}
 	if avatarURL == nil || *avatarURL != "https://img.example/avatar.png" {
 		t.Fatalf("created user avatar = %v, want DingTalk avatar", avatarURL)
+	}
+	var ticketMemberRole string
+	if err := testPool.QueryRow(context.Background(), `SELECT m.role FROM tk.ticket_member m JOIN "user" u ON u.id = m.user_id WHERE u.email = $1`, email).Scan(&ticketMemberRole); err == nil {
+		if ticketMemberRole != "business" {
+			t.Fatalf("new DingTalk user ticket role = %q, want business", ticketMemberRole)
+		}
+		t.Cleanup(func() {
+			_, _ = testPool.Exec(context.Background(), `DELETE FROM tk.ticket_member WHERE user_id IN (SELECT id FROM "user" WHERE email = $1)`, email)
+		})
 	}
 }
 

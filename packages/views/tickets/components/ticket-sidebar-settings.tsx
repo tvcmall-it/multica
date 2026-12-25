@@ -37,7 +37,7 @@ export type TicketSidebarSection =
   | "intake"
   | "reporter";
 
-export const TICKET_SIDEBAR_DEFAULT_ORDER: TicketSidebarSection[] = [
+const TICKET_SIDEBAR_DEFAULT_ORDER: TicketSidebarSection[] = [
   "properties",
   "workflow",
   "planning",
@@ -47,7 +47,7 @@ export const TICKET_SIDEBAR_DEFAULT_ORDER: TicketSidebarSection[] = [
 ];
 
 /** Sections that stay visible and keep their slots in the settings list. */
-export const TICKET_SIDEBAR_ALWAYS_SHOWN: readonly TicketSidebarSection[] = [
+const TICKET_SIDEBAR_ALWAYS_SHOWN: readonly TicketSidebarSection[] = [
   "properties",
 ];
 
@@ -145,7 +145,7 @@ export function useTicketSidebarSections() {
   };
 }
 
-export function useTicketSidebarSectionLabels(): Record<TicketSidebarSection, string> {
+function useTicketSidebarSectionLabels(): Record<TicketSidebarSection, string> {
   const { t } = useT("tickets");
   return {
     properties: t(($) => $.detail.properties),
@@ -171,6 +171,7 @@ export function TicketSidebarSettings({
   trigger,
   side = "bottom",
   align = "end",
+  unavailableSections = [],
 }: {
   order: TicketSidebarSection[];
   hidden: TicketSidebarSection[];
@@ -182,6 +183,8 @@ export function TicketSidebarSettings({
   trigger: ReactElement;
   side?: "top" | "bottom";
   align?: "start" | "end";
+  /** Sections hidden for the current role; excluded from customization. */
+  unavailableSections?: readonly TicketSidebarSection[];
 }) {
   const { t } = useT("tickets");
   const labels = useTicketSidebarSectionLabels();
@@ -190,12 +193,15 @@ export function TicketSidebarSettings({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
+  const availableOrder = order.filter(
+    (id) => !unavailableSections.includes(id),
+  );
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
-    const from = order.indexOf(active.id as TicketSidebarSection);
-    const to = order.indexOf(over.id as TicketSidebarSection);
+    const from = availableOrder.indexOf(active.id as TicketSidebarSection);
+    const to = availableOrder.indexOf(over.id as TicketSidebarSection);
     if (from === -1 || to === -1) return;
-    onOrderChange(arrayMove([...order], from, to));
+    onOrderChange(arrayMove([...availableOrder], from, to));
   };
 
   return (
@@ -226,9 +232,12 @@ export function TicketSidebarSettings({
           modifiers={DRAG_MODIFIERS}
           onDragEnd={onDragEnd}
         >
-          <SortableContext items={order} strategy={verticalListSortingStrategy}>
+          <SortableContext
+            items={availableOrder}
+            strategy={verticalListSortingStrategy}
+          >
             <ul className="relative flex min-h-0 flex-col overflow-y-auto">
-              {order.map((id) => {
+              {availableOrder.map((id) => {
                 const locked = TICKET_SIDEBAR_ALWAYS_SHOWN.includes(id);
                 const shown = !hidden.includes(id);
                 const note = locked

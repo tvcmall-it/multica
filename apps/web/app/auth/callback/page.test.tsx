@@ -278,6 +278,49 @@ describe("CallbackPage", () => {
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/tickets"));
   });
 
+  it("routes first-time DingTalk logins to the ticket workbench", async () => {
+    seedOAuthState({ provider: "dingtalk" });
+    mockLoginWithDingTalk.mockResolvedValue({
+      ...makeUser({ onboarded_at: "2026-01-01T00:00:00Z" }),
+      isNewUser: true,
+      ticketRole: "owner",
+    });
+    renderCallback();
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/tickets"));
+  });
+
+  it.each(["business_lead", "business", "viewer"])(
+    "routes DingTalk %s ticket roles to the ticket workbench",
+    async (role) => {
+      seedOAuthState({ provider: "dingtalk" });
+      mockLoginWithDingTalk.mockResolvedValue({
+        ...makeUser({ onboarded_at: "2026-01-01T00:00:00Z" }),
+        isNewUser: false,
+        ticketRole: role,
+      });
+      renderCallback();
+      await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/tickets"));
+    },
+  );
+
+  it.each(["owner", "admin", "product", "developer"])(
+    "keeps DingTalk %s ticket roles on the default destination",
+    async (role) => {
+      seedOAuthState({ provider: "dingtalk" });
+      mockLoginWithDingTalk.mockResolvedValue({
+        ...makeUser({ onboarded_at: "2026-01-01T00:00:00Z" }),
+        isNewUser: false,
+        ticketRole: role,
+      });
+      mockListWorkspaces.mockResolvedValue([]);
+      renderCallback();
+      await waitFor(() =>
+        expect(mockPush).toHaveBeenCalledWith(paths.newWorkspace()),
+      );
+      expect(mockPush).not.toHaveBeenCalledWith("/tickets");
+    },
+  );
+
   it("localizes DingTalk login failures", async () => {
     mockLoginWithDingTalk.mockRejectedValue(
       new ApiError("DingTalk did not provide an email address", 400, "Bad Request", {

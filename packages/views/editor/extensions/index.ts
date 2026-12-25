@@ -147,6 +147,8 @@ export interface EditorExtensionsOptions {
   disableMentions?: boolean;
   /** Override @ behavior for chat context suggestions. */
   mentionMode?: "default" | "context";
+  /** Explicit workspace context for editors mounted outside a workspace route. */
+  mentionWorkspaceId?: string;
   getMentionContextItems?: () => MentionItem[];
   mentionHideGuests?: boolean;
   mentionHideSquads?: boolean;
@@ -267,7 +269,7 @@ export function createEditorExtensions(
       ...(options.disableMentions
         ? { suggestion: { allow: () => false } }
         : options.queryClient
-          ? { suggestion: createMentionSuggestion(options.queryClient, { mode: options.mentionMode, getContextItems: options.getMentionContextItems, hideGuests: options.mentionHideGuests, hideSquads: options.mentionHideSquads }) }
+          ? { suggestion: createMentionSuggestion(options.queryClient, { mode: options.mentionMode, workspaceId: options.mentionWorkspaceId, getContextItems: options.getMentionContextItems, hideGuests: options.mentionHideGuests, hideSquads: options.mentionHideSquads }) }
           : {}),
     }),
     // `#` Issue quick mention — uses the same trigger-arming & local index

@@ -16,7 +16,7 @@ import {
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { CheckCheck, ExternalLink, Link2, RotateCcw, Settings, Users, type IconComponent } from "@multica/ui/icons";
+import { CheckCheck, ExternalLink, Link2, ListChecks, RotateCcw, Settings, Users, type IconComponent } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useChatStore } from "@multica/core/chat";
 import { useMarkAllChatSessionsRead } from "@multica/core/chat/mutations";
@@ -65,6 +65,7 @@ import { isPathWithin } from "./panel-nav";
 import { useTeamAgentStatus } from "./panels/team-status";
 import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
 import { RailWorkspaces } from "./rail-workspaces";
+import { ticketPaths } from "../tickets/routes";
 import { routeIconForPath } from "./route-icon-components";
 import { useDragClickGuard } from "./use-drag-click-guard";
 
@@ -427,6 +428,7 @@ export function AppRail({
   className?: string;
 }) {
   const { t } = useT("layout");
+  const { t: tTicket } = useT("tickets");
   const p = useWorkspacePaths();
   const shell = useAppShell();
   const wsId = useCurrentWorkspace()?.id;
@@ -558,6 +560,19 @@ export function AppRail({
             tooltipDelay={showLabels ? undefined : 0}
           />
         )}
+        <TooltipHint
+          label={tTicket(($) => $.nav.workbench)}
+          side="right"
+          delay={showLabels ? undefined : 0}
+        >
+          <AppLink
+            href={ticketPaths.tickets()}
+            aria-label={tTicket(($) => $.nav.workbench)}
+            className={RAIL_ICON_BUTTON_CLASS}
+          >
+            <ListChecks />
+          </AppLink>
+        </TooltipHint>
         <HelpLauncher />
         <TooltipHint
           label={t(($) => $.nav.settings)}

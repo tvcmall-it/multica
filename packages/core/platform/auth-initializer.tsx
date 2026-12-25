@@ -386,8 +386,26 @@ export function AuthInitializer({
         void attempt();
       }
     } else {
-      window.addEventListener("online", retryNow);
-      void attempt();
+      // Cookie sessions always carry a readable CSRF cookie alongside the
+      // HttpOnly auth cookie. Without either hint there is no session to
+      // verify, so skip the /api/me probe (a guaranteed 401 that surfaces as
+      // a spurious console error / Next dev overlay on the login page).
+      const hasCookieSession =
+        typeof document !== "undefined" &&
+        document.cookie
+          .split("; ")
+          .some(
+            (entry) =>
+              entry.startsWith("multica_csrf=") ||
+              entry.startsWith("multica_csrf_session="),
+          );
+      if (!hasCookieSession) {
+        settled = true;
+        useAuthStore.getState().sessionExpired();
+      } else {
+        window.addEventListener("online", retryNow);
+        void attempt();
+      }
     }
 
     return () => {

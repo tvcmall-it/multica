@@ -3,7 +3,7 @@
 import { useMemo, useState, type MouseEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
-import { AppWindow, Check, ChevronDown, Link2, ListChecks, Mail, Pin, Plus, Settings, SlidersHorizontal, UserPlus } from "@multica/ui/icons";
+import { AppWindow, Check, ChevronDown, Link2, Mail, Pin, Plus, Settings, SlidersHorizontal, UserPlus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import type { api } from "@multica/core/api";
@@ -14,7 +14,6 @@ import {
   unreadWorkspaceIds,
 } from "@multica/core/inbox/queries";
 import { paths, useCurrentWorkspace } from "@multica/core/paths";
-import { ticketPaths } from "../tickets/routes";
 import type { Invitation, Workspace } from "@multica/core/types";
 import { useAuthStore } from "@multica/core/auth";
 import {
@@ -142,7 +141,6 @@ export function RailWorkspaces({
   onCustomizeSidebar?: () => void;
 } = {}) {
   const { t } = useT("layout");
-  const { t: tTicket } = useT("tickets");
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id;
   const workspaceCreationDisabled = useConfigStore((s) => s.workspaceCreationDisabled);
@@ -325,13 +323,6 @@ export function RailWorkspaces({
               </DropdownMenuGroup>
             </>
           )}
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup>
-            <DropdownMenuItem render={<AppLink href={ticketPaths.tickets()} />}>
-              <ListChecks />
-              {tTicket(($) => $.nav.workbench)}
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
     </>

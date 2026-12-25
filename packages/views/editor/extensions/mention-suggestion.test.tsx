@@ -137,9 +137,9 @@ function fakeQc(data: {
   issues?: Array<{ id: string; identifier: string; title: string; status: string }>;
   projects?: Array<{ id: string; title: string; status: string; archived_at: string | null }>;
   docs?: Array<{ id: string; title: string; updatedAt: string }>;
-}): QueryClient {
+}, wsId = "ws-1"): QueryClient {
   const map = new Map<string, unknown>();
-  map.set(JSON.stringify(workspaceKeys.members("ws-1")), data.members ?? []);
+  map.set(JSON.stringify(workspaceKeys.members(wsId)), data.members ?? []);
   // MUL-3963: the mention filter runs through canAssignAgentToIssue, which
   // reads permission_mode + invocation_targets (not the legacy `visibility`).
   // Fixtures still express intent via `visibility`, so derive the permission
@@ -157,8 +157,8 @@ function fakeQc(data: {
         ? []
         : [{ target_type: "workspace" as const, target_id: null }]),
   }));
-  map.set(JSON.stringify(workspaceKeys.agents("ws-1")), agentsWithPermissions);
-  map.set(JSON.stringify(workspaceKeys.squads("ws-1")), data.squads ?? []);
+  map.set(JSON.stringify(workspaceKeys.agents(wsId)), agentsWithPermissions);
+  map.set(JSON.stringify(workspaceKeys.squads(wsId)), data.squads ?? []);
   const byStatus: ListIssuesCache["byStatus"] = {};
   for (const status of PAGINATED_CATEGORIES) {
     const bucket = (data.issues ?? []).filter(
@@ -167,14 +167,14 @@ function fakeQc(data: {
     byStatus[status as IssueStatusCategory] = { issues: bucket as never, total: bucket.length };
   }
   map.set(
-    JSON.stringify(issueKeys.list("ws-1")),
+    JSON.stringify(issueKeys.list(wsId)),
     { byStatus } satisfies ListIssuesCache,
   );
-  map.set(JSON.stringify(projectKeys.list("ws-1")), {
+  map.set(JSON.stringify(projectKeys.list(wsId)), {
     projects: data.projects ?? [],
     total: data.projects?.length ?? 0,
   });
-  map.set(JSON.stringify(docKeys.tree("ws-1")), { folders: [], docs: data.docs ?? [] });
+  map.set(JSON.stringify(docKeys.tree(wsId)), { folders: [], docs: data.docs ?? [] });
   return {
     prefetchQuery: vi.fn(),
     getQueryData: (key: readonly unknown[]) => map.get(JSON.stringify(key)),
@@ -514,6 +514,55 @@ describe("createMentionSuggestion", () => {
 
     expect(members(createMentionSuggestion(qc))).toEqual(["u1", "u2"]);
     expect(members(createMentionSuggestion(qc, { hideGuests: true }))).toEqual(["u1"]);
+  });
+
+  it("uses an explicit workspace id for editors mounted outside a workspace route", () => {
+    const qc = fakeQc(
+      {
+        members: [
+          { user_id: "u1", name: "Me", role: "owner" },
+          { user_id: "u9", name: "Ticket Member", role: "member" },
+        ],
+        agents: [
+          { id: "a9", name: "Ticket Agent", archived_at: null, visibility: "workspace" },
+        ],
+        squads: [
+          { id: "s9", name: "Ticket Squad", leader_id: "a9", archived_at: null },
+        ],
+      },
+      "ws-ticket",
+    );
+    const config = createMentionSuggestion(qc, { workspaceId: "ws-ticket" });
+    const labels = (config.items!(itemArgs("")) as MentionItem[]).map((item) => item.label);
+    expect(labels).toEqual(
+      expect.arrayContaining(["Ticket Agent", "Ticket Squad", "Ticket Member"]),
+    );
+  });
+
+  it("scopes remote mention search to the explicit workspace", async () => {
+    searchIssuesMock.mockResolvedValue({ issues: [], total: 0 });
+    searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+    render(
+      <I18nWrapper>
+        <MentionList items={[]} query="road" command={vi.fn()} workspaceId="ws-ticket" />
+      </I18nWrapper>,
+    );
+
+    await waitFor(() => {
+      expect(searchIssuesMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          q: "road",
+          workspace: { workspaceId: "ws-ticket" },
+        }),
+      );
+    });
+    expect(searchProjectsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        q: "road",
+        workspace: { workspaceId: "ws-ticket" },
+      }),
+    );
   });
 
   it("leaves squads out where a squad cannot be asked", () => {

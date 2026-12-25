@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import {
   BarChart3,
+  Bell,
+  Bot,
   CircleAlert,
   CircleUser,
   FolderKanban,
@@ -33,10 +36,26 @@ import {
   PanelSection,
 } from "../layout/panel-nav";
 import { RAIL_ICON_BUTTON_CLASS } from "../layout/rail-styles";
+import { AccountMenu } from "../layout/account-menu";
+import { CreateTicketDialog } from "./components/create-ticket-dialog";
+import { TicketSearchDialog } from "./components/ticket-search-dialog";
 import { IssuesEntryIcon } from "./components/ticket-icons";
 import { InitialAvatar } from "./labels";
-import { listPlans, listProjects, listTickets, listVersions } from "./mock-data";
-import { listMembers } from "./permissions-data";
+import {
+  getTicketSummary,
+  listPlans,
+  listProjects,
+  listTickets,
+  listVersions,
+} from "./mock-data";
+import {
+  getCurrentTicketMember,
+  listMembers,
+  roleHasPermission,
+  ticketRoleCanEnterIssues,
+  ticketRoleCanManagePermissions,
+  ticketRoleIsRestrictedNav,
+} from "./permissions-data";
 
 function readLastWorkspaceSlug(): string {
   if (typeof document === "undefined") return "";
@@ -65,14 +84,22 @@ export function TicketWorkbenchShell({
   active: WorkbenchSection;
 }) {
   const { t } = useT("tickets");
-  const { t: tLayout } = useT("layout");
   const user = useAuthStore((state) => state.user);
   const navigation = useOptionalNavigation();
   const projectParam = navigation?.searchParams.get("project") ?? "";
   const scopeParam = navigation?.searchParams.get("scope") ?? "";
   const tabParam = navigation?.searchParams.get("tab") ?? "";
+  const pathname = navigation?.pathname ?? "";
+  const tasksView = navigation?.searchParams.get("view") ?? "";
+  const onTasksPage =
+    pathname === ticketPaths.ticketsTasks() ||
+    pathname.startsWith(`${ticketPaths.ticketsTasks()}/`);
+  const tasksHref = (view?: "my_work" | "working" | "subscribed") =>
+    view ? `${ticketPaths.ticketsTasks()}?view=${view}` : ticketPaths.ticketsTasks();
   const userName = user?.name || user?.email || "";
   const [lastWorkspaceSlug, setLastWorkspaceSlug] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   useEffect(() => {
     setLastWorkspaceSlug(readLastWorkspaceSlug());
   }, []);
@@ -81,10 +108,14 @@ export function TicketWorkbenchShell({
     : "/issues";
   const projects = listProjects();
   const tickets = listTickets();
+  const ticketSummary = getTicketSummary();
   const plans = listPlans();
   const versions = listVersions();
   const memberCount = listMembers().length;
-  const noProjectCount = tickets.filter((ticket) => !ticket.projectId).length;
+  const allTicketCount = ticketSummary?.total ?? tickets.length;
+  const noProjectCount =
+    ticketSummary?.noProject ??
+    tickets.filter((ticket) => !ticket.projectId).length;
   const spaceTitle =
     active === "dashboard"
       ? t(($) => $.nav.dashboard)
@@ -97,6 +128,31 @@ export function TicketWorkbenchShell({
             : active === "settings"
               ? t(($) => $.nav.settings)
               : t(($) => $.nav.tickets);
+
+  const currentMember = getCurrentTicketMember({
+    id: user?.id,
+    name: user?.name,
+    email: user?.email,
+  });
+  const canViewPermissions = ticketRoleCanManagePermissions(
+    currentMember?.role,
+  );
+  const restrictedNav = ticketRoleIsRestrictedNav(currentMember?.role);
+  const canEnterIssues = ticketRoleCanEnterIssues(currentMember?.role);
+  const canSubmitTicket = roleHasPermission(
+    currentMember?.role,
+    "submit_ticket",
+  );
+  const restrictedRedirect =
+    restrictedNav &&
+    (active !== "tickets" ||
+      (pathname === ticketPaths.tickets() && scopeParam !== "submitted") ||
+      pathname === ticketPaths.ticketsTasks() ||
+      pathname.startsWith(`${ticketPaths.ticketsTasks()}/`));
+  useEffect(() => {
+    if (!restrictedRedirect) return;
+    navigation?.replace(`${ticketPaths.tickets()}?scope=submitted`);
+  }, [navigation, restrictedRedirect]);
 
   const railItems: Array<{
     id: WorkbenchSection;
@@ -119,7 +175,9 @@ export function TicketWorkbenchShell({
     },
     {
       id: "tickets",
-      href: ticketPaths.tickets(),
+      href: restrictedNav
+        ? `${ticketPaths.tickets()}?scope=submitted`
+        : ticketPaths.tickets(),
       icon: ListTodo,
       label: t(($) => $.nav.tickets),
     },
@@ -142,6 +200,13 @@ export function TicketWorkbenchShell({
       label: t(($) => $.nav.settings),
     },
   ];
+  const visibleRailItems = restrictedNav
+    ? railItems.filter((item) => item.id === "tickets")
+    : canViewPermissions
+      ? railItems
+      : railItems.filter((item) => item.id !== "permissions");
+
+  if (restrictedRedirect) return null;
 
   return (
     <div className="flex h-svh bg-page-canvas md:bg-app-shell">
@@ -162,35 +227,25 @@ export function TicketWorkbenchShell({
         </TooltipHint>
 
         <div className="my-2 flex flex-col items-center gap-1">
-          <TooltipHint label={t(($) => $.nav.submit_ticket)} side="right">
-            <AppLink
-              href={`${ticketPaths.tickets()}?new=1`}
-              aria-label={t(($) => $.nav.submit_ticket)}
-              className={RAIL_ICON_BUTTON_CLASS}
-            >
-              <SquarePen />
-            </AppLink>
-          </TooltipHint>
+          {canSubmitTicket && (
+            <TooltipHint label={t(($) => $.nav.submit_ticket)} side="right">
+              <button
+                type="button"
+                aria-label={t(($) => $.nav.submit_ticket)}
+                className={RAIL_ICON_BUTTON_CLASS}
+                onClick={() => setCreateOpen(true)}
+              >
+                <SquarePen />
+              </button>
+            </TooltipHint>
+          )}
           <TooltipHint label={t(($) => $.nav.search_tickets)} side="right">
             <button
               type="button"
               aria-label={t(($) => $.nav.search_tickets)}
+              aria-expanded={searchOpen}
               className={RAIL_ICON_BUTTON_CLASS}
-              onClick={() => {
-                navigation?.push(ticketPaths.tickets());
-                window.setTimeout(() => {
-                  const root = document.querySelector<HTMLElement>(
-                    "[data-collection-search]",
-                  );
-                  if (!root) return;
-                  if (root.getAttribute("data-collection-search") === "closed") {
-                    root.querySelector<HTMLButtonElement>("button")?.click();
-                  }
-                  window.setTimeout(() => {
-                    root.querySelector<HTMLInputElement>("input")?.focus();
-                  }, 40);
-                }, 120);
-              }}
+              onClick={() => setSearchOpen(true)}
             >
               <Search />
             </button>
@@ -198,7 +253,7 @@ export function TicketWorkbenchShell({
         </div>
 
         <ul className="flex flex-col items-center gap-0.5">
-          {railItems.map((item) => {
+          {visibleRailItems.map((item) => {
             const Icon = item.icon;
             const isActive = active === item.id;
             return (
@@ -230,27 +285,29 @@ export function TicketWorkbenchShell({
         </ul>
 
         <div className="mt-auto flex flex-col items-center gap-1 pt-2">
-          <TooltipHint label={t(($) => $.nav.enter_issues)} side="right">
-            <AppLink
-              href={issuesHref}
-              aria-label={t(($) => $.nav.enter_issues)}
-              className={RAIL_ICON_BUTTON_CLASS}
-            >
-              <IssuesEntryIcon />
-            </AppLink>
-          </TooltipHint>
+          {canEnterIssues && (
+            <TooltipHint label={t(($) => $.nav.enter_issues)} side="right">
+              <a
+                href={issuesHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={t(($) => $.nav.enter_issues)}
+                className={RAIL_ICON_BUTTON_CLASS}
+              >
+                <IssuesEntryIcon />
+              </a>
+            </TooltipHint>
+          )}
           <span aria-hidden="true" className="my-1 h-px w-6 bg-border/60" />
-          <TooltipHint label={userName || tLayout(($) => $.account.trigger)} side="right">
-            {userName ? (
-              <span className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-surface text-caption font-medium text-foreground">
-                {userName.trim().slice(0, 1).toUpperCase()}
-              </span>
-            ) : (
-              <span className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-surface text-muted-foreground">
-                <CircleUser className="size-4" />
-              </span>
-            )}
-          </TooltipHint>
+          <AccountMenu
+            variant="icon"
+            minimal
+            settingsBaseHref={
+              lastWorkspaceSlug
+                ? paths.workspace(lastWorkspaceSlug).settings()
+                : ticketPaths.ticketSettings()
+            }
+          />
         </div>
       </nav>
 
@@ -287,27 +344,70 @@ export function TicketWorkbenchShell({
               )}
 
               {active === "tickets" && (
+                restrictedNav ? (
+                  <PanelSection label={t(($) => $.nav.section_views)}>
+                    <PanelList>
+                      <PanelLink
+                        href={`${ticketPaths.tickets()}?scope=submitted`}
+                        label={t(($) => $.nav.submitted)}
+                        active
+                        icon={<Send />}
+                      />
+                    </PanelList>
+                  </PanelSection>
+                ) : (
                 <>
                   <PanelSection label={t(($) => $.nav.section_views)}>
                     <PanelList>
                       <PanelLink
                         href={ticketPaths.tickets()}
                         label={t(($) => $.nav.all_tickets)}
-                        active={!scopeParam && !projectParam}
+                        active={!onTasksPage && !scopeParam && !projectParam}
                         icon={<ListTodo />}
-                        trailing={<PanelCount value={tickets.length} />}
+                        trailing={<PanelCount value={allTicketCount} />}
                       />
                       <PanelLink
                         href={`${ticketPaths.tickets()}?scope=mine`}
                         label={t(($) => $.nav.mine)}
-                        active={scopeParam === "mine"}
+                        active={!onTasksPage && scopeParam === "mine"}
                         icon={<CircleUser />}
                       />
                       <PanelLink
                         href={`${ticketPaths.tickets()}?scope=submitted`}
                         label={t(($) => $.nav.submitted)}
-                        active={scopeParam === "submitted"}
+                        active={!onTasksPage && scopeParam === "submitted"}
                         icon={<Send />}
+                      />
+                    </PanelList>
+                  </PanelSection>
+
+                  <PanelSection label={t(($) => $.nav.section_tasks)}>
+                    <PanelList>
+                      <PanelLink
+                        href={tasksHref()}
+                        label={t(($) => $.nav.all_tasks)}
+                        active={
+                          onTasksPage && !["my_work", "working", "subscribed"].includes(tasksView)
+                        }
+                        icon={<ListTodo />}
+                      />
+                      <PanelLink
+                        href={tasksHref("my_work")}
+                        label={t(($) => $.nav.my_work)}
+                        active={onTasksPage && tasksView === "my_work"}
+                        icon={<CircleUser />}
+                      />
+                      <PanelLink
+                        href={tasksHref("working")}
+                        label={t(($) => $.nav.running)}
+                        active={onTasksPage && tasksView === "working"}
+                        icon={<Bot />}
+                      />
+                      <PanelLink
+                        href={tasksHref("subscribed")}
+                        label={t(($) => $.nav.subscribed)}
+                        active={onTasksPage && tasksView === "subscribed"}
+                        icon={<Bell />}
                       />
                     </PanelList>
                   </PanelSection>
@@ -315,9 +415,11 @@ export function TicketWorkbenchShell({
                   <PanelSection label={t(($) => $.nav.section_projects)}>
                     <PanelList>
                       {projects.map((project) => {
-                        const count = tickets.filter(
-                          (ticket) => ticket.projectId === project.id,
-                        ).length;
+                        const count = ticketSummary
+                          ? (ticketSummary.projects[project.id] ?? 0)
+                          : tickets.filter(
+                              (ticket) => ticket.projectId === project.id,
+                            ).length;
                         return (
                           <PanelLink
                             key={project.id}
@@ -341,6 +443,7 @@ export function TicketWorkbenchShell({
                     </PanelList>
                   </PanelSection>
                 </>
+                )
               )}
 
               {active === "planning" && (
@@ -464,7 +567,7 @@ export function TicketWorkbenchShell({
               aria-label={t(($) => $.nav.section_delivery)}
               className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
             >
-              {railItems.map((item) => {
+              {visibleRailItems.map((item) => {
                 const isActive = active === item.id;
                 return (
                   <AppLink
@@ -488,6 +591,25 @@ export function TicketWorkbenchShell({
           {children}
         </div>
       </main>
+      <TicketSearchDialog
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        onCreateTicket={() => setCreateOpen(true)}
+        canCreate={canSubmitTicket}
+        restricted={restrictedNav}
+      />
+      <CreateTicketDialog
+        open={createOpen && canSubmitTicket}
+        onOpenChange={setCreateOpen}
+        onCreated={(ticket) => {
+          toast.success(
+            t(($) => $.detail.ticket_created, { ticket: ticket.ticketNumber }),
+          );
+          window.dispatchEvent(
+            new CustomEvent("multica:ticket-created", { detail: ticket }),
+          );
+        }}
+      />
     </div>
   );
 }

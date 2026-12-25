@@ -10,8 +10,8 @@ export type PermissionRole =
 /**
  * How far a role can see ticket data. Functional permissions decide what a
  * role can do; data scope decides which tickets/projects it can even reach:
- * - all_projects: owner/admin see every project.
- * - assigned_projects: project roles (product/developer/viewer) only see
+ * - all_projects: owner/admin/product see every project and ticket.
+ * - assigned_projects: project roles (developer/viewer) only see
  *   the projects bound on the member (projectIds).
  * - own_tickets: business submitters only see tickets they reported.
  * - team_tickets: business leads see their own tickets plus tickets reported
@@ -68,7 +68,7 @@ export const PERMISSION_ROLES: PermissionRole[] = [
 export const ROLE_DATA_SCOPE: Record<PermissionRole, DataScope> = {
   owner: "all_projects",
   admin: "all_projects",
-  product: "assigned_projects",
+  product: "all_projects",
   developer: "assigned_projects",
   business_lead: "team_tickets",
   business: "own_tickets",
@@ -282,6 +282,64 @@ export function replacePermissionsFromApi(
   for (const key of Object.keys(projectRolePermissions)) delete projectRolePermissions[key];
 }
 
+let currentTicketMemberId: string | null = null;
+
+export function setCurrentTicketMemberId(id: string | null): void {
+  currentTicketMemberId = id;
+}
+
+export function getCurrentTicketMember(identity?: {
+  id?: string | null;
+  name?: string | null;
+  email?: string | null;
+}): TeamMember | undefined {
+  if (currentTicketMemberId) {
+    const member = memberStore.get(currentTicketMemberId);
+    if (member) return member;
+  }
+  const members = listMembers();
+  if (identity?.id) {
+    const byId = members.find(
+      (member) => member.id === identity.id || member.userId === identity.id,
+    );
+    if (byId) return byId;
+  }
+  if (identity?.email) {
+    const email = identity.email.toLowerCase();
+    const byEmail = members.find(
+      (member) => member.email.toLowerCase() === email,
+    );
+    if (byEmail) return byEmail;
+  }
+  if (identity?.name) {
+    return members.find((member) => member.name === identity.name);
+  }
+  return undefined;
+}
+
+export function ticketRoleCanManagePermissions(
+  role: PermissionRole | null | undefined,
+): boolean {
+  return role === "owner" || role === "admin";
+}
+
+export function ticketRoleIsRestrictedNav(
+  role: PermissionRole | null | undefined,
+): boolean {
+  return role === "viewer" || role === "business" || role === "business_lead";
+}
+
+export function ticketRoleCanEnterIssues(
+  role: PermissionRole | null | undefined,
+): boolean {
+  return (
+    role === "owner" ||
+    role === "admin" ||
+    role === "product" ||
+    role === "developer"
+  );
+}
+
 export function listMembers(): TeamMember[] {
   return Array.from(memberStore.values());
 }
@@ -321,6 +379,15 @@ export function removeMember(id: string): boolean {
   const removed = memberStore.delete(id);
   if (removed && existing) permissionSync?.onRemoveMember?.(existing);
   return removed;
+}
+
+export function roleHasPermission(
+  role: PermissionRole | null | undefined,
+  permission: PermissionId,
+  projectId?: string,
+): boolean {
+  if (!role) return false;
+  return Boolean(listRolePermissions(projectId)[role]?.[permission]);
 }
 
 export function listRolePermissions(projectId?: string): Record<

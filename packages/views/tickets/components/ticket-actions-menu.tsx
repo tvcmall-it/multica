@@ -38,7 +38,6 @@ import {
   Search,
   Type,
 } from "@multica/ui/icons";
-import { cn } from "@multica/ui/lib/utils";
 import { useLocale, useT } from "../../i18n";
 import { ticketPaths } from "../routes";
 import { InitialAvatar, PriorityIcon, TicketStatusIcon, useTicketLabels } from "../labels";
@@ -53,6 +52,7 @@ import type { Ticket, TicketPriority, TicketStatus } from "../types";
 
 const STATUS_ORDER: TicketStatus[] = [
   "pending",
+  "needs_info",
   "accepted",
   "scheduled",
   "in_progress",
@@ -90,9 +90,15 @@ export function TicketActionsMenu({
   onViewTasks,
   onViewPlanning,
   onOpenFixTicket,
+  canEditContent = true,
+  canChangeStatus = true,
 }: {
   ticket: Ticket;
   canAddTask: boolean;
+  /** Only the reporter can edit content while the ticket is pending. */
+  canEditContent?: boolean;
+  /** Reviewers can change workflow status. */
+  canChangeStatus?: boolean;
   onRename: () => void;
   onAddTask: () => void;
   onStatusChange: (status: TicketStatus) => void;
@@ -142,7 +148,8 @@ export function TicketActionsMenu({
   const titleAsLink = `[${ticket.ticketNumber} ${ticket.title}](${ticketUrl})`;
   const currentAssignee = normalizeUnassigned(ticket.assignee);
   const assigneeAgentId =
-    ticket.assigneeType === "agent" ? ticket.assigneeAgentId : undefined;
+    ticket.agentId ||
+    (ticket.assigneeType === "agent" ? ticket.assigneeAgentId : undefined);
   const assigneeQueryNeedle = assigneeQuery.trim().toLowerCase();
   const agentOptions = getTicketAgentSettings()
     .agents.filter((agent) => agent.name.toLowerCase().includes(assigneeQueryNeedle));
@@ -177,7 +184,7 @@ export function TicketActionsMenu({
         }
       />
       <DropdownMenuContent align="end" className="w-auto min-w-56 max-w-80">
-        <DropdownMenuItem onClick={onRename}>
+        <DropdownMenuItem disabled={!canEditContent} onClick={onRename}>
           <Pencil className="size-3.5" />
           {t(($) => $.actions.rename_ticket)}
         </DropdownMenuItem>
@@ -189,7 +196,7 @@ export function TicketActionsMenu({
         <DropdownMenuSeparator />
 
         <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger disabled={!canChangeStatus}>
             <TicketStatusIcon status={ticket.status} className="size-3.5" />
             <MenuLabel
               label={t(($) => $.actions.status)}
@@ -210,7 +217,7 @@ export function TicketActionsMenu({
         </DropdownMenuSub>
 
         <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger disabled={!canEditContent}>
             <PriorityIcon priority={ticket.priority} />
             <MenuLabel
               label={t(($) => $.actions.priority)}
@@ -231,7 +238,7 @@ export function TicketActionsMenu({
         </DropdownMenuSub>
 
         <DropdownMenuSub onOpenChange={(open) => !open && setAssigneeQuery("")}>
-          <DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger disabled={!canEditContent}>
             {currentAssignee ? (
               <InitialAvatar
                 name={currentAssignee}
@@ -276,7 +283,8 @@ export function TicketActionsMenu({
                   {agentOptions.map((agent) => {
                     const selected =
                       assigneeAgentId === agent.id ||
-                      (!assigneeAgentId && currentAssignee === agent.name);
+                      (!assigneeAgentId &&
+                        (ticket.agentName || currentAssignee) === agent.name);
                     return (
                       <DropdownMenuItem
                         key={agent.id}
@@ -325,7 +333,7 @@ export function TicketActionsMenu({
         </DropdownMenuSub>
 
         <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger disabled={!canEditContent}>
             <CalendarDays className="size-3.5" />
             <MenuLabel label={t(($) => $.actions.due_date)} value={dueDateLabel} />
           </DropdownMenuSubTrigger>

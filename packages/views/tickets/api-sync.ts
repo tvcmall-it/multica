@@ -14,13 +14,19 @@ import type {
   VersionDTO,
 } from "./api";
 import {
+  listPlans,
+  listProjects,
+  listVersions,
   replaceTicketAgentSettings,
   replaceTicketDataFromApi,
+  replaceTicketListFromApi,
+  replaceTicketSummary,
   setTicketMutationSync,
 } from "./mock-data";
 import {
   setPermissionMutationSync,
   replacePermissionsFromApi,
+  setCurrentTicketMemberId,
   listMembers,
   PERMISSION_IDS,
   PERMISSION_ROLES,
@@ -133,6 +139,13 @@ function mapLinkedIssue(
     status: mapIssueStatus(task.status),
     priority: mapTaskPriority(task.priority),
     assignee: task.assignee_name || "未分配",
+    assigneeType:
+      task.assignee_type === "member" ||
+      task.assignee_type === "agent" ||
+      task.assignee_type === "squad"
+        ? task.assignee_type
+        : undefined,
+    assigneeId: task.assignee_id || undefined,
     role: "development",
     isPrimary: true,
     syncStatus: task.sync_status === "failed" ? "failed" : task.sync_status === "pending" ? "pending" : "synced",
@@ -177,7 +190,7 @@ function mapRequirement(
   };
 }
 
-function mapActivity(dto: TicketActivityDTO): TicketActivity {
+export function mapTicketActivity(dto: TicketActivityDTO): TicketActivity {
   const knownActions = new Set<string>([
     "created_ticket", "submitted", "triaged", "accepted", "rejected", "needs_info",
     "mark_duplicate", "planned", "scheduled", "issue_created", "issue_linked",
@@ -206,16 +219,39 @@ function mapActivity(dto: TicketActivityDTO): TicketActivity {
   };
 }
 
-function mapMessage(dto: TicketMessageDTO): TicketMessage {
+function stripDeadBlobImages(markdown: string): string {
+  if (!markdown || !markdown.includes("blob:")) return markdown;
+  return markdown
+    .replace(/!\[[^\]]*\]\(blob:[^)]*\)/g, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trimEnd();
+}
+
+export function mapTicketMessage(dto: TicketMessageDTO): TicketMessage {
   return {
     id: dto.id,
-    author: dto.author_type === "customer" ? "customer" : "support",
+    author:
+      dto.author_type === "customer"
+        ? "customer"
+        : dto.author_type === "agent"
+          ? "agent"
+          : "support",
+    authorAgentId: dto.author_agent_id || undefined,
     authorName: dto.author_name || "成员",
-    body: dto.body,
+    authorAvatarUrl: dto.author_avatar_url || undefined,
+    body: stripDeadBlobImages(dto.body),
     at: dto.created_at,
     parentId: dto.parent_id || undefined,
     pinned: dto.pinned,
     resolved: dto.resolved,
+    status:
+      dto.status === "pending"
+        ? "pending"
+        : dto.status === "failed"
+          ? "failed"
+          : "complete",
+    error: dto.error || undefined,
     reactions: (dto.reactions ?? []).map((reaction) => ({
       emoji: reaction.emoji,
       count: reaction.count,
@@ -239,7 +275,7 @@ function mapPlan(
     objective: dto.objective,
     keyResults: [],
     status: dto.status as ProductPlan["status"],
-    owner: dto.owner_name || memberName(membersById, dto.owner_member_id) || "未分配",
+    owner: memberName(membersById, dto.owner_member_id) || "未分配",
     items: items.map((item) => ({
       planId: String(item.plan_id ?? dto.id),
       ticketId: String(item.ticket_id ?? ""),
@@ -266,7 +302,7 @@ function mapVersion(
     targetDate: dto.target_date,
     releasedAt: dto.released_at || undefined,
     status: dto.status as ProjectVersion["status"],
-    owner: dto.owner_name || memberName(membersById, dto.owner_member_id) || "未分配",
+    owner: memberName(membersById, dto.owner_member_id) || "未分配",
     ticketIds,
     releaseNotes: dto.release_notes,
   };
@@ -332,20 +368,23 @@ function mapTicket(
     projectId: primaryProjectId,
     ticketNumber: dto.ticket_number,
     title: dto.title,
-    description: dto.description,
+    description: stripDeadBlobImages(dto.description),
     type: dto.type as Ticket["type"],
     priority: dto.priority as TicketPriority,
     status: dto.status as Ticket["status"],
     source: dto.source as Ticket["source"],
-    businessImpact: dto.business_impact,
-    expectedOutcome: dto.expected_outcome,
+    businessImpact: stripDeadBlobImages(dto.business_impact),
+    expectedOutcome: stripDeadBlobImages(dto.expected_outcome),
     isCore: dto.is_core,
-    acceptanceFeedback: dto.acceptance_feedback,
+    acceptanceFeedback: stripDeadBlobImages(dto.acceptance_feedback),
     actualLaunchedAt: dto.actual_launched_at || undefined,
+    expectedLaunchedAt: dto.expected_launched_at || undefined,
     assignee: assigneeName,
     assigneeType,
     assigneeAgentId: detail.assignee_agent_id || dto.assignee_agent_id || undefined,
     assigneeMemberId: detail.assignee_member_id || dto.assignee_member_id || undefined,
+    agentId: detail.agent_id || dto.agent_id || undefined,
+    agentName: detail.agent_name || dto.agent_name || undefined,
     reporterId: dto.reporter_member_id || undefined,
     reporterName: dto.reporter_name || "成员",
     reporterEmail: dto.reporter_email || undefined,
@@ -356,8 +395,8 @@ function mapTicket(
     planIds: [],
     versionId: undefined,
     relatedTicketId: dto.related_ticket_id || undefined,
-    activities: (timeline?.activities ?? []).map(mapActivity),
-    messages: (timeline?.messages ?? []).map(mapMessage),
+    activities: (timeline?.activities ?? []).map(mapTicketActivity),
+    messages: (timeline?.messages ?? []).map(mapTicketMessage),
     attachments: [],
     subscribers,
     subscribed,
@@ -366,6 +405,7 @@ function mapTicket(
 }
 
 let hydratePromise: Promise<boolean> | null = null;
+let hydratePromiseKey = "";
 let hydratedOnce = false;
 let currentMemberId: string | null = null;
 
@@ -385,17 +425,152 @@ export function invalidateTicketProjectCache(): void {
   projectDtosCache.invalidate();
 }
 
-async function hydrateInternal(forceProjects: boolean): Promise<boolean> {
+type TicketListScope = "all" | "mine" | "submitted";
+
+type TicketBundle = {
+  ticket: Ticket;
+  requirements: Requirement[];
+  issues: LinkedIssue[];
+};
+
+type TicketScopeSnapshot = {
+  tickets: Ticket[];
+  requirements: Requirement[];
+  workspaceIssues: LinkedIssue[];
+};
+
+const ticketScopeCache = new Map<TicketListScope, TicketScopeSnapshot>();
+const ticketScopeRequests = new Map<TicketListScope, Promise<Ticket[]>>();
+const ticketBundleById = new Map<string, TicketBundle>();
+const ticketBundleByNumber = new Map<string, TicketBundle>();
+
+function rememberTicketBundle(bundle: TicketBundle): void {
+  ticketBundleById.set(bundle.ticket.id, bundle);
+  if (bundle.ticket.ticketNumber) {
+    ticketBundleByNumber.set(bundle.ticket.ticketNumber.toUpperCase(), bundle);
+  }
+}
+
+function scopeSnapshot(bundles: TicketBundle[]): TicketScopeSnapshot {
+  return {
+    tickets: bundles.map((bundle) => bundle.ticket),
+    requirements: bundles.flatMap((bundle) => bundle.requirements),
+    workspaceIssues: bundles.flatMap((bundle) => bundle.issues),
+  };
+}
+
+function linkTicketPlanning(ticket: Ticket): void {
+  const byId = ticketBundleById;
+  const byNumber = ticketBundleByNumber;
+  for (const plan of listPlans()) {
+    for (const item of plan.items) {
+      const entry =
+        byId.get(item.ticketId)?.ticket ??
+        byNumber.get(item.ticketId.toUpperCase())?.ticket;
+      if (
+        (entry?.id === ticket.id || entry?.ticketNumber === ticket.ticketNumber) &&
+        !ticket.planIds.includes(plan.id)
+      ) {
+        ticket.planIds.push(plan.id);
+      }
+    }
+  }
+  for (const version of listVersions()) {
+    if (
+      version.ticketIds.some(
+        (ticketId) =>
+          byId.get(ticketId)?.ticket.id === ticket.id ||
+          byNumber.get(ticketId.toUpperCase())?.ticket.ticketNumber === ticket.ticketNumber,
+      )
+    ) {
+      ticket.versionId = version.id;
+    }
+  }
+}
+
+/**
+ * Loads a scoped ticket list from the backend through the existing API query.
+ * Tickets whose details were already hydrated are reused, so switching scopes
+ * only fetches the list (not members, permissions, plans or per-ticket
+ * details/timelines again).
+ */
+export function loadTicketScope(scope: TicketListScope): Promise<Ticket[]> {
+  const cached = ticketScopeCache.get(scope);
+  if (cached) {
+    replaceTicketListFromApi(cached);
+    return Promise.resolve(cached.tickets);
+  }
+  const pending = ticketScopeRequests.get(scope);
+  if (pending) return pending;
+  const request = (async () => {
+    const list = await ticketApi.listTickets({
+      limit: 100,
+      ...(scope === "all" ? {} : { scope }),
+    });
+    const members = listMembers();
+    const membersById = new Map(members.map((member) => [member.id, member]));
+    const projects = listProjects();
+    const projectsById = new Map(projects.map((project) => [project.id, project]));
+
+    const bundles = await Promise.all(
+      list.items.map(async (dto) => {
+        const key = (dto.ticket_number || "").toUpperCase();
+        const cachedBundle =
+          (dto.id ? ticketBundleById.get(dto.id) : undefined) ??
+          (key ? ticketBundleByNumber.get(key) : undefined);
+        if (cachedBundle) return cachedBundle;
+        const ref = dto.ticket_number || dto.id;
+        const [detail, timeline] = await Promise.all([
+          ticketApi.getTicket(ref).catch(() => dto),
+          ticketApi.getTimeline(ref).catch(() => null),
+        ]);
+        const bundle = mapTicket(dto, detail, timeline, projectsById, membersById);
+        rememberTicketBundle(bundle);
+        return bundle;
+      }),
+    );
+    const snapshot = scopeSnapshot(bundles);
+    for (const ticket of snapshot.tickets) linkTicketPlanning(ticket);
+    replaceTicketListFromApi(snapshot);
+    ticketScopeCache.set(scope, snapshot);
+    return snapshot.tickets;
+  })();
+  const tracked = request.finally(() => {
+    ticketScopeRequests.delete(scope);
+  });
+  ticketScopeRequests.set(scope, tracked);
+  return tracked;
+}
+
+export function invalidateTicketScopeCache(scope?: TicketListScope): void {
+  if (scope) ticketScopeCache.delete(scope);
+  else ticketScopeCache.clear();
+}
+
+let hydrateGeneration = 0;
+let hydratedScope: "mine" | "submitted" | null = null;
+
+async function hydrateInternal(
+  forceProjects: boolean,
+  scope: "mine" | "submitted" | null,
+  generation: number,
+): Promise<boolean> {
   try {
     const me = await ticketApi.me();
     currentMemberId = me.member.id;
-    const [projectDtos, memberDtos, permissionDto, ticketList, agentSettingsDto] = await Promise.all([
-      loadProjectsCached(me.member.id, forceProjects),
-      ticketApi.listMembers(),
-      ticketApi.getPermissions(),
-      ticketApi.listTickets({ limit: 100 }),
-      ticketApi.getAgentSettings().catch(() => null),
-    ]);
+    const [projectDtos, memberDtos, permissionDto, ticketList, agentSettingsDto, ticketSummaryDto] =
+      await Promise.all([
+        loadProjectsCached(me.member.id, forceProjects),
+        ticketApi.listMembers(),
+        ticketApi.getPermissions(),
+        ticketApi.listTickets({
+          limit: 100,
+          ...(scope ? { scope } : {}),
+        }),
+        ticketApi.getAgentSettings().catch(() => null),
+        ticketApi.getTicketSummary().catch(() => null),
+      ]);
+    if (generation !== hydrateGeneration) return false;
     if (agentSettingsDto) {
       replaceTicketAgentSettings(mapAgentSettings(agentSettingsDto));
     }
@@ -471,9 +646,52 @@ async function hydrateInternal(forceProjects: boolean): Promise<boolean> {
       }
     }
     replacePermissionsFromApi(members, matrix);
+    setCurrentTicketMemberId(me.member.id);
+    if (ticketSummaryDto) {
+      replaceTicketSummary({
+        total: ticketSummaryDto.total,
+        noProject: ticketSummaryDto.no_project,
+        projects: Object.fromEntries(
+          Object.entries(ticketSummaryDto.projects ?? {}).map(([id, count]) => [
+            id,
+            Number(count) || 0,
+          ]),
+        ),
+      });
+    } else if (!scope) {
+      const projects: Record<string, number> = {};
+      let noProject = 0;
+      for (const ticket of tickets) {
+        if (!ticket.projectId) {
+          noProject += 1;
+        } else {
+          projects[ticket.projectId] = (projects[ticket.projectId] ?? 0) + 1;
+        }
+      }
+      replaceTicketSummary({
+        total: ticketList.total || tickets.length,
+        noProject,
+        projects,
+      });
+    }
+    // Cache this scope and remember the hydrated ticket bundles for reuse
+    // when switching between views.
+    const hydratedBundles = ticketsWithDetails.map((entry) => {
+      const bundle: TicketBundle = {
+        ticket: entry.ticket,
+        requirements: entry.requirements,
+        issues: entry.issues,
+      };
+      rememberTicketBundle(bundle);
+      return bundle;
+    });
+    ticketScopeCache.clear();
+    ticketScopeCache.set(scope ?? "all", scopeSnapshot(hydratedBundles));
+    hydratedScope = scope;
     hydratedOnce = true;
     return true;
   } catch (error) {
+    if (generation !== hydrateGeneration) return false;
     console.warn("[tickets] API hydrate failed; clearing local ticket cache", error);
     replaceTicketDataFromApi({
       projects: [],
@@ -490,17 +708,35 @@ async function hydrateInternal(forceProjects: boolean): Promise<boolean> {
       for (const permission of PERMISSION_IDS) emptyMatrix[role][permission] = false;
     }
     replacePermissionsFromApi([], emptyMatrix);
+    replaceTicketSummary(null);
+    setCurrentTicketMemberId(null);
+    ticketScopeCache.clear();
     projectDtosCache.invalidate();
     return false;
   }
 }
 
-export function hydrateTicketDataFromApi(force = false, forceProjects = false): Promise<boolean> {
-  if (hydratedOnce && !force) return Promise.resolve(true);
-  if (hydratePromise && !force) return hydratePromise;
-  hydratePromise = hydrateInternal(forceProjects).finally(() => {
-    hydratePromise = null;
-  });
+export function hydrateTicketDataFromApi(
+  force = false,
+  forceProjects = false,
+  scope?: "mine" | "submitted",
+): Promise<boolean> {
+  const normalizedScope = scope ?? null;
+  if (hydratedOnce && !force && hydratedScope === normalizedScope) {
+    return Promise.resolve(true);
+  }
+  const key = `${normalizedScope ?? "all"}:${forceProjects ? "p" : ""}`;
+  if (hydratePromise && hydratePromiseKey === key) return hydratePromise;
+  const generation = ++hydrateGeneration;
+  hydratePromiseKey = key;
+  hydratePromise = hydrateInternal(forceProjects, normalizedScope, generation).finally(
+    () => {
+      if (hydratePromiseKey === key) {
+        hydratePromise = null;
+        hydratePromiseKey = "";
+      }
+    },
+  );
   return hydratePromise;
 }
 
@@ -532,10 +768,15 @@ export function registerTicketSyncHandlers(): void {
         estimated_points: input.estimatedPoints ?? 0,
       };
       if (input.dueDate) body.due_date = input.dueDate;
+      if (input.expectedLaunchedAt) body.expected_launched_at = input.expectedLaunchedAt;
       if (input.relatedTicketId) body.related_ticket_id = input.relatedTicketId;
-      if (input.assigneeType === "agent" && input.assigneeAgentId) {
+      if (input.agentId) body.agent_id = input.agentId;
+      if (input.assigneeType === "agent" && input.assigneeAgentId && !input.agentId) {
         body.assignee_type = "agent";
         body.assignee_agent_id = input.assigneeAgentId;
+      } else if (input.assigneeType === "member" && input.assigneeMemberId) {
+        body.assignee_type = "member";
+        body.assignee_member_id = input.assigneeMemberId;
       } else if (input.assigneeType !== "none" && input.assignee) {
         const assigneeMember = listMembers().find(
           (member) =>
@@ -580,9 +821,11 @@ export function registerTicketSyncHandlers(): void {
         ["isCore", "is_core"],
         ["acceptanceFeedback", "acceptance_feedback"],
         ["actualLaunchedAt", "actual_launched_at"],
+        ["expectedLaunchedAt", "expected_launched_at"],
         ["dueDate", "due_date"],
         ["estimatedPoints", "estimated_points"],
         ["relatedTicketId", "related_ticket_id"],
+        ["agentId", "agent_id"],
       ];
       for (const [key, wire] of map) {
         if (key in patch) body[wire] = patch[key];
@@ -817,7 +1060,15 @@ export function watchTicketEvents(onChange: () => void): () => void {
   };
   const unsubscribe = subscribeTicketEvents({
     onEvent: (event) => {
-      if (event.event !== "ticket_discussion:updated") schedule();
+      // Task snapshot syncs refresh the ticket workspace; comment/discussion
+      // updates are applied in place by the surfaces that render them so the
+      // detail page keeps its scroll position and draft state.
+      if (event.event === "ticket_task:updated") {
+        if (event.data.changed.length === 0 && !event.data.activity_created) return;
+        schedule();
+        return;
+      }
+      if (event.event === "ticket_task:issue_deleted") schedule();
     },
   });
   return () => {

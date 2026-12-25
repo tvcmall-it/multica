@@ -202,6 +202,31 @@ describe("authStore", () => {
     expect(onLogout).toHaveBeenCalledOnce();
   });
 
+
+  it("preserves DingTalk login metadata so the callback can route ticket users", async () => {
+    const storage = makeStorage();
+    const api = {
+      setToken: vi.fn(),
+      dingtalkLogin: vi.fn().mockResolvedValue({
+        token: "t",
+        user: fakeUser,
+        is_new_user: true,
+        ticket_role: "viewer",
+      }),
+    } as unknown as ApiClient;
+    const store = createAuthStore({ api, storage });
+
+    const loggedIn = await store.getState().loginWithDingTalk("code", "uri");
+
+    expect(loggedIn).toEqual({
+      ...fakeUser,
+      isNewUser: true,
+      ticketRole: "viewer",
+    });
+    // Store state stays a plain User; only the callback needs routing metadata.
+    expect(store.getState().user).toEqual(fakeUser);
+  });
+
   it("clears the expired notice once the user signs back in", async () => {
     const storage = makeStorage();
     const api = {

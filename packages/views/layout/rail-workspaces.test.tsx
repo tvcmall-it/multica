@@ -104,7 +104,6 @@ describe("RailWorkspaces", () => {
       .getAllByRole("menuitem")
       .filter((el) => el.getAttribute("href")?.endsWith("/issues"));
     expect(items.map((el) => el.textContent?.slice(1))).toEqual(["WS 2", "WS 3", "WS 4", "WS 5", "WS 6", "Active WS"]);
-    expect(within(menu).getByRole("menuitem", { name: /Ticket workspace/ })).toHaveAttribute("href", "/tickets");
     expect(within(menu).getByRole("menuitem", { name: /Active WS$/ })).toHaveAttribute("aria-current", "page");
     expect(within(menu).getByRole("menuitem", { name: /WS 3$/ })).toHaveAttribute("href", "/ws3/issues");
   });

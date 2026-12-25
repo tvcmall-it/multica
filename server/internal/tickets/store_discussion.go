@@ -39,6 +39,7 @@ type TicketAgentRun struct {
 	ChatTaskID       string `json:"chat_task_id,omitempty"`
 	TriggerMessageID string `json:"trigger_message_id,omitempty"`
 	ReplyMessageID   string `json:"reply_message_id,omitempty"`
+	Target           string `json:"target,omitempty"`
 	Status           string `json:"status"`
 	Error            string `json:"error,omitempty"`
 	CreatedAt        string `json:"created_at"`
@@ -59,6 +60,15 @@ func (s *Store) FinishDiscussionMessage(ctx context.Context, id, body, status, e
 	_, err := s.q.Exec(ctx, `UPDATE tk.ticket_discussion_message
 		SET body = $2, status = $3, error = $4, updated_at = now()
 		WHERE id = $1::uuid`, id, body, status, errMsg)
+	return err
+}
+
+// UpdateDiscussionMessageBody persists partial streamed text into a pending
+// agent reply. Terminal replies are never overwritten by late deltas.
+func (s *Store) UpdateDiscussionMessageBody(ctx context.Context, id, body string) error {
+	_, err := s.q.Exec(ctx, `UPDATE tk.ticket_discussion_message
+		SET body = $2, updated_at = now()
+		WHERE id = $1::uuid AND status = 'pending'`, id, body)
 	return err
 }
 
@@ -110,13 +120,16 @@ func (s *Store) UpsertTicketAgentSession(ctx context.Context, ticketID, agentID,
 	return err
 }
 
-func (s *Store) CreateTicketAgentRun(ctx context.Context, ticketID, agentID, workspaceID, actorUserID, chatSessionID, triggerMessageID, replyMessageID string) (string, error) {
+func (s *Store) CreateTicketAgentRun(ctx context.Context, ticketID, agentID, workspaceID, actorUserID, chatSessionID, triggerMessageID, replyMessageID, target string) (string, error) {
+	if target == "" {
+		target = "discussion"
+	}
 	var id string
 	err := s.q.QueryRow(ctx, `INSERT INTO tk.ticket_agent_run
-		(ticket_id, agent_id, workspace_id, actor_user_id, chat_session_id, trigger_message_id, reply_message_id)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, NULLIF($6, '')::uuid, NULLIF($7, '')::uuid)
+		(ticket_id, agent_id, workspace_id, actor_user_id, chat_session_id, trigger_message_id, reply_message_id, target)
+		VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, NULLIF($6, '')::uuid, NULLIF($7, '')::uuid, $8)
 		RETURNING id::text`,
-		ticketID, agentID, workspaceID, actorUserID, chatSessionID, triggerMessageID, replyMessageID).Scan(&id)
+		ticketID, agentID, workspaceID, actorUserID, chatSessionID, triggerMessageID, replyMessageID, target).Scan(&id)
 	return id, err
 }
 
@@ -150,6 +163,7 @@ func (s *Store) GetTicketAgentRun(ctx context.Context, id string) (TicketAgentRu
 		       COALESCE(chat_task_id::text, '') AS chat_task_id,
 		       COALESCE(trigger_message_id::text, '') AS trigger_message_id,
 		       COALESCE(reply_message_id::text, '') AS reply_message_id,
+		       COALESCE(target, 'discussion') AS target,
 		       status, error,
 		       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
 		       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at
@@ -168,6 +182,7 @@ func (s *Store) ListPendingTicketAgentRuns(ctx context.Context, ticketID string)
 		       COALESCE(chat_task_id::text, '') AS chat_task_id,
 		       COALESCE(trigger_message_id::text, '') AS trigger_message_id,
 		       COALESCE(reply_message_id::text, '') AS reply_message_id,
+		       COALESCE(target, 'discussion') AS target,
 		       status, error,
 		       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
 		       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at

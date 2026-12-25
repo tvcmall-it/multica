@@ -10,7 +10,7 @@ import { DataTable } from "@multica/ui/components/ui/data-table";
 import { TableCell, TableRow } from "@multica/ui/components/ui/table";
 import {
   CalendarDays,
-  FolderKanban,
+  Layers,
   ListChecks,
   Star,
 } from "@multica/ui/icons";
@@ -24,13 +24,15 @@ import {
   TicketStatusIcon,
   useTicketLabels,
 } from "../labels";
-import { findProject, listTicketIssues } from "../mock-data";
+import { findPlan, listTicketIssues, MOCK_TODAY } from "../mock-data";
 import { getIssueProgress, isTicketOverdue } from "../progress";
 import type { Ticket, TicketStatus } from "../types";
 import {
   DEFAULT_CARD_PROPERTIES,
   TICKET_SOURCE_ORDER,
   TICKET_STATUS_ORDER,
+  ticketAssigneeType,
+  ticketPriorityToken,
   type TicketCardProperties,
   type TicketTableGrouping,
 } from "./view-config";
@@ -127,6 +129,37 @@ export function TicketTableView({
         },
       },
       {
+        id: "planning",
+        size: 160,
+        minSize: 120,
+        maxSize: 240,
+        header: () => t(($) => $.table.planning),
+        cell: ({ row }) => {
+          if (row.original.kind !== "ticket") return null;
+          const plans = row.original.ticket.planIds
+            .map((planId) => findPlan(planId))
+            .filter((plan): plan is NonNullable<typeof plan> => Boolean(plan));
+          if (plans.length === 0) {
+            return (
+              <span className="inline-flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+                <Layers className="size-3.5 shrink-0" />
+                <span className="truncate">{t(($) => $.detail.no_plan)}</span>
+              </span>
+            );
+          }
+          const label = plans.map((plan) => plan.name).join("、");
+          return (
+            <span
+              className="inline-flex min-w-0 items-center gap-1.5 text-caption text-foreground"
+              title={label}
+            >
+              <Layers className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">{label}</span>
+            </span>
+          );
+        },
+      },
+      {
         id: "status",
         size: 140,
         minSize: 110,
@@ -178,25 +211,6 @@ export function TicketTableView({
         },
       },
       {
-        id: "project",
-        size: 150,
-        minSize: 110,
-        maxSize: 240,
-        header: () => t(($) => $.table.project),
-        cell: ({ row }) => {
-          if (row.original.kind !== "ticket") return null;
-          const project = findProject(row.original.ticket.projectId);
-          return (
-            <span className="inline-flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
-              <FolderKanban className="size-3.5 shrink-0" />
-              <span className="truncate">
-                {project?.name ?? t(($) => $.common.no_project)}
-              </span>
-            </span>
-          );
-        },
-      },
-      {
         id: "due_date",
         size: 130,
         minSize: 110,
@@ -205,7 +219,7 @@ export function TicketTableView({
         cell: ({ row }) => {
           if (row.original.kind !== "ticket") return null;
           const ticket = row.original.ticket;
-          const overdue = isTicketOverdue(ticket, "2026-12-22");
+          const overdue = isTicketOverdue(ticket, MOCK_TODAY);
           return (
             <span
               className={cn(
@@ -221,20 +235,28 @@ export function TicketTableView({
       },
       {
         id: "type_source",
-        size: 150,
-        minSize: 120,
-        maxSize: 220,
+        size: 200,
+        minSize: 160,
+        maxSize: 280,
         header: () => t(($) => $.table.type_source),
         cell: ({ row }) => {
           if (row.original.kind !== "ticket") return null;
           const ticket = row.original.ticket;
           return (
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="inline-flex min-w-0 items-center gap-1.5 text-caption text-foreground">
+            <div
+              data-mc="ticket-type-source"
+              title={`${labels.type[ticket.type]} / ${labels.source[ticket.source]}`}
+              className="flex min-w-0 items-center gap-2 overflow-hidden text-caption"
+            >
+              <span className="inline-flex min-w-0 items-center gap-1.5 text-foreground">
                 <TicketTypeIcon type={ticket.type} />
                 <span className="truncate">{labels.type[ticket.type]}</span>
               </span>
-              <span className="inline-flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground">
+              <span
+                aria-hidden="true"
+                className="h-3 w-px shrink-0 bg-border"
+              />
+              <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
                 <TicketSourceIcon source={ticket.source} />
                 <span className="truncate">{labels.source[ticket.source]}</span>
               </span>
@@ -250,6 +272,18 @@ export function TicketTableView({
     () => ({ hiddenStatuses, showLinkedIssues, cardProperties }),
     [cardProperties, hiddenStatuses, showLinkedIssues],
   );
+
+  const parityByTicket = useMemo(() => {
+    const next = new Map<string, "even" | "odd">();
+    const offsets = new Map<TicketStatus, number>();
+    for (const row of rows) {
+      if (row.kind !== "ticket") continue;
+      const offset = offsets.get(row.ticket.status) ?? 0;
+      next.set(row.ticket.id, offset % 2 === 0 ? "even" : "odd");
+      offsets.set(row.ticket.status, offset + 1);
+    }
+    return next;
+  }, [rows]);
 
   const table = useReactTable({
     data: rows,
@@ -277,18 +311,30 @@ export function TicketTableView({
           table={table}
           emptyMessage={t(($) => $.workbench.empty)}
           className="min-h-0 flex-1"
-          getRowProps={(row) =>
-            row.original.kind === "ticket"
-              ? {
-                  "data-mc": "ticket-table-row",
-                  className: "hover:bg-issue-row-hover",
-                }
-              : undefined
-          }
+          getRowProps={(row) => {
+            if (row.original.kind !== "ticket") return undefined;
+            const ticket = row.original.ticket;
+            return {
+              "data-mc": "issue-row",
+              "data-status": ticket.status,
+              "data-priority": ticketPriorityToken(ticket.priority),
+              "data-assignee-type": ticketAssigneeType(ticket.assignee),
+              "data-parity": parityByTicket.get(ticket.id),
+              "data-selected": "false",
+              className: "hover:bg-issue-row-hover",
+            };
+          }}
           renderRow={(row) => {
             if (row.original.kind !== "group") return null;
             return (
-              <TableRow className="bg-muted/40 hover:bg-muted/40">
+              <TableRow
+                data-slot="issue-group-header"
+                data-mc="issue-group-header"
+                data-status={
+                  grouping === "status" ? row.original.key.slice("group-".length) : undefined
+                }
+                className="bg-muted/40 hover:bg-muted/40"
+              >
                 <TableCell
                   colSpan={table.getVisibleLeafColumns().length}
                   className="h-9 px-4 py-1.5"

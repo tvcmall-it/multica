@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import Script from "next/script";
 import { Inter, Geist_Mono, JetBrains_Mono, Source_Serif_4 } from "next/font/google";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -9,8 +10,7 @@ import { getRequestLocale } from "@/lib/request-locale";
 import { HTML_LANG } from "@/lib/html-lang";
 import { SITE_TITLE, TITLE_TEMPLATE } from "@/platform/document-title";
 import {
-  resolveBrowserApiBaseUrl,
-  resolveBrowserWsUrl,
+  resolveBrowserRuntimeUrlsForRequest,
   resolveDevRemoteApiUrl,
 } from "@/config/runtime-urls";
 import { resolveGoogleAnalyticsId } from "@/config/google-analytics";
@@ -141,8 +141,11 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   const locale = await getRequestLocale();
-  const apiBaseUrl = resolveBrowserApiBaseUrl(process.env);
-  const wsUrl = resolveBrowserWsUrl(process.env);
+  const requestHeaders = await headers();
+  const { apiBaseUrl, wsUrl } = resolveBrowserRuntimeUrlsForRequest(
+    process.env,
+    requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host") ?? undefined,
+  );
   // Opt-in Google Analytics: omitted entirely unless GOOGLE_ANALYTICS_ID is set.
   const googleAnalyticsId = resolveGoogleAnalyticsId(process.env);
   // Dev toolbar: a status bar pinned to the bottom of the window. Opt-in per

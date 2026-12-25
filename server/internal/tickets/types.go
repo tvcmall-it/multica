@@ -43,7 +43,7 @@ var PermissionIDs = []string{
 var RoleDataScope = map[string]string{
 	RoleOwner:        "all_projects",
 	RoleAdmin:        "all_projects",
-	RoleProduct:      "assigned_projects",
+	RoleProduct:      "all_projects",
 	RoleDeveloper:    "assigned_projects",
 	RoleBusinessLead: "team_tickets",
 	RoleBusiness:     "own_tickets",
@@ -106,6 +106,7 @@ func contains(list []string, v string) bool {
 // Ticket lifecycle (state machine is enforced in Service, DB CHECK is second line).
 const (
 	TicketStatusPending    = "pending"
+	TicketStatusNeedsInfo  = "needs_info"
 	TicketStatusAccepted   = "accepted"
 	TicketStatusScheduled  = "scheduled"
 	TicketStatusInProgress = "in_progress"
@@ -121,6 +122,12 @@ type transitionRule struct {
 
 var ticketTransitions = map[string]map[string]transitionRule{
 	TicketStatusPending: {
+		TicketStatusNeedsInfo: {perm: PermReviewTicket},
+		TicketStatusAccepted:  {perm: PermReviewTicket},
+		TicketStatusDeferred:  {perm: PermReviewTicket, requireFeedback: true},
+	},
+	TicketStatusNeedsInfo: {
+		TicketStatusPending:  {perm: PermReviewTicket},
 		TicketStatusAccepted: {perm: PermReviewTicket},
 		TicketStatusDeferred: {perm: PermReviewTicket, requireFeedback: true},
 	},
@@ -252,12 +259,15 @@ type Ticket struct {
 	IsCore                        bool               `json:"is_core"`
 	AcceptanceFeedback            string             `json:"acceptance_feedback"`
 	ActualLaunchedAt              string             `json:"actual_launched_at,omitempty"`
+	ExpectedLaunchedAt            string             `json:"expected_launched_at,omitempty"`
 	AssigneeType                  string             `json:"assignee_type"`
 	AssigneeMemberID              string             `json:"assignee_member_id,omitempty"`
 	AssigneeAgentID               string             `json:"assignee_agent_id,omitempty"`
 	AssigneeExternalWorkspaceSlug string             `json:"assignee_external_workspace_slug,omitempty"`
 	AssigneeExternalID            string             `json:"assignee_external_id,omitempty"`
 	AssigneeName                  string             `json:"assignee_name"`
+	AgentID                       string             `json:"agent_id,omitempty"`
+	AgentName                     string             `json:"agent_name,omitempty"`
 	ReporterMemberID              string             `json:"reporter_member_id,omitempty"`
 	ReporterName                  string             `json:"reporter_name"`
 	ReporterEmail                 string             `json:"reporter_email,omitempty"`
@@ -316,21 +326,25 @@ type Task struct {
 }
 
 type Message struct {
-	ID             string            `json:"id"`
-	TicketID       string            `json:"ticket_id"`
-	ParentID       string            `json:"parent_id,omitempty"`
-	AuthorType     string            `json:"author_type"`
-	AuthorMemberID string            `json:"author_member_id,omitempty"`
-	AuthorName     string            `json:"author_name"`
-	AuthorEmail    string            `json:"author_email,omitempty"`
-	Body           string            `json:"body"`
-	Pinned         bool              `json:"pinned"`
-	Resolved       bool              `json:"resolved"`
-	Reactions      []MessageReaction `json:"reactions"`
-	EditedAt       string            `json:"edited_at,omitempty"`
-	DeletedAt      string            `json:"deleted_at,omitempty"`
-	CreatedAt      string            `json:"created_at"`
-	UpdatedAt      string            `json:"updated_at"`
+	ID              string            `json:"id"`
+	TicketID        string            `json:"ticket_id"`
+	ParentID        string            `json:"parent_id,omitempty"`
+	AuthorType      string            `json:"author_type"`
+	AuthorMemberID  string            `json:"author_member_id,omitempty"`
+	AuthorAgentID   string            `json:"author_agent_id,omitempty"`
+	AuthorName      string            `json:"author_name"`
+	AuthorEmail     string            `json:"author_email,omitempty"`
+	AuthorAvatarURL string            `json:"author_avatar_url,omitempty"`
+	Body            string            `json:"body"`
+	Pinned          bool              `json:"pinned"`
+	Resolved        bool              `json:"resolved"`
+	Status          string            `json:"status,omitempty"`
+	Error           string            `json:"error,omitempty"`
+	Reactions       []MessageReaction `json:"reactions"`
+	EditedAt        string            `json:"edited_at,omitempty"`
+	DeletedAt       string            `json:"deleted_at,omitempty"`
+	CreatedAt       string            `json:"created_at"`
+	UpdatedAt       string            `json:"updated_at"`
 }
 
 type MessageReaction struct {
@@ -475,4 +489,21 @@ func isUniqueViolation(err error) bool {
 		return pgErr.SQLState() == "23505"
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "duplicate key")
+}
+
+type TicketAttachmentUpload struct {
+	ID          string `json:"id"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	SizeBytes   int64  `json:"size_bytes"`
+	URL         string `json:"url"`
+	DownloadURL string `json:"download_url"`
+	MarkdownURL string `json:"markdown_url"`
+	CreatedAt   string `json:"created_at"`
+}
+
+type TicketSummary struct {
+	Total     int64            `json:"total"`
+	NoProject int64            `json:"no_project"`
+	Projects  map[string]int64 `json:"projects"`
 }

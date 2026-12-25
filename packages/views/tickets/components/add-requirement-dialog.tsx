@@ -32,7 +32,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  CircleUser,
   FolderKanban,
   GitPullRequest,
   ListTodo,

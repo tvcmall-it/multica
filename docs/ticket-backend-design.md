@@ -359,7 +359,7 @@ Ticket 模块全局运行，仅复用 Multica 的登录身份；工单成员、�
 - 工单部门由 `ticket_department` 独立维护，成员通过 `ticket_member.department_id` 归属一个部门；部门、成员、角色均由 owner/admin 在工单权限页维护（权限点 `manage_members` / `manage_permissions`）。
 - 角色默认权限与服务代码中的默认矩阵初始化到 `ticket_role_permission`，项目覆盖存 `ticket_project_role_permission`。
 - 数据范围规则放服务端 `Authorizer`：
-  - `all_projects`：owner/admin 可看全部；
+  - `all_projects`：owner/admin/product 可看全部；
   - `assigned_projects`：仅成员 `ticket_member_project` 绑定项目下的工单（工单本身无 project，按任务/筛选口径判定，见 Q-02）；
   - `own_tickets`：仅自己提交的工单；
   - `team_tickets`：自己 + `manager_member_id` 指向自己的下级业务成员提交的工单。

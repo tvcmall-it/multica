@@ -12,12 +12,14 @@ import {
   TicketStatusIcon,
   useTicketLabels,
 } from "../labels";
-import { findProject, findVersion, listTicketIssues } from "../mock-data";
+import { findProject, findVersion, listTicketIssues, MOCK_TODAY } from "../mock-data";
 import { getIssueProgress, isTicketOverdue } from "../progress";
 import type { Ticket, TicketStatus } from "../types";
 import {
   DEFAULT_CARD_PROPERTIES,
   TICKET_STATUS_ORDER,
+  ticketAssigneeType,
+  ticketPriorityToken,
   type TicketCardProperties,
 } from "./view-config";
 
@@ -70,6 +72,9 @@ export function TicketListView({
             <section key={status} aria-label={labels.status[status]}>
               <button
                 type="button"
+                data-slot="issue-group-header"
+                data-mc="issue-group-header"
+                data-status={status}
                 onClick={() => {
                   setCollapsed((current) => {
                     const next = new Set(current);
@@ -97,10 +102,11 @@ export function TicketListView({
               </button>
               {expanded && (
                 <div className="mt-0.5 overflow-hidden rounded-lg border border-border bg-surface">
-                  {groupTickets.map((ticket) => (
+                  {groupTickets.map((ticket, index) => (
                     <TicketRow
                       key={ticket.id}
                       ticket={ticket}
+                      parity={index % 2 === 0 ? "even" : "odd"}
                       showLinkedIssues={showLinkedIssues}
                       cardProperties={cardProperties}
                     />
@@ -123,6 +129,7 @@ export function TicketRow({
   href,
   hrefQuery,
   className,
+  parity,
   showLinkedIssues = true,
   cardProperties = DEFAULT_CARD_PROPERTIES,
 }: {
@@ -133,6 +140,7 @@ export function TicketRow({
   href?: string;
   hrefQuery?: string;
   className?: string;
+  parity?: "even" | "odd";
   showLinkedIssues?: boolean;
   cardProperties?: TicketCardProperties;
 }) {
@@ -142,7 +150,7 @@ export function TicketRow({
   const version = findVersion(ticket.versionId);
   const ticketIssues = listTicketIssues(ticket.id);
   const progress = getIssueProgress({ linkedIssues: ticketIssues });
-  const overdue = isTicketOverdue(ticket, "2026-12-22");
+  const overdue = isTicketOverdue(ticket, MOCK_TODAY);
   const hasFailedIssue = ticketIssues.some(
     (issue) => issue.run?.status === "failed" || issue.syncStatus === "failed",
   );
@@ -150,8 +158,12 @@ export function TicketRow({
   return (
     <div
       data-slot="issue-list-row"
-      data-mc="ticket-row"
+      data-mc="issue-row"
       data-status={ticket.status}
+      data-priority={ticketPriorityToken(ticket.priority)}
+      data-assignee-type={ticketAssigneeType(ticket.assignee)}
+      data-parity={parity}
+      data-selected="false"
       className={cn(
         "group/row relative isolate flex h-[var(--issue-row-height)] items-center gap-2 border-b border-border px-[var(--issue-row-padding-x,1rem)] text-body transition-[background-color,color,opacity] duration-150 ease-ui-out last:border-b-0 hover:bg-issue-row-hover motion-reduce:transition-none",
         className,

@@ -103,7 +103,7 @@ export function cacheAgentResponse(
 export function squadListOptions(wsId: string) {
   return queryOptions<Squad[]>({
     queryKey: workspaceKeys.squads(wsId),
-    queryFn: () => api.listSquads(),
+    queryFn: () => api.listSquads({ workspace: { workspaceId: wsId } }),
     enabled: !!wsId,
   });
 }

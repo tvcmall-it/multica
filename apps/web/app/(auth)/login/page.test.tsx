@@ -91,7 +91,7 @@ vi.mock("@multica/core/api", () => ({
   },
 }));
 
-import LoginPage from "./page";
+import LoginPage, { resolveDingTalkRedirectUri } from "./page";
 
 describe("LoginPage", () => {
   beforeEach(() => {
@@ -181,6 +181,27 @@ describe("LoginPage", () => {
     expect(
       await screen.findByRole("button", { name: /continue with dingtalk/i }),
     ).toBeInTheDocument();
+  });
+
+
+  it("selects the DingTalk redirect URI matching the current browser origin", () => {
+    const cfg = {
+      redirect_uri: "http://localhost:13131/auth/callback",
+      redirect_uris: [
+        "http://localhost:13131/auth/callback",
+        "http://192.168.0.129:13131/auth/callback",
+      ],
+    };
+    expect(
+      resolveDingTalkRedirectUri(cfg, "http://192.168.0.129:13131"),
+    ).toBe("http://192.168.0.129:13131/auth/callback");
+    expect(
+      resolveDingTalkRedirectUri(cfg, "http://localhost:13131"),
+    ).toBe("http://localhost:13131/auth/callback");
+    // Unknown origin falls back to the server's primary redirect_uri.
+    expect(resolveDingTalkRedirectUri(cfg, "https://other.example")).toBe(
+      "http://localhost:13131/auth/callback",
+    );
   });
 
   it("forwards desktop_nonce in the multica:// deep link when already signed in", async () => {

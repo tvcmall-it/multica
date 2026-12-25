@@ -28,6 +28,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import {
   ArrowLeftRight,
+  CalendarDays,
   Check,
   ChevronDown,
   ChevronRight,
@@ -37,6 +38,8 @@ import {
   X,
   type IconComponent,
 } from "@multica/ui/icons";
+import { addDaysDateOnly, formatDateOnly, todayDateOnly } from "@multica/core/issues/date";
+import { DateOnlyPicker as SharedDateOnlyPicker } from "../../common/date-only-picker";
 import { cn } from "@multica/ui/lib/utils";
 import { useAuthStore } from "@multica/core/auth";
 import { createShortcutChord } from "@multica/core/shortcuts";
@@ -45,7 +48,7 @@ import {
   type ContentEditorRef,
   type TitleEditorRef,
 } from "../../editor";
-import { useT } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import {
   InitialAvatar,
@@ -55,6 +58,7 @@ import {
 import {
   addTicket,
   findMockTicket,
+  getTicketAgentSettings,
   MOCK_CURRENT_USER,
 } from "../mock-data";
 import {
@@ -110,6 +114,7 @@ export function CreateTicketDialog({
 }) {
   const { t } = useT("tickets");
   const labels = useTicketLabels();
+  const locale = useLocale();
   const user = useAuthStore((state) => state.user);
 
   const [mode, setMode] = useState<CreateMode>("manual");
@@ -135,6 +140,13 @@ export function CreateTicketDialog({
     type: "none",
     name: "",
   });
+  const [agent, setAgent] = useState<TicketAssigneeValue>({
+    type: "none",
+    name: "",
+  });
+  const [expectedLaunchedAt, setExpectedLaunchedAt] = useState(() =>
+    addDaysDateOnly(14),
+  );
   const promptEditorRef = useRef<ContentEditorRef>(null);
   const titleEditorRef = useRef<TitleEditorRef>(null);
   const descEditorRef = useRef<ContentEditorRef>(null);
@@ -168,6 +180,18 @@ export function CreateTicketDialog({
         : defaultTicketTypeForSource("business"),
     );
     setAssignee({ type: "none", name: "" });
+    const agentSettings = getTicketAgentSettings();
+    const defaultAgent = agentSettings.defaultAgentId
+      ? agentSettings.agents.find(
+          (item) => item.id === agentSettings.defaultAgentId,
+        )
+      : undefined;
+    setAgent(
+      defaultAgent
+        ? { type: "agent", id: defaultAgent.id, name: defaultAgent.name }
+        : { type: "none", name: "" },
+    );
+    setExpectedLaunchedAt(addDaysDateOnly(14));
   }, [
     open,
     defaults?.title,
@@ -190,6 +214,7 @@ export function CreateTicketDialog({
       setHasTitle(false);
       setDescription("");
       setRelatedTicketId("");
+      setExpectedLaunchedAt(addDaysDateOnly(14));
       setFormResetKey((key) => key + 1);
       return;
     }
@@ -240,9 +265,11 @@ export function CreateTicketDialog({
       reporterName: actorName,
       reporterEmail: user?.email,
       assignee: assignee.type === "none" ? "未分配" : assignee.name,
-      assigneeType: assignee.type,
-      assigneeAgentId: assignee.type === "agent" ? assignee.id : undefined,
+      expectedLaunchedAt: expectedLaunchedAt || undefined,
+      assigneeType: assignee.type === "member" ? "member" : "none",
       assigneeMemberId: assignee.type === "member" ? assignee.id : undefined,
+      agentId: agent.type === "agent" ? agent.id : undefined,
+      agentName: agent.type === "agent" ? agent.name : undefined,
       status: "pending",
       relatedTicketId: relatedTicketId || undefined,
     });
@@ -580,11 +607,72 @@ export function CreateTicketDialog({
                     }))}
                     onChange={(value) => setPriority(value as TicketPriority)}
                   />
+                  <SharedDateOnlyPicker
+                    value={expectedLaunchedAt || null}
+                    onChange={(value) => setExpectedLaunchedAt(value ?? "")}
+                    icon={<CalendarDays className="size-3.5 text-muted-foreground" />}
+                    placeholder={t(($) => $.detail.no_expected_launch_time)}
+                    emptyLabel={t(($) => $.detail.no_expected_launch_time)}
+                    minDate={todayDateOnly()}
+                    triggerRender={<PillButton />}
+                    trigger={
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="max-w-40 truncate">
+                          <span className="text-muted-foreground">
+                            {t(($) => $.detail.expected_launch_time)}
+                          </span>
+                          <span className="text-foreground">
+                            {" · "}
+                            {expectedLaunchedAt
+                              ? formatDateOnly(
+                                  expectedLaunchedAt,
+                                  { year: "numeric", month: "short", day: "numeric" },
+                                  locale,
+                                )
+                              : t(($) => $.detail.no_expected_launch_time)}
+                          </span>
+                        </span>
+                      </span>
+                    }
+                    align="start"
+                  />
                   <TicketAssigneePicker
-                    value={assignee}
-                    onChange={setAssignee}
+                    value={
+                      assignee.type === "member"
+                        ? assignee
+                        : { type: "none", name: "" }
+                    }
+                    onChange={(next) => {
+                      setAssignee(
+                        next.type === "member"
+                          ? next
+                          : { type: "none", name: "" },
+                      );
+                    }}
                     allowUnassigned
+                    includeAgents={false}
                     label={t(($) => $.common.assignee)}
+                    placeholder={t(($) => $.common.unassigned)}
+                    searchPlaceholder={t(($) => $.detail.search_assignee)}
+                    triggerVariant="pill"
+                  />
+                  <TicketAssigneePicker
+                    value={
+                      agent.type === "agent"
+                        ? agent
+                        : { type: "none", name: "" }
+                    }
+                    onChange={(next) => {
+                      setAgent(
+                        next.type === "agent"
+                          ? next
+                          : { type: "none", name: "" },
+                      );
+                    }}
+                    allowUnassigned
+                    includeMembers={false}
+                    label={t(($) => $.discussion.agent_badge)}
                     placeholder={t(($) => $.common.unassigned)}
                     searchPlaceholder={t(($) => $.detail.search_assignee)}
                     triggerVariant="pill"

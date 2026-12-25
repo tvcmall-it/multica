@@ -41,6 +41,7 @@ import {
   Inbox,
   Layers,
   Link2,
+  ListChecks,
   ListTodo,
   Lock,
   MessageSquare,
@@ -139,6 +140,7 @@ import {
 import { useTeamAgentStatus } from "./panels/team-status";
 import { useDragClickGuard } from "./use-drag-click-guard";
 import { RailWorkspaces } from "./rail-workspaces";
+import { ticketPaths } from "../tickets/routes";
 import { RealtimeConnectionStatus } from "./realtime-status";
 import { RuntimeQuotaStatus } from "../runtimes/components/runtime-quota-popover";
 import { V1SettingsSidebar } from "./v1-settings-sidebar";
@@ -795,6 +797,7 @@ function V1WorkspaceSidebarContent({
   footerSlot?: ReactNode;
 }) {
   const { t } = useT("layout");
+  const { t: tTicket } = useT("tickets");
   const p = useWorkspacePaths();
   const { pathname, searchParams, push, getShareableUrl } = useNavigation();
   const shell = useAppShell();
@@ -1862,6 +1865,17 @@ function V1WorkspaceSidebarContent({
                 </>
               ) : null}
 
+              <TooltipHint label={tTicket(($) => $.nav.workbench)} side="top">
+                <AppLink
+                  href={ticketPaths.tickets()}
+                  aria-label={tTicket(($) => $.nav.workbench)}
+                  data-slot="v1-ticket-workbench-entry"
+                  className={dockIconClass(false)}
+                >
+                  <ListChecks aria-hidden="true" className="size-[15px]" />
+                </AppLink>
+              </TooltipHint>
+
               <TooltipHint label={t(($) => $.nav.settings)} side="top">
                 <AppLink
                   href={p.settings()}
@@ -1961,6 +1975,7 @@ function V1CollapsedRailContent({
   footerSlot?: ReactNode;
 }) {
   const { t } = useT("layout");
+  const { t: tTicket } = useT("tickets");
   const p = useWorkspacePaths();
   const { pathname, searchParams } = useNavigation();
   const shell = useAppShell();
@@ -2437,6 +2452,17 @@ function V1CollapsedRailContent({
                   </div>
                 </>
               ) : null}
+
+              <TooltipHint label={tTicket(($) => $.nav.workbench)} side="right">
+                <AppLink
+                  href={ticketPaths.tickets()}
+                  aria-label={tTicket(($) => $.nav.workbench)}
+                  data-slot="v1-ticket-workbench-entry"
+                  className={railItemClass(false)}
+                >
+                  <ListChecks aria-hidden="true" className="size-[16px]" />
+                </AppLink>
+              </TooltipHint>
 
               <TooltipHint label={t(($) => $.nav.settings)} side="right">
                 <AppLink

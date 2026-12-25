@@ -46,6 +46,7 @@ export function ChatTurnMinimap({
   onJumpToTurn,
   onJumpToTop,
   onJumpToBottom,
+  alwaysVisible = false,
   className,
 }: {
   turns: readonly ChatTurnMinimapItem[];
@@ -53,6 +54,8 @@ export function ChatTurnMinimap({
   onJumpToTurn: (renderIndex: number) => void;
   onJumpToTop: () => void;
   onJumpToBottom: () => void;
+  /** Render even inside narrow containers (e.g. the ticket chat dock). */
+  alwaysVisible?: boolean;
   className?: string;
 }) {
   const { t } = useT("chat");
@@ -221,7 +224,8 @@ export function ChatTurnMinimap({
       aria-label={t(($) => $.minimap.aria_label)}
       data-slot="chat-turn-minimap"
       className={cn(
-        "pointer-events-none absolute inset-y-4 right-3 z-10 hidden items-center @2xl:flex",
+        "pointer-events-none absolute inset-y-4 right-3 z-10 items-center",
+        alwaysVisible ? "flex" : "hidden @2xl:flex",
         className,
       )}
     >

@@ -1596,12 +1596,14 @@ export const DingTalkLoginConfigSchema = z.object({
   enabled: BooleanWithDefaultSchema(false),
   client_id: OptionalStringSchema,
   redirect_uri: OptionalStringSchema,
+  redirect_uris: z.array(z.string()).optional().catch(undefined),
 }).loose();
 
 export interface DingTalkLoginConfigResponse {
   enabled: boolean;
   client_id?: string;
   redirect_uri?: string;
+  redirect_uris?: string[];
 }
 
 export const EMPTY_DINGTALK_LOGIN_CONFIG: DingTalkLoginConfigResponse = {

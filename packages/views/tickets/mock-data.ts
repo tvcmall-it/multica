@@ -1341,6 +1341,7 @@ function extraSeedTicket(input: {
   isCore?: boolean;
   acceptanceFeedback?: string;
   actualLaunchedAt?: string;
+  expectedLaunchedAt?: string;
 }): Ticket {
   const activities: TicketActivity[] = [
     { id: "act-" + input.id + "-1", actor: input.reporterName, action: "submitted", at: input.createdAt },
@@ -1386,6 +1387,7 @@ function extraSeedTicket(input: {
     isCore: input.isCore ?? false,
     acceptanceFeedback: input.acceptanceFeedback ?? "",
     actualLaunchedAt: input.actualLaunchedAt,
+    expectedLaunchedAt: input.expectedLaunchedAt,
     source: input.source,
     businessImpact: input.businessImpact,
     expectedOutcome: input.expectedOutcome,
@@ -2406,6 +2408,23 @@ export function replaceTicketDataFromApi(snapshot: TicketDataSnapshot): void {
   for (const release of snapshot.releases) releaseStore.set(release.id, release);
 }
 
+export function replaceTicketListFromApi(
+  snapshot: Pick<TicketDataSnapshot, "tickets" | "requirements" | "workspaceIssues">,
+): void {
+  ticketStore.clear();
+  for (const ticket of snapshot.tickets) {
+    ticketStore.set(ticket.ticketNumber.toUpperCase(), ticket);
+  }
+  requirementStore.clear();
+  for (const requirement of snapshot.requirements) {
+    requirementStore.set(requirement.id, requirement);
+  }
+  workspaceIssueStore.clear();
+  for (const issue of snapshot.workspaceIssues) {
+    workspaceIssueStore.set(issue.id, issue);
+  }
+}
+
 const ticketStore = new Map<string, Ticket>(seedTickets.map((ticket) => [ticket.ticketNumber.toUpperCase(), ticket]));
 const requirementStore = new Map<string, Requirement>(
   seedRequirements.map((requirement) => [requirement.id, requirement]),
@@ -2428,6 +2447,22 @@ const EMPTY_AGENT_SETTINGS: TicketAgentSettings = {
   members: [],
   agents: [],
 };
+
+export interface TicketSummarySnapshot {
+  total: number;
+  noProject: number;
+  projects: Record<string, number>;
+}
+
+let ticketSummary: TicketSummarySnapshot | null = null;
+
+export function getTicketSummary(): TicketSummarySnapshot | null {
+  return ticketSummary;
+}
+
+export function replaceTicketSummary(summary: TicketSummarySnapshot | null): void {
+  ticketSummary = summary;
+}
 
 let agentSettings: TicketAgentSettings = { ...EMPTY_AGENT_SETTINGS };
 
@@ -2686,6 +2721,8 @@ export interface CreateTicketInput {
   assigneeType?: "member" | "agent" | "squad" | "none";
   assigneeAgentId?: string;
   assigneeMemberId?: string;
+  agentId?: string;
+  agentName?: string;
   dueDate?: string;
   estimatedPoints?: number;
   attachments?: { name: string; size: string }[];
@@ -2693,6 +2730,7 @@ export interface CreateTicketInput {
   isCore?: boolean;
   acceptanceFeedback?: string;
   actualLaunchedAt?: string;
+  expectedLaunchedAt?: string;
   relatedTicketId?: string;
   actor?: string;
 }
@@ -2712,6 +2750,7 @@ export function addTicket(input: CreateTicketInput): Ticket {
     isCore: input.isCore ?? false,
     acceptanceFeedback: input.acceptanceFeedback ?? "",
     actualLaunchedAt: input.actualLaunchedAt,
+    expectedLaunchedAt: input.expectedLaunchedAt,
     source: input.source,
     businessImpact: input.businessImpact?.trim() ?? "",
     expectedOutcome: input.expectedOutcome?.trim() ?? "",
@@ -2719,6 +2758,8 @@ export function addTicket(input: CreateTicketInput): Ticket {
     assigneeType: input.assigneeType ?? "none",
     assigneeAgentId: input.assigneeAgentId,
     assigneeMemberId: input.assigneeMemberId,
+    agentId: input.agentId,
+    agentName: input.agentName,
     reporterName: input.reporterName || "匿名提报人",
     reporterEmail: input.reporterEmail,
     dueDate: input.dueDate ?? "2026-12-31",
@@ -2855,6 +2896,39 @@ export function appendTicketEvent(id: string, event: Omit<TicketActivity, "id" |
     meta: event.meta,
   };
   return updateTicket(id, { activities: [...existing.activities, nextEvent] });
+}
+
+/** Applies a server timeline snapshot without echoing mutations back to the API. */
+export function replaceTicketTimeline(
+  id: string,
+  messages: TicketMessage[],
+  activities: TicketActivity[],
+): Ticket | undefined {
+  const existing = findMockTicket(id);
+  if (!existing) return undefined;
+  const next: Ticket = { ...existing, messages, activities };
+  ticketStore.set(existing.ticketNumber.toUpperCase(), next);
+  return next;
+}
+
+/** Applies a streamed agent reply delta locally without a PATCH round-trip. */
+export function applyTicketMessageDelta(
+  ticketId: string,
+  messageId: string,
+  body: string,
+): Ticket | undefined {
+  const existing = findMockTicket(ticketId);
+  if (!existing) return undefined;
+  let changed = false;
+  const messages = existing.messages.map((message) => {
+    if (message.id !== messageId || message.body === body) return message;
+    changed = true;
+    return { ...message, body };
+  });
+  if (!changed) return existing;
+  const next: Ticket = { ...existing, messages };
+  ticketStore.set(existing.ticketNumber.toUpperCase(), next);
+  return next;
 }
 
 export function addTicketMessage(id: string, message: Omit<TicketMessage, "id">): Ticket | undefined {

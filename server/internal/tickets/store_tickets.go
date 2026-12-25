@@ -15,12 +15,15 @@ SELECT row_to_json(t) FROM (
     SELECT id::text AS id, ticket_number, title, description, type, priority, status, source,
            business_impact, expected_outcome, is_core, acceptance_feedback,
            COALESCE(to_char(actual_launched_at, 'YYYY-MM-DD'), '') AS actual_launched_at,
+           COALESCE(to_char(expected_launched_at, 'YYYY-MM-DD'), '') AS expected_launched_at,
            assignee_type,
            COALESCE(assignee_member_id::text, '') AS assignee_member_id,
            COALESCE(assignee_agent_id::text, '') AS assignee_agent_id,
            COALESCE(assignee_external_workspace_slug, '') AS assignee_external_workspace_slug,
            COALESCE(assignee_external_id::text, '') AS assignee_external_id,
            assignee_name,
+           COALESCE(agent_id::text, '') AS agent_id,
+           COALESCE(agent_name, '') AS agent_name,
            COALESCE(reporter_member_id::text, '') AS reporter_member_id,
            reporter_name, COALESCE(reporter_email, '') AS reporter_email,
            COALESCE(to_char(due_date, 'YYYY-MM-DD'), '') AS due_date,
@@ -223,12 +226,15 @@ type TicketWrite struct {
 	IsCore                        bool
 	AcceptanceFeedback            string
 	ActualLaunchedAt              string
+	ExpectedLaunchedAt            string
 	AssigneeType                  string
 	AssigneeMemberID              string
 	AssigneeAgentID               string
 	AssigneeExternalWorkspaceSlug string
 	AssigneeExternalID            string
 	AssigneeName                  string
+	AgentID                       string
+	AgentName                     string
 	ReporterMemberID              string
 	ReporterName                  string
 	ReporterEmail                 string
@@ -249,19 +255,22 @@ func (s *Store) CreateTicket(ctx context.Context, number string, w TicketWrite, 
 	var id string
 	err := s.q.QueryRow(ctx, `INSERT INTO tk.ticket (
 		ticket_number, title, description, type, priority, status, source,
-		business_impact, expected_outcome, is_core, acceptance_feedback, actual_launched_at,
+		business_impact, expected_outcome, is_core, acceptance_feedback, actual_launched_at, expected_launched_at,
 		assignee_type, assignee_member_id, assignee_agent_id, assignee_external_workspace_slug, assignee_external_id, assignee_name,
+		agent_id, agent_name,
 		reporter_member_id, reporter_name, reporter_email, due_date, estimated_points, related_ticket_id,
 		created_by_member_id, updated_by_member_id
 	) VALUES (
-		$1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, NULLIF($11, '')::date,
-		$12, NULLIF($13, '')::uuid, NULLIF($14, '')::uuid, NULLIF($15, ''), NULLIF($16, '')::uuid, $17,
-		NULLIF($18, '')::uuid, $19, NULLIF($20, ''), NULLIF($21, '')::date, $22, NULLIF($23, '')::uuid,
-		$24::uuid, $25::uuid
+		$1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, NULLIF($11, '')::date, NULLIF($12, '')::date,
+		$13, NULLIF($14, '')::uuid, NULLIF($15, '')::uuid, NULLIF($16, ''), NULLIF($17, '')::uuid, $18,
+		NULLIF($19, '')::uuid, $20,
+		NULLIF($21, '')::uuid, $22, NULLIF($23, ''), NULLIF($24, '')::date, $25, NULLIF($26, '')::uuid,
+		$27::uuid, $28::uuid
 	) RETURNING id::text`,
 		number, w.Title, w.Description, w.Type, w.Priority, w.Source,
-		w.BusinessImpact, w.ExpectedOutcome, w.IsCore, w.AcceptanceFeedback, w.ActualLaunchedAt,
+		w.BusinessImpact, w.ExpectedOutcome, w.IsCore, w.AcceptanceFeedback, w.ActualLaunchedAt, w.ExpectedLaunchedAt,
 		w.AssigneeType, w.AssigneeMemberID, w.AssigneeAgentID, w.AssigneeExternalWorkspaceSlug, w.AssigneeExternalID, w.AssigneeName,
+		w.AgentID, w.AgentName,
 		w.ReporterMemberID, w.ReporterName, w.ReporterEmail, w.DueDate, w.EstimatedPoints, w.RelatedTicketID,
 		createdByMemberID, createdByMemberID).Scan(&id)
 	if err != nil {
@@ -276,17 +285,20 @@ func (s *Store) UpdateTicket(ctx context.Context, id string, w TicketWrite, expe
 		title = $2, description = $3, type = $4, priority = $5, source = $6,
 		business_impact = $7, expected_outcome = $8, is_core = $9,
 		acceptance_feedback = $10, actual_launched_at = NULLIF($11, '')::date,
-		assignee_type = $12, assignee_member_id = NULLIF($13, '')::uuid,
-		assignee_agent_id = NULLIF($14, '')::uuid,
-		assignee_external_workspace_slug = NULLIF($15, ''), assignee_external_id = NULLIF($16, '')::uuid,
-		assignee_name = $17, reporter_member_id = NULLIF($18, '')::uuid,
-		reporter_name = $19, reporter_email = NULLIF($20, ''), due_date = NULLIF($21, '')::date,
-		estimated_points = $22, related_ticket_id = NULLIF($23, '')::uuid,
-		updated_by_member_id = $24::uuid, revision = revision + 1, updated_at = now()
+		expected_launched_at = NULLIF($12, '')::date,
+		assignee_type = $13, assignee_member_id = NULLIF($14, '')::uuid,
+		assignee_agent_id = NULLIF($15, '')::uuid,
+		assignee_external_workspace_slug = NULLIF($16, ''), assignee_external_id = NULLIF($17, '')::uuid,
+		assignee_name = $18, agent_id = NULLIF($19, '')::uuid, agent_name = $20,
+		reporter_member_id = NULLIF($21, '')::uuid,
+		reporter_name = $22, reporter_email = NULLIF($23, ''), due_date = NULLIF($24, '')::date,
+		estimated_points = $25, related_ticket_id = NULLIF($26, '')::uuid,
+		updated_by_member_id = $27::uuid, revision = revision + 1, updated_at = now()
 		WHERE id = $1::uuid`
 	args := []any{id, w.Title, w.Description, w.Type, w.Priority, w.Source, w.BusinessImpact,
-		w.ExpectedOutcome, w.IsCore, w.AcceptanceFeedback, w.ActualLaunchedAt, w.AssigneeType,
+		w.ExpectedOutcome, w.IsCore, w.AcceptanceFeedback, w.ActualLaunchedAt, w.ExpectedLaunchedAt, w.AssigneeType,
 		w.AssigneeMemberID, w.AssigneeAgentID, w.AssigneeExternalWorkspaceSlug, w.AssigneeExternalID, w.AssigneeName,
+		w.AgentID, w.AgentName,
 		w.ReporterMemberID, w.ReporterName, w.ReporterEmail, w.DueDate, w.EstimatedPoints,
 		w.RelatedTicketID, w.UpdatedByMemberID}
 	if expectedRevision > 0 {
@@ -308,7 +320,7 @@ func (s *Store) TransitionTicketRow(ctx context.Context, id, status, feedback, l
 	var outID string
 	err := s.q.QueryRow(ctx, `UPDATE tk.ticket SET
 		status = $2,
-		acceptance_feedback = CASE WHEN $2 = 'deferred' THEN $3 ELSE acceptance_feedback END,
+		acceptance_feedback = CASE WHEN btrim($3) <> '' THEN $3 ELSE acceptance_feedback END,
 		actual_launched_at = CASE WHEN $2 = 'launched' THEN NULLIF($4, '')::date ELSE actual_launched_at END,
 		updated_by_member_id = $5::uuid, revision = revision + 1, updated_at = now()
 		WHERE id = $1::uuid RETURNING id::text`,
@@ -337,15 +349,22 @@ func (s *Store) ListMessages(ctx context.Context, ticketID string, limit int) ([
 	}
 	var out []Message
 	err := s.listJSON(ctx, &out, `SELECT row_to_json(t) FROM (
-		SELECT id::text AS id, ticket_id::text AS ticket_id, COALESCE(parent_id::text, '') AS parent_id,
-		       author_type, COALESCE(author_member_id::text, '') AS author_member_id, author_name,
-		       COALESCE(author_email, '') AS author_email, body, pinned, resolved,
-		       COALESCE(to_char(edited_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS edited_at,
-		       COALESCE(to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS deleted_at,
-		       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
-		       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at
-		FROM tk.ticket_message WHERE ticket_id = $1::uuid AND deleted_at IS NULL
-		ORDER BY created_at ASC, id ASC LIMIT $2
+		SELECT tm.id::text AS id, tm.ticket_id::text AS ticket_id, COALESCE(tm.parent_id::text, '') AS parent_id,
+		       tm.author_type, COALESCE(tm.author_member_id::text, '') AS author_member_id,
+		       COALESCE(tm.author_agent_id::text, '') AS author_agent_id, tm.author_name,
+		       COALESCE(tm.author_email, '') AS author_email,
+		       COALESCE(a.avatar_url, u.avatar_url, '') AS author_avatar_url,
+		       tm.body, tm.pinned, tm.resolved, tm.status, tm.error,
+		       COALESCE(to_char(tm.edited_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS edited_at,
+		       COALESCE(to_char(tm.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS deleted_at,
+		       to_char(tm.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+		       to_char(tm.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at
+		FROM tk.ticket_message tm
+		LEFT JOIN agent a ON a.id = tm.author_agent_id
+		LEFT JOIN tk.ticket_member mem ON mem.id = tm.author_member_id
+		LEFT JOIN public."user" u ON u.id = mem.user_id
+		WHERE tm.ticket_id = $1::uuid AND tm.deleted_at IS NULL
+		ORDER BY tm.seq ASC, tm.id ASC LIMIT $2
 	) t`, ticketID, limit)
 	return out, err
 }
@@ -398,14 +417,20 @@ func (s *Store) ListSubscribers(ctx context.Context, ticketID string) ([]TicketS
 func (s *Store) GetMessage(ctx context.Context, id string) (Message, error) {
 	var m Message
 	err := s.rowJSON(ctx, &m, `SELECT row_to_json(t) FROM (
-		SELECT id::text AS id, ticket_id::text AS ticket_id, COALESCE(parent_id::text, '') AS parent_id,
-		       author_type, COALESCE(author_member_id::text, '') AS author_member_id, author_name,
-		       COALESCE(author_email, '') AS author_email, body, pinned, resolved,
-		       COALESCE(to_char(edited_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS edited_at,
-		       COALESCE(to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS deleted_at,
-		       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
-		       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at
-		FROM tk.ticket_message
+		SELECT tm.id::text AS id, tm.ticket_id::text AS ticket_id, COALESCE(tm.parent_id::text, '') AS parent_id,
+		       tm.author_type, COALESCE(tm.author_member_id::text, '') AS author_member_id,
+		       COALESCE(tm.author_agent_id::text, '') AS author_agent_id, tm.author_name,
+		       COALESCE(tm.author_email, '') AS author_email,
+		       COALESCE(a.avatar_url, u.avatar_url, '') AS author_avatar_url,
+		       tm.body, tm.pinned, tm.resolved, tm.status, tm.error,
+		       COALESCE(to_char(tm.edited_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS edited_at,
+		       COALESCE(to_char(tm.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS deleted_at,
+		       to_char(tm.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+		       to_char(tm.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at
+		FROM tk.ticket_message tm
+		LEFT JOIN agent a ON a.id = tm.author_agent_id
+		LEFT JOIN tk.ticket_member mem ON mem.id = tm.author_member_id
+		LEFT JOIN public."user" u ON u.id = mem.user_id
 	 ) t WHERE t.id = $1`, id)
 	return m, err
 }
@@ -420,6 +445,36 @@ func (s *Store) CreateMessage(ctx context.Context, ticketID, parentID, authorMem
 		return Message{}, err
 	}
 	return s.GetMessage(ctx, id)
+}
+
+// CreateAgentMessage inserts an agent-authored reply in the ticket comment
+// thread. The body may be empty while the reply is still pending.
+func (s *Store) CreateAgentMessage(ctx context.Context, ticketID, parentID, authorAgentID, authorName, body, status, errMsg string) (Message, error) {
+	var id string
+	err := s.q.QueryRow(ctx, `INSERT INTO tk.ticket_message
+		(ticket_id, parent_id, author_type, author_agent_id, author_name, body, status, error)
+		VALUES ($1::uuid, NULLIF($2, '')::uuid, 'agent', NULLIF($3, '')::uuid, $4, $5, $6, $7)
+		RETURNING id::text`, ticketID, parentID, authorAgentID, authorName, body, status, errMsg).Scan(&id)
+	if err != nil {
+		return Message{}, err
+	}
+	return s.GetMessage(ctx, id)
+}
+
+func (s *Store) FinishAgentMessage(ctx context.Context, id, body, status, errMsg string) error {
+	_, err := s.q.Exec(ctx, `UPDATE tk.ticket_message
+		SET body = $2, status = $3, error = $4, updated_at = now()
+		WHERE id = $1::uuid`, id, body, status, errMsg)
+	return err
+}
+
+// UpdateAgentMessageBody persists partial streamed text into a pending agent
+// comment. Terminal replies are never overwritten by late deltas.
+func (s *Store) UpdateAgentMessageBody(ctx context.Context, id, body string) error {
+	_, err := s.q.Exec(ctx, `UPDATE tk.ticket_message
+		SET body = $2, updated_at = now()
+		WHERE id = $1::uuid AND status = 'pending'`, id, body)
+	return err
 }
 
 type MessageUpdate struct {
@@ -676,4 +731,41 @@ func (s *Store) SaveIdempotency(ctx context.Context, userID, key, endpoint, hash
 			response_body=EXCLUDED.response_body, expires_at=EXCLUDED.expires_at`,
 		userID, key, endpoint, hash, resourceType, resourceID, status, string(raw))
 	return err
+}
+
+func (s *Store) GetTicketSummary(ctx context.Context, member Member) (TicketSummary, error) {
+	args := make([]any, 0, 1)
+	cond := ticketScopeCondition(member, &args)
+	query := fmt.Sprintf(`WITH visible AS (
+		SELECT t.id,
+		       ARRAY(
+		           SELECT DISTINCT tt.ticket_project_id::text
+		           FROM tk.ticket_task tt
+		           WHERE tt.ticket_id = t.id
+		       ) AS project_ids
+		FROM tk.ticket t
+		WHERE %s
+	), project_counts AS (
+		SELECT project_ids[1] AS project_id, count(*)::bigint AS cnt
+		FROM visible
+		WHERE cardinality(project_ids) > 0
+		GROUP BY project_ids[1]
+	)
+	SELECT
+		(SELECT count(*)::bigint FROM visible) AS total,
+		(SELECT count(*)::bigint FROM visible WHERE cardinality(project_ids) = 0) AS no_project,
+		COALESCE((SELECT json_object_agg(project_id, cnt) FROM project_counts), '{}'::json) AS projects`, cond)
+	var summary TicketSummary
+	var projectsRaw []byte
+	if err := s.q.QueryRow(ctx, query, args...).Scan(&summary.Total, &summary.NoProject, &projectsRaw); err != nil {
+		return TicketSummary{}, err
+	}
+	summary.Projects = map[string]int64{}
+	if len(projectsRaw) > 0 {
+		_ = json.Unmarshal(projectsRaw, &summary.Projects)
+	}
+	if summary.Projects == nil {
+		summary.Projects = map[string]int64{}
+	}
+	return summary, nil
 }

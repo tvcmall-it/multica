@@ -6,13 +6,6 @@ import type {
 } from "@multica/core/types";
 import type { IssueStatus, LinkedIssue, Project, TicketPriority } from "./types";
 
-export const TICKET_TO_REMOTE_PRIORITY: Record<TicketPriority, IssuePriority> = {
-  p0: "urgent",
-  p1: "high",
-  p2: "medium",
-  p3: "low",
-};
-
 function normalizeKey(value: string): string {
   return value
     .trim()
@@ -23,8 +16,8 @@ function normalizeKey(value: string): string {
 
 /**
  * Resolves the external Multica workspace backing a project. Projects only
- * keep the slug/name of their workspace; matching tolerates display names
- * such as "IC 项目" vs workspace "IC" or "auto_marketing" vs "auto-marketing".
+ * keep the slug/name of their workspace; matching tolerates localized display
+ * names and separators, e.g. "auto_marketing" vs "auto-marketing".
  */
 export function resolveProjectWorkspace(
   project: Project | undefined,
@@ -55,7 +48,7 @@ export function resolveProjectWorkspace(
  * literally named/slugged "T" (the common internal workspace), then fall back
  * to the first available workspace.
  */
-export function defaultTicketWorkspace(
+function defaultTicketWorkspace(
   workspaces: Workspace[] | undefined,
 ): Workspace | undefined {
   if (!workspaces?.length) return undefined;

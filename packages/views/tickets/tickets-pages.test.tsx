@@ -1,10 +1,14 @@
 import type { ReactNode } from "react";
+import { addDaysDateOnly, formatDateOnly } from "@multica/core/issues/date";
+import { LocaleAdapterProvider } from "@multica/core/i18n/react";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { TicketsWorkbenchPage } from "./tickets-workbench-page";
+import { TicketsTasksPage } from "./tickets-tasks-page";
 import { TicketsDashboardPage } from "./tickets-dashboard-page";
 import { TicketsPlanningPage } from "./tickets-planning-page";
 import { TicketsPermissionsPage } from "./tickets-permissions-page";
@@ -13,6 +17,7 @@ import { TicketDetailPage } from "./ticket-detail-page";
 import { TicketsSettingsPage } from "./tickets-settings-page";
 import { replaceTicketAgentSettings } from "./mock-data";
 import { ticketApi } from "./api";
+import { setCurrentTicketMemberId } from "./permissions-data";
 import { TicketActivityRow } from "./components/ticket-activity-timeline";
 
 const auth = vi.hoisted(() => ({
@@ -40,13 +45,26 @@ function makeNavigation(pathname: string, search = ""): NavigationAdapter {
   };
 }
 
-function renderPage(ui: ReactNode, pathname: string, search = "") {
+function renderPage(
+  ui: ReactNode,
+  pathname: string,
+  search = "",
+  navigation = makeNavigation(pathname, search),
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return renderWithI18n(
     <QueryClientProvider client={queryClient}>
-      <NavigationProvider value={makeNavigation(pathname, search)}>{ui}</NavigationProvider>
+      <LocaleAdapterProvider
+        adapter={{
+          getUserChoice: () => null,
+          getSystemPreferences: () => [],
+          persist: () => {},
+        }}
+      >
+        <NavigationProvider value={navigation}>{ui}</NavigationProvider>
+      </LocaleAdapterProvider>
     </QueryClientProvider>,
   );
 }
@@ -61,10 +79,284 @@ describe("ticket workbench pages", () => {
     expect(screen.getByRole("heading", { name: "All tickets" })).toBeInTheDocument();
     expect(screen.getByText("订单明细批量导出与异步下载")).toBeInTheDocument();
     expect(screen.getByText("TKT-101")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Enter Issues" })).toHaveAttribute(
-      "href",
-      "/issues",
+    const enterIssues = screen.getByRole("link", { name: "Enter Issues" });
+    expect(enterIssues).toHaveAttribute("href", "/issues");
+    expect(enterIssues).toHaveAttribute("target", "_blank");
+    expect(enterIssues).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("opens the create dialog from the rail shortcut without navigating", () => {
+    renderPage(<TicketsWorkbenchPage />, "/tickets");
+    const rail = document.querySelector('[data-mc="app-rail"]') as HTMLElement;
+    const submit = within(rail).getByRole("button", { name: "Submit a ticket" });
+    expect(submit).toBeInTheDocument();
+    fireEvent.click(submit);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Describe the ticket in one sentence" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the Issues-style ticket search palette from the rail", async () => {
+    const navigation = makeNavigation("/tickets");
+    renderPage(<TicketsWorkbenchPage />, "/tickets", "", navigation);
+    const rail = document.querySelector('[data-mc="app-rail"]') as HTMLElement;
+    fireEvent.click(within(rail).getByRole("button", { name: "Search tickets" }));
+
+    const dialog = await screen.findByRole("dialog");
+    const input = within(dialog).getByPlaceholderText(
+      "Search tickets, or type a command...",
     );
+    expect(input).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("Recent");
+    expect(dialog).toHaveTextContent("TKT-");
+
+    const user = userEvent.setup();
+    await user.type(input, "TKT-101");
+    const item = await within(dialog).findByRole("option", { name: /TKT-101/ });
+    expect(item).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(navigation.push).toHaveBeenCalledWith("/tickets/TKT-101");
+    });
+  });
+
+  it("supports command prefix and restricted search actions", async () => {
+    setCurrentTicketMemberId("u-wutong");
+    try {
+      const navigation = makeNavigation("/tickets", "scope=submitted");
+      renderPage(<TicketsWorkbenchPage />, "/tickets", "scope=submitted", navigation);
+      const rail = document.querySelector('[data-mc="app-rail"]') as HTMLElement;
+      fireEvent.click(within(rail).getByRole("button", { name: "Search tickets" }));
+      const dialog = await screen.findByRole("dialog");
+      const input = within(dialog).getByPlaceholderText(
+        "Search tickets, or type a command...",
+      );
+      const user = userEvent.setup();
+      await user.type(input, ">");
+      // Viewers lack submit_ticket: no create command and no rail shortcut.
+      expect(within(dialog).queryByText("New ticket")).not.toBeInTheDocument();
+      expect(within(dialog).getByText("Submitted by me")).toBeInTheDocument();
+      expect(within(dialog).queryByText("All tickets")).not.toBeInTheDocument();
+      expect(
+        within(rail).queryByRole("button", { name: "Submit a ticket" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      setCurrentTicketMemberId(null);
+    }
+  });
+
+  it("lets business role members submit tickets from the restricted view", () => {
+    setCurrentTicketMemberId("u-liuyang");
+    try {
+      renderPage(<TicketsWorkbenchPage />, "/tickets", "scope=submitted");
+      const rail = document.querySelector('[data-mc="app-rail"]') as HTMLElement;
+      const submit = within(rail).getByRole("button", { name: "Submit a ticket" });
+      fireEvent.click(submit);
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+    } finally {
+      setCurrentTicketMemberId(null);
+    }
+  });
+
+  it("shows the shared account menu from the ticket rail", () => {
+    renderPage(<TicketsWorkbenchPage />, "/tickets");
+    const rail = document.querySelector('[data-mc="app-rail"]') as HTMLElement;
+    fireEvent.click(within(rail).getByRole("button", { name: "Account" }));
+    expect(screen.getByRole("menuitem", { name: "Sign out" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Profile" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Theme" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Documentation" })).not.toBeInTheDocument();
+  });
+
+  it("adds Issues-style task shortcuts above Projects in the sidebar", async () => {
+    renderPage(<TicketsWorkbenchPage />, "/tickets");
+    const sidebar = document.querySelector('[data-mc="sidebar"]') as HTMLElement;
+    expect(sidebar).toBeInTheDocument();
+    const tasksHeading = await within(sidebar).findByRole("heading", { name: "Tasks" });
+    const projectsHeading = within(sidebar).getByRole("heading", { name: "Projects" });
+    expect(
+      tasksHeading.compareDocumentPosition(projectsHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const allTasks = await within(sidebar).findByRole("link", { name: "All tasks" });
+    expect(allTasks).toHaveAttribute("href", "/tickets/tasks");
+    expect(within(sidebar).getByRole("link", { name: "My tasks" })).toHaveAttribute(
+      "href",
+      "/tickets/tasks?view=my_work",
+    );
+    expect(within(sidebar).getByRole("link", { name: "Working" })).toHaveAttribute(
+      "href",
+      "/tickets/tasks?view=working",
+    );
+    expect(within(sidebar).getByRole("link", { name: "Subscribed" })).toHaveAttribute(
+      "href",
+      "/tickets/tasks?view=subscribed",
+    );
+    expect(within(sidebar).queryByRole("link", { name: "All views" })).not.toBeInTheDocument();
+  });
+
+  it("renders all ticket tasks in Issues-style board and list views", async () => {
+    const { container } = renderPage(<TicketsTasksPage />, "/tickets/tasks");
+    expect(screen.getByRole("heading", { name: "All tasks" })).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-mc="board-column"]')).toHaveLength(5);
+    expect(screen.getAllByText("导出 API：流式生成订单明细").length).toBeGreaterThan(0);
+    const card = container.querySelector('[data-mc="task-board-card"]') as HTMLAnchorElement;
+    expect(card).toBeTruthy();
+    expect(card.getAttribute("href")).toMatch(/^\/tickets\/tasks\//);
+    expect(
+      container.querySelectorAll('[data-mc="task-plan-chip"]').length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText("2026 年 12 月规划").length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Display" }));
+    expect(await screen.findByText("Card properties")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(container.querySelector('[data-mc="board-column"]')).toBeNull();
+    expect(container.querySelector('[data-mc="issue-row"]')).toBeTruthy();
+    expect(screen.getAllByText("导出 API：流式生成订单明细").length).toBeGreaterThan(0);
+  });
+
+  it("opens todo task cards in the Issues-style side preview", async () => {
+    const navigation = makeNavigation("/tickets/tasks");
+    const { container } = renderPage(
+      <TicketsTasksPage />,
+      "/tickets/tasks",
+      "",
+      navigation,
+    );
+    const todoCard = container.querySelector(
+      '[data-mc="task-board-card"][data-status="todo"]',
+    ) as HTMLAnchorElement;
+    expect(todoCard).toBeTruthy();
+    expect(todoCard.getAttribute("href")).toMatch(/^\/tickets\/tasks\//);
+
+    fireEvent.click(todoCard);
+    expect(navigation.push).not.toHaveBeenCalled();
+    const preview = await screen.findByTestId("task-preview");
+    expect(preview).toHaveAttribute("role", "dialog");
+    expect(preview).toHaveAttribute("aria-label", "Issue preview");
+
+    fireEvent.click(
+      within(preview).getByRole("button", { name: "Close preview" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("task-preview")).toBeNull(),
+    );
+
+    const inProgressCard = container.querySelector(
+      '[data-mc="task-board-card"][data-status="in_progress"]',
+    ) as HTMLAnchorElement;
+    expect(inProgressCard).toBeTruthy();
+    fireEvent.click(inProgressCard);
+    expect(navigation.push).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/tickets\/tasks\//),
+    );
+    expect(screen.queryByTestId("task-preview")).toBeNull();
+  });
+
+  it("shows task display settings like the ticket table", async () => {
+    const { container } = renderPage(<TicketsTasksPage />, "/tickets/tasks");
+    fireEvent.click(screen.getByRole("button", { name: "Display" }));
+    expect(await screen.findByText("Card properties")).toBeInTheDocument();
+    expect(screen.getByText("Group by")).toBeInTheDocument();
+    expect(screen.getByText("Sort by")).toBeInTheDocument();
+    expect(screen.getByText("Show linked issues")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Board" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Table" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Swimlane" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Table" }));
+    expect(container.querySelector("table")).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Status" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Swimlane" }));
+    expect(container.querySelector('[data-mc="issue-group-header"]')).toBeTruthy();
+
+    // Hide a board column and toggle a card property.
+    fireEvent.click(screen.getByRole("button", { name: "Board" }));
+    fireEvent.click(screen.getByRole("button", { name: "In review" }));
+    expect(
+      container.querySelector('[data-mc="board-column"][data-status="in_review"]'),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Priority" }));
+    expect(
+      container.querySelector('[data-mc="task-board-card"] svg[data-priority]'),
+    ).toBeNull();
+  });
+
+  it("filters tasks with the Issues-style filter menu", async () => {
+    const { container } = renderPage(<TicketsTasksPage />, "/tickets/tasks");
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    const search = await screen.findByRole("textbox", {
+      name: "Filter by field or value...",
+    });
+    expect(
+      await screen.findByRole("menuitem", { name: /^Status/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Priority/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Assignee/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Role$/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Project$/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Version$/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitem", { name: /^Product plan$/ }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Status/ }));
+    fireEvent.click(
+      await screen.findByRole("menuitemcheckbox", { name: /In progress/ }),
+    );
+    expect(
+      container.querySelectorAll('[data-mc="task-board-card"][data-status="todo"]')
+        .length,
+    ).toBe(0);
+    expect(
+      container.querySelectorAll(
+        '[data-mc="task-board-card"][data-status="in_progress"]',
+      ).length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "is not" }));
+    expect(
+      container.querySelectorAll(
+        '[data-mc="task-board-card"][data-status="in_progress"]',
+      ).length,
+    ).toBe(0);
+    expect(
+      container.querySelectorAll('[data-mc="task-board-card"][data-status="todo"]')
+        .length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Status filter" }));
+    expect(
+      container.querySelectorAll(
+        '[data-mc="task-board-card"][data-status="in_progress"]',
+      ).length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.change(search, { target: { value: "in progress" } });
+    expect(
+      await screen.findByRole("menuitemcheckbox", {
+        name: /Status\s*is\s*In progress/,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("supports advanced task filters", async () => {
+    renderPage(<TicketsTasksPage />, "/tickets/tasks");
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /Switch to advanced filter/ }),
+    );
+    const panel = await screen.findByTestId("advanced-filter-panel");
+    expect(panel).toHaveTextContent("Advanced filter");
+    fireEvent.click(screen.getByRole("button", { name: /^Add condition$/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Status/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Values" }));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /Todo/ }));
+    expect(document.querySelectorAll('[data-mc="task-board-card"]').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Switch to simple filter" }));
+    expect(screen.queryByTestId("advanced-filter-panel")).not.toBeInTheDocument();
   });
 
   it("renders the ticket dashboard and pipeline", () => {
@@ -72,6 +364,94 @@ describe("ticket workbench pages", () => {
     expect(screen.getAllByRole("heading", { name: "Overview" }).length).toBeGreaterThan(0);
     expect(screen.getByText("Delivery pipeline")).toBeInTheDocument();
     expect(screen.getAllByText("Pending acceptance").length).toBeGreaterThan(0);
+  });
+
+  it("shows enter issues only to owner, admin, product and developer roles", () => {
+    setCurrentTicketMemberId("u-liuyang");
+    try {
+      const business = renderPage(
+        <TicketsWorkbenchPage />,
+        "/tickets",
+        "scope=submitted",
+      );
+      const rail = document.querySelector('[data-mc="app-rail"]') as HTMLElement;
+      expect(within(rail).queryByRole("link", { name: "Enter Issues" })).not.toBeInTheDocument();
+      business.unmount();
+
+      setCurrentTicketMemberId("u-sunyue");
+      renderPage(<TicketsWorkbenchPage />, "/tickets");
+      const productRail = document.querySelector('[data-mc="app-rail"]') as HTMLElement;
+      const link = within(productRail).getByRole("link", { name: "Enter Issues" });
+      expect(link).toHaveAttribute("target", "_blank");
+    } finally {
+      setCurrentTicketMemberId(null);
+    }
+  });
+
+  it("restricts viewer and business roles to tickets > submitted by me", () => {
+    setCurrentTicketMemberId("u-wutong");
+    try {
+      renderPage(<TicketsWorkbenchPage />, "/tickets", "scope=submitted");
+      const rail = document.querySelector('[data-mc="app-rail"]') as HTMLElement;
+      const sidebar = document.querySelector('[data-mc="sidebar"]') as HTMLElement;
+      expect(within(rail).getByRole("link", { name: "Tickets" })).toHaveAttribute(
+        "href",
+        "/tickets?scope=submitted",
+      );
+      expect(within(rail).queryByRole("link", { name: "Overview" })).not.toBeInTheDocument();
+      expect(within(rail).queryByRole("link", { name: "Planning" })).not.toBeInTheDocument();
+      expect(within(rail).queryByRole("link", { name: "Versions" })).not.toBeInTheDocument();
+      expect(within(rail).queryByRole("link", { name: "Permissions" })).not.toBeInTheDocument();
+      expect(within(rail).queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
+      expect(within(rail).queryByRole("link", { name: "Enter Issues" })).not.toBeInTheDocument();
+      expect(within(sidebar).getByRole("link", { name: "Submitted by me" })).toHaveAttribute(
+        "href",
+        "/tickets?scope=submitted",
+      );
+      expect(within(sidebar).queryByRole("link", { name: "All tickets" })).not.toBeInTheDocument();
+      expect(within(sidebar).queryByRole("link", { name: "Assigned to me" })).not.toBeInTheDocument();
+      expect(within(sidebar).queryByRole("link", { name: "All tasks" })).not.toBeInTheDocument();
+    } finally {
+      setCurrentTicketMemberId(null);
+    }
+  });
+
+  it("redirects restricted roles to their submitted tickets view", () => {
+    setCurrentTicketMemberId("u-liuyang");
+    try {
+      const navigation = makeNavigation("/tickets");
+      renderPage(<TicketsWorkbenchPage />, "/tickets", "", navigation);
+      expect(navigation.replace).toHaveBeenCalledWith(
+        "/tickets?scope=submitted",
+      );
+    } finally {
+      setCurrentTicketMemberId(null);
+    }
+  });
+
+  it("hides the permissions menu from non-admin ticket roles", () => {
+    setCurrentTicketMemberId("u-wutong");
+    const viewer = renderPage(<TicketsWorkbenchPage />, "/tickets");
+    const rail = document.querySelector('[data-mc="app-rail"]') as HTMLElement;
+    expect(within(rail).queryByRole("link", { name: "Permissions" })).not.toBeInTheDocument();
+    viewer.unmount();
+
+    setCurrentTicketMemberId(null);
+    const admin = renderPage(<TicketsWorkbenchPage />, "/tickets");
+    const adminRail = document.querySelector('[data-mc="app-rail"]') as HTMLElement;
+    expect(within(adminRail).getByRole("link", { name: "Permissions" })).toBeInTheDocument();
+    admin.unmount();
+  });
+
+  it("does not render the permissions page for non-admin ticket roles", () => {
+    setCurrentTicketMemberId("u-wutong");
+    try {
+      renderPage(<TicketsPermissionsPage />, "/tickets/permissions");
+      expect(screen.queryByText("Members")).not.toBeInTheDocument();
+      expect(screen.queryByText("陈安")).not.toBeInTheDocument();
+    } finally {
+      setCurrentTicketMemberId(null);
+    }
   });
 
   it("renders the permissions members list", () => {
@@ -140,9 +520,13 @@ describe("ticket workbench pages", () => {
     expect(screen.getAllByText("Pinned")).toHaveLength(1);
     expect(screen.getAllByText("订单明细批量导出与异步下载").length).toBeGreaterThan(0);
     expect(screen.getAllByText("MUL-118").length).toBeGreaterThan(0);
-    expect(screen.getByText("Tasks")).toBeInTheDocument();
+    const detail = document.querySelector('[data-mc="issue-detail"]') as HTMLElement;
+    expect(within(detail).getByText("Tasks")).toBeInTheDocument();
     expect(screen.getAllByText("导出 API：流式生成订单明细").length).toBeGreaterThan(0);
     expect(screen.getAllByText("MUL-146").length).toBeGreaterThan(0);
+    expect(
+      detail.querySelector('a[href^="/tickets/tasks/"]'),
+    ).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Add task" })[0]!);
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getAllByText("Select a project").length).toBeGreaterThan(0);
@@ -160,6 +544,25 @@ describe("ticket workbench pages", () => {
     expect(
       within(screen.getByRole("dialog")).getByText("MUL-130"),
     ).toBeInTheDocument();
+  });
+
+  it("renders the Issues-style quick-jump minimap for the ticket detail", () => {
+    const { container } = renderPage(
+      <TicketDetailPage ticketId="TKT-101" />,
+      "/tickets/TKT-101",
+    );
+    const minimap = container.querySelector("[data-thread-minimap]");
+    expect(minimap).not.toBeNull();
+    const labels = Array.from(minimap!.querySelectorAll("nav button")).map((button) =>
+      button.getAttribute("aria-label"),
+    );
+    expect(labels[0]).toBe("Issue description");
+    expect(labels).toContain("Tasks");
+    expect(
+      labels.some(
+        (label) => label && label !== "Issue description" && label !== "Tasks",
+      ),
+    ).toBe(true);
   });
 
   it("folds consecutive ticket activities into an expandable summary", () => {
@@ -340,7 +743,8 @@ describe("ticket workbench pages", () => {
       screen.getAllByText("This ticket is waiting for ITBP acceptance").length,
     ).toBeGreaterThan(0);
     expect(screen.queryByText("Acceptance criteria")).not.toBeInTheDocument();
-    expect(screen.queryByText("Tasks")).not.toBeInTheDocument();
+    const detail = document.querySelector('[data-mc="issue-detail"]') as HTMLElement;
+    expect(within(detail).queryByText("Tasks")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Add task" }),
     ).not.toBeInTheDocument();
@@ -356,10 +760,154 @@ describe("ticket workbench pages", () => {
     window.localStorage.clear();
   });
 
+  it("hides agent, project and version from ticket detail properties", () => {
+    renderPage(<TicketDetailPage ticketId="TKT-106" />, "/tickets/TKT-106");
+    const detail = document.querySelector('[data-mc="issue-detail"]') as HTMLElement;
+    expect(within(detail).queryByText("Agent")).not.toBeInTheDocument();
+    expect(within(detail).queryByText("Project")).not.toBeInTheDocument();
+    expect(within(detail).queryByText("Version")).not.toBeInTheDocument();
+    expect(within(detail).queryByText("Points")).not.toBeInTheDocument();
+  });
+
+  it("hides internal delivery modules from business role ticket detail", () => {
+    setCurrentTicketMemberId("u-liuyang");
+    try {
+      const { container } = renderPage(
+        <TicketDetailPage ticketId="TKT-101" />,
+        "/tickets/TKT-101",
+      );
+      expect(container.querySelector("#ticket-tasks-section")).toBeNull();
+      const detail = container.querySelector(
+        '[data-mc="issue-detail"]',
+      ) as HTMLElement;
+      for (const section of ["workflow", "planning", "execution", "reporter"]) {
+        expect(
+          detail.querySelector(`[data-ticket-sidebar-section="${section}"]`),
+        ).toBeNull();
+      }
+      const properties = detail.querySelector(
+        '[data-ticket-sidebar-section="properties"]',
+      ) as HTMLElement;
+      expect(within(properties).getByText("Product plan")).toBeInTheDocument();
+      expect(
+        within(properties).getByText("2026 年 12 月规划"),
+      ).toBeInTheDocument();
+    } finally {
+      setCurrentTicketMemberId(null);
+    }
+  });
+
+  it("only lets the reporter edit pending ticket content", () => {
+    // Non-reporter cannot edit TKT-106 even though it is still pending.
+    const nonReporter = renderPage(
+      <TicketDetailPage ticketId="TKT-106" />,
+      "/tickets/TKT-106",
+    );
+    expect(
+      document.querySelector('[data-mc="issue-title"] [contenteditable="true"]'),
+    ).toBeNull();
+    nonReporter.unmount();
+
+    // The reporter (孙悦 / u-sunyue) can edit content while pending.
+    setCurrentTicketMemberId("u-sunyue");
+    try {
+      const reporter = renderPage(
+        <TicketDetailPage ticketId="TKT-106" />,
+        "/tickets/TKT-106",
+      );
+      expect(
+        document.querySelector('[data-mc="issue-title"] [contenteditable="true"]'),
+      ).not.toBeNull();
+      reporter.unmount();
+    } finally {
+      setCurrentTicketMemberId(null);
+    }
+
+    // Once accepted/in progress, even the reporter is locked out.
+    setCurrentTicketMemberId("u-wangmin");
+    try {
+      const locked = renderPage(
+        <TicketDetailPage ticketId="TKT-101" />,
+        "/tickets/TKT-101",
+      );
+      expect(
+        document.querySelector('[data-mc="issue-title"] [contenteditable="true"]'),
+      ).toBeNull();
+      locked.unmount();
+    } finally {
+      setCurrentTicketMemberId(null);
+    }
+  });
+
   it("filters the ticket board by project from the URL", () => {
     renderPage(<TicketsWorkbenchPage />, "/tickets", "project=proj-web");
     expect(screen.getByText("官网价格页增加套餐对比表")).toBeInTheDocument();
     expect(screen.queryByText("订单明细批量导出与异步下载")).not.toBeInTheDocument();
+  });
+
+  it("filters tickets with the Issues-style simple filter menu", async () => {
+    renderPage(<TicketsWorkbenchPage />, "/tickets");
+    expect(screen.getByText("订单明细批量导出与异步下载")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    const search = await screen.findByRole("textbox", {
+      name: "Filter by field or value...",
+    });
+    expect(await screen.findByRole("menuitem", { name: /^Status/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Priority/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Type/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Source/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Assignee/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Agent/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Project$/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Due date$/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Status/ }));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /Accepted/ }));
+    expect(screen.getByText("帮助中心文档全文搜索")).toBeInTheDocument();
+    expect(screen.queryByText("订单明细批量导出与异步下载")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitem", { name: /^Status/ }),
+    ).toHaveTextContent("Accepted");
+
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "is not" }));
+    expect(screen.getByText("订单明细批量导出与异步下载")).toBeInTheDocument();
+    expect(screen.queryByText("帮助中心文档全文搜索")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Status filter" }));
+    expect(screen.getByText("帮助中心文档全文搜索")).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "accepted" } });
+    fireEvent.click(
+      await screen.findByRole("menuitemcheckbox", {
+        name: /Status\s*is\s*Accepted/,
+      }),
+    );
+    expect(screen.queryByText("订单明细批量导出与异步下载")).not.toBeInTheDocument();
+  });
+
+  it("supports Issues-style advanced ticket filters and switching back to simple", async () => {
+    renderPage(<TicketsWorkbenchPage />, "/tickets");
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /Switch to advanced filter/ }),
+    );
+    const panel = await screen.findByTestId("advanced-filter-panel");
+    expect(panel).toHaveTextContent("Advanced filter");
+
+    fireEvent.click(screen.getByRole("button", { name: /^Add condition$/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Priority/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Values" }));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /P0/ }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("订单明细批量导出与异步下载")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("导入 Excel 时日期列出现时区偏移")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch to simple filter" }));
+    expect(screen.queryByTestId("advanced-filter-panel")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /1 filter/ })).toBeInTheDocument();
   });
 
   it("opens the Multica-style display settings and switches to table view", () => {
@@ -369,7 +917,18 @@ describe("ticket workbench pages", () => {
     expect(screen.getAllByText("Table").length).toBeGreaterThan(0);
     expect(screen.getByText("Card properties")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Table" }));
-    expect(screen.getByRole("table")).toBeInTheDocument();
+    const table = screen.getByRole("table");
+    expect(table).toBeInTheDocument();
+    expect(within(table).getByText("Planning")).toBeInTheDocument();
+    expect(within(table).queryByText("Project")).not.toBeInTheDocument();
+    const typeSource = table.querySelector('[data-mc="ticket-type-source"]') as HTMLElement;
+    expect(typeSource).toBeInTheDocument();
+    expect(
+      within(typeSource).getByText(/^(Feature|Bug|Improvement|Tech debt|Research|Task)$/),
+    ).toBeInTheDocument();
+    expect(
+      within(typeSource).getByText(/^(Business|Product|Developer|Customer|System)$/),
+    ).toBeInTheDocument();
   });
 
   it("uses the unified member picker for ticket assignee with role filtering", () => {
@@ -389,7 +948,9 @@ describe("ticket workbench pages", () => {
     fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
     const dialog = screen.getByRole("dialog");
     expect(dialog).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Ticket title" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Describe the ticket in one sentence" }),
+    ).toBeInTheDocument();
     expect(within(dialog).queryByText("No project")).not.toBeInTheDocument();
     expect(within(dialog).queryByText("Project")).not.toBeInTheDocument();
     expect(within(dialog).queryByText("Version")).not.toBeInTheDocument();
@@ -418,12 +979,75 @@ describe("ticket create dialog", () => {
       renderPage(<TicketsWorkbenchPage />, "/tickets");
       fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
       const dialog = screen.getByRole("dialog");
-      fireEvent.click(within(dialog).getByRole("button", { name: /Assignee.*Unassigned/ }));
+      fireEvent.click(within(dialog).getByRole("button", { name: /Agent.*Unassigned/ }));
       expect(screen.getByRole("menuitem", { name: /需求澄清专家/ })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("menuitem", { name: /需求澄清专家/ }));
       expect(
-        within(dialog).getByRole("button", { name: /Assignee.*需求澄清专家/ }),
+        within(dialog).getByRole("button", { name: /Agent.*需求澄清专家/ }),
       ).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("button", { name: /Assignee.*Unassigned/ }));
+      fireEvent.click(screen.getByRole("menuitem", { name: /陈安/ }));
+      expect(
+        within(dialog).getByRole("button", { name: /Assignee.*陈安/ }),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByRole("button", { name: /Agent.*需求澄清专家/ }),
+      ).toBeInTheDocument();
+    } finally {
+      replaceTicketAgentSettings({
+        workspaceId: "",
+        allowlist: [],
+        actorUserId: "",
+        canManage: false,
+        workspaces: [],
+        members: [],
+        agents: [],
+      });
+    }
+  });
+
+  it("defaults the expected launch time to two weeks from today", () => {
+    renderPage(<TicketsWorkbenchPage />, "/tickets");
+    fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
+    const dialog = screen.getByRole("dialog");
+    const expected = addDaysDateOnly(14);
+    const label = formatDateOnly(
+      expected,
+      { year: "numeric", month: "short", day: "numeric" },
+      "en",
+    );
+    expect(
+      within(dialog).getByRole("button", {
+        name: new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("defaults the create-ticket agent picker to the configured default agent", () => {
+    replaceTicketAgentSettings({
+      workspaceId: "ws-1",
+      workspaceName: "tvc_v0",
+      allowlist: ["agent-1", "agent-2"],
+      defaultAgentId: "agent-1",
+      actorUserId: "user-1",
+      canManage: true,
+      workspaces: [{ id: "ws-1", name: "tvc_v0", slug: "tvc-v0" }],
+      members: [],
+      agents: [
+        { id: "agent-1", name: "需求澄清专家" },
+        { id: "agent-2", name: "业务咖" },
+      ],
+    });
+    try {
+      renderPage(<TicketsWorkbenchPage />, "/tickets");
+      fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
+      const dialog = screen.getByRole("dialog");
+      expect(
+        within(dialog).getByRole("button", { name: /Agent.*需求澄清专家/ }),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).queryByRole("button", { name: /Agent.*Unassigned/ }),
+      ).not.toBeInTheDocument();
     } finally {
       replaceTicketAgentSettings({
         workspaceId: "",
@@ -567,10 +1191,26 @@ describe("ticket discussion thread", () => {
       configured: true,
     });
     try {
-      renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
+      const { container } = renderPage(
+        <TicketDetailPage ticketId="TKT-101" />,
+        "/tickets/TKT-101",
+      );
+      expect(container.querySelector('[data-mc="ticket-discussion"]')).toBeNull();
+      expect(screen.queryByText("这里有个疑问")).not.toBeInTheDocument();
+
+      const launcher = screen.getByRole("button", { name: "Open chat" });
+      expect(launcher).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(launcher);
+
+      const chatWindow = await screen.findByRole("region", { name: "Chat" });
       await waitFor(() => {
-        expect(screen.getByText("这里有个疑问")).toBeInTheDocument();
+        expect(within(chatWindow).getByText("这里有个疑问")).toBeInTheDocument();
       });
+      expect(screen.getByRole("button", { name: "Close chat" })).toBeInTheDocument();
+      expect(chatWindow).toHaveAttribute("data-expanded", "false");
+      fireEvent.click(screen.getByRole("button", { name: "Expand chat" }));
+      expect(chatWindow).toHaveAttribute("data-expanded", "true");
+      expect(screen.getByRole("button", { name: "Restore chat" })).toBeInTheDocument();
       fireEvent.change(
         screen.getByRole("combobox", { name: "Invite agent" }),
         { target: { value: "agent-1" } },
@@ -590,6 +1230,194 @@ describe("ticket discussion thread", () => {
     } finally {
       getSpy.mockRestore();
       postSpy.mockRestore();
+    }
+  });
+
+  it("renders streamed partial text for a pending agent reply", async () => {
+    const getSpy = vi.spyOn(ticketApi, "getDiscussion").mockResolvedValue({
+      items: [
+        {
+          id: "dm-1",
+          ticket_id: "TKT-101",
+          author_type: "member",
+          author_name: "刘德华",
+          body: "你是谁？",
+          status: "complete",
+          created_at: "2026-12-24T10:00:00Z",
+          updated_at: "2026-12-24T10:00:00Z",
+        },
+        {
+          id: "dm-2",
+          ticket_id: "TKT-101",
+          author_type: "agent",
+          author_agent_id: "agent-1",
+          author_name: "需求澄清专家",
+          body: "正在流式输出的回答",
+          status: "pending",
+          created_at: "2026-12-24T10:00:01Z",
+          updated_at: "2026-12-24T10:00:02Z",
+        },
+      ],
+      agents: [{ id: "agent-1", name: "需求澄清专家" }],
+      configured: true,
+    });
+    try {
+      renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
+      fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
+      const chatWindow = await screen.findByRole("region", { name: "Chat" });
+      await waitFor(() => {
+        expect(within(chatWindow).getByText("正在流式输出的回答")).toBeInTheDocument();
+      });
+      expect(within(chatWindow).queryByText("Thinking...")).not.toBeInTheDocument();
+    } finally {
+      getSpy.mockRestore();
+    }
+  });
+
+  it("opens the discussion scrolled to the newest message", async () => {
+    const getSpy = vi.spyOn(ticketApi, "getDiscussion").mockResolvedValue({
+      items: [
+        {
+          id: "dm-1",
+          ticket_id: "TKT-101",
+          author_type: "member",
+          author_name: "刘德华",
+          body: "请查看这张工单并开始处理。",
+          status: "complete",
+          created_at: "2026-12-24T10:00:00Z",
+          updated_at: "2026-12-24T10:00:00Z",
+        },
+        {
+          id: "dm-2",
+          ticket_id: "TKT-101",
+          author_type: "agent",
+          author_agent_id: "agent-1",
+          author_name: "需求澄清专家",
+          body: "最新一条回复",
+          status: "complete",
+          created_at: "2026-12-24T10:00:01Z",
+          updated_at: "2026-12-24T10:00:01Z",
+        },
+      ],
+      agents: [{ id: "agent-1", name: "需求澄清专家" }],
+      configured: true,
+    });
+    const scrollHeightDescriptor = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      "scrollHeight",
+    );
+    const clientHeightDescriptor = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      "clientHeight",
+    );
+    const scrollTopDescriptor = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      "scrollTop",
+    );
+    const scrollTops = new WeakMap<Element, number>();
+    const isDiscussionScroll = (el: Element) =>
+      (el as HTMLElement).hasAttribute?.("data-discussion-scroll");
+    Object.defineProperty(Element.prototype, "scrollHeight", {
+      configurable: true,
+      get(this: Element) {
+        return isDiscussionScroll(this) ? 1200 : 0;
+      },
+    });
+    Object.defineProperty(Element.prototype, "clientHeight", {
+      configurable: true,
+      get(this: Element) {
+        return isDiscussionScroll(this) ? 400 : 0;
+      },
+    });
+    Object.defineProperty(Element.prototype, "scrollTop", {
+      configurable: true,
+      get(this: Element) {
+        return scrollTops.get(this) ?? 0;
+      },
+      set(this: Element, value: number) {
+        const max = isDiscussionScroll(this) ? 800 : 0;
+        scrollTops.set(this, Math.max(0, Math.min(value, max)));
+      },
+    });
+    try {
+      renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
+      fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
+      const chatWindow = await screen.findByRole("region", { name: "Chat" });
+      await waitFor(() => {
+        expect(within(chatWindow).getByText("最新一条回复")).toBeInTheDocument();
+      });
+      const scroll = chatWindow.querySelector(
+        "[data-discussion-scroll]",
+      ) as HTMLElement;
+      await waitFor(() => {
+        expect(scroll.scrollTop).toBe(800);
+      });
+    } finally {
+      getSpy.mockRestore();
+      if (scrollHeightDescriptor) {
+        Object.defineProperty(Element.prototype, "scrollHeight", scrollHeightDescriptor);
+      }
+      if (clientHeightDescriptor) {
+        Object.defineProperty(Element.prototype, "clientHeight", clientHeightDescriptor);
+      }
+      if (scrollTopDescriptor) {
+        Object.defineProperty(Element.prototype, "scrollTop", scrollTopDescriptor);
+      }
+    }
+  });
+
+  it("shows the conversation outline minimap for a multi-turn discussion", async () => {
+    const message = (
+      id: string,
+      authorType: "member" | "agent",
+      body: string,
+      minute: number,
+    ) => ({
+      id,
+      ticket_id: "TKT-101",
+      author_type: authorType,
+      author_name: authorType === "agent" ? "需求澄清专家" : "林可",
+      body,
+      status: "complete" as const,
+      created_at: `2026-12-24T10:0${minute}:00Z`,
+      updated_at: `2026-12-24T10:0${minute}:00Z`,
+    });
+    const getSpy = vi.spyOn(ticketApi, "getDiscussion").mockResolvedValue({
+      items: [
+        message("dm-1", "member", "第一轮问题", 0),
+        message("dm-2", "agent", "第一轮回答", 1),
+        message("dm-3", "member", "第二轮问题", 2),
+        message("dm-4", "agent", "第二轮回答", 3),
+        message("dm-5", "member", "第三轮问题", 4),
+      ],
+      agents: [{ id: "agent-1", name: "需求澄清专家" }],
+      configured: true,
+    });
+    try {
+      renderPage(<TicketDetailPage ticketId="TKT-101" />, "/tickets/TKT-101");
+      fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
+      const chatWindow = await screen.findByRole("region", { name: "Chat" });
+      await waitFor(() => {
+        expect(
+          chatWindow.querySelector('[data-slot="chat-turn-minimap"]'),
+        ).not.toBeNull();
+      });
+      const minimap = chatWindow.querySelector(
+        '[data-slot="chat-turn-minimap"]',
+      ) as HTMLElement;
+      expect(minimap.className).toContain("flex");
+      expect(chatWindow.querySelector('[data-turn-anchor="dm-3"]')).not.toBeNull();
+
+      const secondTurn = within(chatWindow).getByRole("button", {
+        name: "2. 第二轮问题",
+      });
+      fireEvent.focus(secondTurn);
+      expect(
+        within(chatWindow).getByText("Conversation · 3 turns"),
+      ).toBeInTheDocument();
+      fireEvent.click(secondTurn);
+    } finally {
+      getSpy.mockRestore();
     }
   });
 });
@@ -624,7 +1452,12 @@ describe("ticket settings page", () => {
         { userId: "user-1", name: "Alfred", email: "alfred@example.com" },
       ],
       agents: [
-        { id: "agent-1", name: "需求澄清专家", description: "需求澄清" },
+        {
+          id: "agent-1",
+          name: "需求澄清专家",
+          description: "需求澄清",
+          avatarUrl: "/api/agent-avatars/v1/585.png",
+        },
         { id: "agent-2", name: "业务咖", description: "业务分析" },
       ],
     });
@@ -637,6 +1470,13 @@ describe("ticket settings page", () => {
         screen.getAllByText("Ticket agent settings").length,
       ).toBeGreaterThan(0);
       expect(screen.getByText("需求澄清专家")).toBeInTheDocument();
+      expect(
+        document.querySelector(
+          'img[src="/api/agent-avatars/v1/585.png"]',
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("agent-1")).not.toBeInTheDocument();
+      expect(screen.queryByText("agent-2")).not.toBeInTheDocument();
       const save = screen.getByRole("button", { name: "Save" });
       expect(save).toBeDisabled();
       fireEvent.click(screen.getByText("业务咖"));
@@ -646,6 +1486,78 @@ describe("ticket settings page", () => {
         expect(updateSpy).toHaveBeenCalledWith({
           workspace_id: "ws-1",
           allowlist: ["agent-1", "agent-2"],
+          default_agent_id: "",
+          actor_user_id: "user-1",
+        });
+      });
+    } finally {
+      updateSpy.mockRestore();
+    }
+  });
+
+  it("selects and saves a default ticket agent", async () => {
+    const initial = {
+      workspaceId: "ws-1",
+      workspaceName: "tvc_v0",
+      allowlist: ["agent-1", "agent-2"],
+      actorUserId: "user-1",
+      actorName: "Alfred",
+      actorEmail: "alfred@example.com",
+      canManage: true,
+      workspaces: [{ id: "ws-1", name: "tvc_v0", slug: "tvc-v0" }],
+      members: [
+        { userId: "user-1", name: "Alfred", email: "alfred@example.com" },
+      ],
+      agents: [
+        { id: "agent-1", name: "需求澄清专家", description: "需求澄清" },
+        {
+          id: "agent-2",
+          name: "业务咖",
+          description: "业务分析",
+          avatarUrl: "/api/agent-avatars/v1/586.png",
+        },
+      ],
+    };
+    replaceTicketAgentSettings(initial);
+    const dto = {
+      workspace_id: "ws-1",
+      workspace_name: "tvc_v0",
+      allowlist: ["agent-1", "agent-2"],
+      default_agent_id: "agent-2",
+      actor_user_id: "user-1",
+      actor_name: "Alfred",
+      actor_email: "alfred@example.com",
+      can_manage: true,
+      workspaces: [{ id: "ws-1", name: "tvc_v0", slug: "tvc-v0" }],
+      members: [{ user_id: "user-1", name: "Alfred", email: "alfred@example.com" }],
+      agents: [
+        { id: "agent-1", name: "需求澄清专家", description: "需求澄清" },
+        { id: "agent-2", name: "业务咖", description: "业务分析" },
+      ],
+    };
+    const updateSpy = vi
+      .spyOn(ticketApi, "updateAgentSettings")
+      .mockResolvedValue(dto);
+    try {
+      renderPage(<TicketsSettingsPage />, "/tickets/settings");
+      const save = screen.getByRole("button", { name: "Save" });
+      expect(save).toBeDisabled();
+      const user = userEvent.setup();
+      await user.click(
+        screen.getByRole("combobox", { name: "Default agent" }),
+      );
+      const option = await screen.findByRole("option", { name: "业务咖" });
+      expect(
+        option.querySelector('img[src="/api/agent-avatars/v1/586.png"]'),
+      ).toBeInTheDocument();
+      await user.click(option);
+      expect(save).toBeEnabled();
+      fireEvent.click(save);
+      await waitFor(() => {
+        expect(updateSpy).toHaveBeenCalledWith({
+          workspace_id: "ws-1",
+          allowlist: ["agent-1", "agent-2"],
+          default_agent_id: "agent-2",
           actor_user_id: "user-1",
         });
       });

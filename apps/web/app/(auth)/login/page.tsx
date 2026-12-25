@@ -62,6 +62,35 @@ async function resolveLoggedInDestination(
   return resolvePostAuthDestination(workspaces, hasOnboarded);
 }
 
+/**
+ * Pick the callback URL registered for the browser's current origin. The
+ * server may expose multiple comma-separated DINGTALK_LOGIN_REDIRECT_URI
+ * entries (e.g. localhost and the LAN address); fall back to redirect_uri for
+ * older servers that only return a single value.
+ */
+export function resolveDingTalkRedirectUri(
+  cfg: { redirect_uri?: string; redirect_uris?: string[] },
+  currentOrigin = typeof window !== "undefined" ? window.location.origin : "",
+): string | undefined {
+  const candidates = (
+    cfg.redirect_uris && cfg.redirect_uris.length > 0
+      ? cfg.redirect_uris
+      : cfg.redirect_uri
+        ? [cfg.redirect_uri]
+        : []
+  ).filter(Boolean);
+  if (currentOrigin) {
+    for (const candidate of candidates) {
+      try {
+        if (new URL(candidate).origin === currentOrigin) return candidate;
+      } catch {
+        // Ignore malformed candidates and fall back below.
+      }
+    }
+  }
+  return cfg.redirect_uri || candidates[0];
+}
+
 function LoginPageContent() {
   const router = useRouter();
   const qc = useQueryClient();
@@ -125,11 +154,12 @@ function LoginPageContent() {
         setDingtalkConfig({
           clientId: cfg.client_id,
           redirectUri:
-            cfg.redirect_uri || `${window.location.origin}/auth/callback`,
+            resolveDingTalkRedirectUri(cfg) ||
+            `${window.location.origin}/auth/callback`,
         });
       })
       .catch(() => {
-        if (!cancelled) setDingtalkConfig(null);
+        if (cancelled) setDingtalkConfig(null);
       });
     return () => {
       cancelled = true;

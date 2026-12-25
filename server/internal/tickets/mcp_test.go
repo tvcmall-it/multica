@@ -144,3 +144,85 @@ func TestTicketMCPEndpoint(t *testing.T) {
 		t.Fatalf("non-ticket-member status = %d body=%s", outsiderRec.Code, outsiderRec.Body.String())
 	}
 }
+
+func TestTicketMCPUpdateStatusAndNote(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{
+		Title: "MCP update ticket", Description: "needs review", Type: "feature", Priority: "p2", Source: "business",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(Deps{Pool: testPool}).MCPHandler()
+	readWrite := []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}
+	readOnly := []string{auth.PATScopeMCPRead}
+
+	listRec := ticketMCPRequest(t, handler, env.userID, readOnly, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/list",
+	})
+	listResult := decodeTicketMCPResult(t, listRec)
+	tools, _ := listResult["tools"].([]any)
+	for _, item := range tools {
+		tool, _ := item.(map[string]any)
+		if tool["name"] == "ticket_update" {
+			t.Fatal("read-only tools list must not expose ticket_update")
+		}
+	}
+
+	deniedRec := ticketMCPRequest(t, handler, env.userID, readOnly, map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "ticket_update", "arguments": map[string]any{
+			"ticket": ticket.TicketNumber, "status": "deferred", "note": "read-only should fail",
+		}},
+	})
+	if denied := decodeTicketMCPResult(t, deniedRec); denied["isError"] != true {
+		t.Fatalf("expected read-only update denial: %v", denied)
+	}
+
+	emptyRec := ticketMCPRequest(t, handler, env.userID, readWrite, map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+		"params": map[string]any{"name": "ticket_update", "arguments": map[string]any{
+			"ticket": ticket.TicketNumber,
+		}},
+	})
+	if empty := decodeTicketMCPResult(t, emptyRec); empty["isError"] != true {
+		t.Fatalf("expected nothing_to_update error: %v", empty)
+	}
+
+	deferRec := ticketMCPRequest(t, handler, env.userID, readWrite, map[string]any{
+		"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+		"params": map[string]any{"name": "ticket_update", "arguments": map[string]any{
+			"ticket": ticket.TicketNumber, "status": "deferred", "note": "信息不足，暂不受理", "reason": "missing context",
+		}},
+	})
+	deferText := ticketMCPToolText(t, decodeTicketMCPResult(t, deferRec))
+	if !strings.Contains(deferText, `"status":"deferred"`) || !strings.Contains(deferText, "信息不足，暂不受理") {
+		t.Fatalf("deferred update missing fields: %s", deferText)
+	}
+	got, err := env.svc.GetTicket(ctx, env.owner, ticket.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != TicketStatusDeferred || got.AcceptanceFeedback != "信息不足，暂不受理" {
+		t.Fatalf("deferred update not persisted: status=%s feedback=%q", got.Status, got.AcceptanceFeedback)
+	}
+
+	noteRec := ticketMCPRequest(t, handler, env.userID, readWrite, map[string]any{
+		"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+		"params": map[string]any{"name": "ticket_update", "arguments": map[string]any{
+			"ticket": ticket.TicketNumber, "note": "已补充受理备注",
+		}},
+	})
+	noteText := ticketMCPToolText(t, decodeTicketMCPResult(t, noteRec))
+	if !strings.Contains(noteText, "已补充受理备注") {
+		t.Fatalf("note-only update missing feedback: %s", noteText)
+	}
+	got, err = env.svc.GetTicket(ctx, env.owner, ticket.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != TicketStatusDeferred || got.AcceptanceFeedback != "已补充受理备注" {
+		t.Fatalf("note-only update not persisted: status=%s feedback=%q", got.Status, got.AcceptanceFeedback)
+	}
+}

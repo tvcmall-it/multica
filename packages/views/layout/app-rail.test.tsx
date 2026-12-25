@@ -242,6 +242,16 @@ describe("AppRail spaces", () => {
     expect(settingsLink.matches('[data-slot="app-rail"] [aria-current="page"]')).toBe(false);
   });
 
+  it("places the ticket workbench entry in the bottom utility stack", () => {
+    renderRail();
+
+    const workbench = screen.getByRole("link", { name: "Ticket workspace" });
+    const settings = screen.getByRole("link", { name: "Settings" });
+
+    expect(workbench).toHaveAttribute("href", "/tickets");
+    expect(workbench.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("lands Team on agents and keeps it lit across the team pages", () => {
     state.pathname = "/acme/runtimes";
     renderRail();

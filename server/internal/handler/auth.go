@@ -140,8 +140,10 @@ func (h *Handler) userToResponse(u db.User) UserResponse {
 }
 
 type LoginResponse struct {
-	Token string       `json:"token"`
-	User  UserResponse `json:"user"`
+	Token      string       `json:"token"`
+	User       UserResponse `json:"user"`
+	IsNewUser  bool         `json:"is_new_user,omitempty"`
+	TicketRole string       `json:"ticket_role,omitempty"`
 }
 
 type SendCodeRequest struct {

@@ -188,7 +188,26 @@ function CallbackContent() {
             return;
           }
 
-          // 2. Un-onboarded users may have pending invitations on their
+          // 2. DingTalk first-time logins and the business-facing ticket
+          //    roles land in the ticket workbench instead of the Multica
+          //    workspace onboarding flow.
+          const dingTalkLogin = loggedInUser as typeof loggedInUser & {
+            isNewUser?: boolean;
+            ticketRole?: string;
+          };
+          const ticketRole = provider === "dingtalk" ? dingTalkLogin.ticketRole : undefined;
+          const shouldOpenTickets =
+            provider === "dingtalk" &&
+            (dingTalkLogin.isNewUser === true ||
+              ticketRole === "business_lead" ||
+              ticketRole === "business" ||
+              ticketRole === "viewer");
+          if (shouldOpenTickets) {
+            router.push("/tickets");
+            return;
+          }
+
+          // 3. Un-onboarded users may have pending invitations on their
           //    email even when no `next=` was carried (came from a fresh
           //    login on multica.ai instead of clicking the email link,
           //    or `state` was lost across the round-trip). Look them up by
@@ -211,7 +230,7 @@ function CallbackContent() {
             }
           }
 
-          // 3. Default: hand off to the resolver (onboarding for first-timers,
+          // 4. Default: hand off to the resolver (onboarding for first-timers,
           //    first workspace for returning users, /workspaces/new for
           //    onboarded users with zero workspaces). Source-attribution
           //    backfill for onboarded users with no recorded source is

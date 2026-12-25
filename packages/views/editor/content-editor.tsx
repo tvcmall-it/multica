@@ -234,6 +234,8 @@ interface ContentEditorBaseProps {
   disableMentions?: boolean;
   /** Chat can surface current/recent issue/project suggestions. Other editors use default mention behavior. */
   mentionMode?: "default" | "context";
+  /** Explicit workspace context for editors mounted outside a workspace route. */
+  mentionWorkspaceId?: string;
   mentionContextItems?: MentionItem[];
   /** Leave guests out of the @ list, for places guests cannot open (docs). */
   mentionHideGuests?: boolean;
@@ -464,6 +466,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       docIssueCreate,
       disableMentions = false,
       mentionMode = "default",
+      mentionWorkspaceId,
       mentionContextItems,
       mentionHideGuests = false,
       mentionHideSquads = false,
@@ -711,6 +714,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         pasteAsFileThresholdRef,
         disableMentions,
         mentionMode,
+        mentionWorkspaceId,
         getMentionContextItems: () => mentionContextItemsRef.current,
         mentionHideGuests,
         mentionHideSquads,

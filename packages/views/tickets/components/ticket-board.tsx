@@ -24,19 +24,19 @@ import {
   TicketStatusIcon,
   useTicketLabels,
 } from "../labels";
-import { findProject, findVersion, listTicketIssues } from "../mock-data";
+import { findProject, findVersion, listTicketIssues, MOCK_TODAY } from "../mock-data";
 import { getIssueProgress, isTicketOverdue } from "../progress";
 import type { Ticket, TicketStatus } from "../types";
 import {
   DEFAULT_CARD_PROPERTIES,
   TICKET_STATUS_ORDER,
+  ticketAssigneeType,
+  ticketPriorityToken,
   type TicketCardProperties,
 } from "./view-config";
 
-export const BOARD_COL_WIDTH = 280;
+const BOARD_COL_WIDTH = 280;
 export const BOARD_CARD_WIDTH = BOARD_COL_WIDTH - 16 - 8;
-
-export const TICKET_BOARD_STATUSES: TicketStatus[] = TICKET_STATUS_ORDER;
 
 export function TicketBoardView({
   tickets,
@@ -47,7 +47,7 @@ export function TicketBoardView({
   cardProperties = DEFAULT_CARD_PROPERTIES,
 }: {
   tickets: Ticket[];
-  onCreate: (defaults: { status: TicketStatus }) => void;
+  onCreate?: (defaults: { status: TicketStatus }) => void;
   onMoveTicket: (ticketId: string, status: TicketStatus) => void;
   hiddenStatuses?: TicketStatus[];
   showLinkedIssues?: boolean;
@@ -71,7 +71,7 @@ export function TicketBoardView({
       data-board-scroller=""
       className="flex min-h-0 flex-1 gap-4 overflow-x-auto p-2"
     >
-      {TICKET_BOARD_STATUSES.filter((status) => !hiddenStatuses.includes(status)).map(
+      {TICKET_STATUS_ORDER.filter((status) => !hiddenStatuses.includes(status)).map(
         (status) => {
           const columnTickets = tickets.filter((ticket) => ticket.status === status);
           const isOver = overStatus === status;
@@ -79,6 +79,7 @@ export function TicketBoardView({
             <div
               key={status}
               data-mc="board-column"
+              data-status={status}
               style={{ width: BOARD_COL_WIDTH }}
               className={cn(
                 "group/column relative flex shrink-0 flex-col rounded-board-column bg-board-column p-2 transition-shadow duration-150 motion-reduce:transition-none",
@@ -105,17 +106,19 @@ export function TicketBoardView({
                     {columnTickets.length}
                   </span>
                 </div>
-                <TooltipHint label={t(($) => $.board.add_ticket_tooltip)}>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="text-muted-foreground"
-                    aria-label={t(($) => $.board.add_ticket_tooltip)}
-                    onClick={() => onCreate({ status })}
-                  >
-                    <Plus className="size-3.5" />
-                  </Button>
-                </TooltipHint>
+                {onCreate && (
+                  <TooltipHint label={t(($) => $.board.add_ticket_tooltip)}>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-muted-foreground"
+                      aria-label={t(($) => $.board.add_ticket_tooltip)}
+                      onClick={() => onCreate({ status })}
+                    >
+                      <Plus className="size-3.5" />
+                    </Button>
+                  </TooltipHint>
+                )}
               </div>
               <div className="relative min-h-[200px] flex-1 rounded-lg">
                 <div
@@ -183,7 +186,7 @@ export function TicketBoardCard({
   const version = findVersion(ticket.versionId);
   const ticketIssues = listTicketIssues(ticket.id);
   const progress = getIssueProgress({ linkedIssues: ticketIssues });
-  const overdue = isTicketOverdue(ticket, "2026-12-22");
+  const overdue = isTicketOverdue(ticket, MOCK_TODAY);
   const hasFailedIssue = ticketIssues.some(
     (issue) => issue.run?.status === "failed" || issue.syncStatus === "failed",
   );
@@ -199,11 +202,15 @@ export function TicketBoardCard({
   return (
     <AppLink
       href={paths.ticketDetail(ticket.id)}
+      data-mc="board-card"
+      data-status={ticket.status}
+      data-priority={ticketPriorityToken(ticket.priority)}
+      data-assignee-type={ticketAssigneeType(ticket.assignee)}
       draggable={Boolean(onDragStart)}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       className={cn(
-        "group/card block rounded-board-card border-[0.5px] border-board-card-border bg-board-card py-[var(--board-card-padding-y,var(--space-sm,0.75rem))] px-[var(--board-card-padding-x,0.625rem)] shadow-board-card transition-colors outline-none hover:border-foreground/15 hover:bg-board-card-hover focus-visible:ring-3 focus-visible:ring-ring/50",
+        "group/card block rounded-board-card border-[0.5px] border-board-card-border bg-board-card py-[var(--board-card-padding-y,var(--space-sm,0.75rem))] px-[var(--board-card-padding-x,0.625rem)] shadow-board-card transition-colors outline-none hover:border-foreground/15 hover:bg-board-card-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
         dragging && "opacity-30",
       )}
     >

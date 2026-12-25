@@ -53,6 +53,7 @@ import {
   type IconComponent,
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
+import { useAuthStore } from "@multica/core/auth";
 import { ticketPaths as paths } from "./routes";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
@@ -64,6 +65,7 @@ import {
   PERMISSION_GROUPS,
   PERMISSION_ROLES,
   ROLE_DATA_SCOPE,
+  getCurrentTicketMember,
   listMembers,
   listSubordinates,
   listRolePermissions,
@@ -71,6 +73,7 @@ import {
   resetRolePermissions,
   setMemberStatus,
   setRolePermission,
+  ticketRoleCanManagePermissions,
   updateMemberProjects,
   updateMemberRole,
   type PermissionRole,
@@ -127,6 +130,19 @@ export function TicketsPermissionsPage() {
     () => JSON.stringify(matrix) !== JSON.stringify(savedMatrix),
     [matrix, savedMatrix],
   );
+  const user = useAuthStore((state) => state.user);
+  const currentMember = getCurrentTicketMember({
+    id: user?.id,
+    name: user?.name,
+    email: user?.email,
+  });
+  const canViewPermissions = ticketRoleCanManagePermissions(
+    currentMember?.role,
+  );
+  useEffect(() => {
+    if (!canViewPermissions) replace(paths.tickets());
+  }, [canViewPermissions, replace]);
+  if (!canViewPermissions) return null;
 
   const refresh = () => {
     setMembers(listMembers());

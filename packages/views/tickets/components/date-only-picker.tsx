@@ -24,6 +24,8 @@ export function DateOnlyPicker({
   placeholder,
   emptyLabel,
   highlightOverdue = false,
+  minDate,
+  showYear = false,
   align = "start",
   className,
 }: {
@@ -39,6 +41,10 @@ export function DateOnlyPicker({
   emptyLabel: string;
   /** Paint the value with text-destructive when it is in the past. */
   highlightOverdue?: boolean;
+  /** Earliest selectable calendar day ("YYYY-MM-DD", inclusive). */
+  minDate?: string;
+  /** Include the year in the trigger's date label. */
+  showYear?: boolean;
   align?: "start" | "center" | "end";
   className?: string;
 }) {
@@ -73,6 +79,8 @@ export function DateOnlyPicker({
       placeholder={placeholder}
       emptyLabel={emptyLabel}
       highlightOverdue={highlightOverdue}
+      minDate={minDate}
+      showYear={showYear}
       align={align}
       trigger={trigger}
       triggerRender={<PillButton className={className} />}

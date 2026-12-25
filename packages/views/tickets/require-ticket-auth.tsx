@@ -1,11 +1,12 @@
 "use client";
 
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { useAuthStore } from "@multica/core/auth";
 import { paths } from "@multica/core/paths";
 import { useNavigation } from "../navigation";
 import { hydrateTicketDataFromApi, watchTicketEvents } from "./api-sync";
+import { ticketPaths } from "./routes";
 
 export function RequireTicketAuth({ children }: { children: ReactNode }) {
   const user = useAuthStore((state) => state.user);
@@ -15,6 +16,14 @@ export function RequireTicketAuth({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [revision, setRevision] = useState(0);
   const userId = user?.id ?? null;
+  const scopeParam = searchParams.get("scope");
+  const hydrateScope: "mine" | "submitted" | undefined =
+    pathname === ticketPaths.tickets() &&
+    (scopeParam === "mine" || scopeParam === "submitted")
+      ? scopeParam
+      : undefined;
+  const hydrateScopeRef = useRef(hydrateScope);
+  hydrateScopeRef.current = hydrateScope;
 
   useEffect(() => {
     if (isLoading || user) return;
@@ -28,8 +37,15 @@ export function RequireTicketAuth({ children }: { children: ReactNode }) {
       return;
     }
     let active = true;
-    void hydrateTicketDataFromApi().finally(() => {
-      if (active) setReady(true);
+    setReady(false);
+    void hydrateTicketDataFromApi(
+      true,
+      false,
+      hydrateScopeRef.current,
+    ).finally(() => {
+      if (!active) return;
+      setReady(true);
+      setRevision((value) => value + 1);
     });
     return () => {
       active = false;
@@ -39,9 +55,11 @@ export function RequireTicketAuth({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (isLoading || !userId) return;
     return watchTicketEvents(() => {
-      void hydrateTicketDataFromApi(true).then((ok) => {
-        if (ok) setRevision((value) => value + 1);
-      });
+      void hydrateTicketDataFromApi(true, false, hydrateScopeRef.current).then(
+        (ok) => {
+          if (ok) setRevision((value) => value + 1);
+        },
+      );
     });
   }, [isLoading, userId]);
 

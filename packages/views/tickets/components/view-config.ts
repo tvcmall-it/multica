@@ -10,6 +10,28 @@ export type TicketSwimlaneGrouping = "status" | "source" | "assignee";
 
 export type TicketTableGrouping = "none" | "status" | "source";
 
+export type TicketPriorityToken = "urgent" | "high" | "medium" | "low";
+export type TicketAssigneeType = "member" | "agent" | "squad" | "none";
+
+const TICKET_PRIORITY_TOKENS: Record<TicketPriority, TicketPriorityToken> = {
+  p0: "urgent",
+  p1: "high",
+  p2: "medium",
+  p3: "low",
+};
+
+export function ticketPriorityToken(priority: TicketPriority): TicketPriorityToken {
+  return TICKET_PRIORITY_TOKENS[priority];
+}
+
+export function ticketAssigneeType(assignee: string): TicketAssigneeType {
+  const normalized = assignee.trim().toLowerCase();
+  if (!normalized || normalized === "未分配" || normalized === "待分配") return "none";
+  if (normalized.startsWith("agent")) return "agent";
+  if (normalized.startsWith("squad")) return "squad";
+  return "member";
+}
+
 export interface TicketCardProperties {
   priority: boolean;
   description: boolean;
@@ -38,6 +60,7 @@ export const DEFAULT_CARD_PROPERTIES: TicketCardProperties = {
 
 export const TICKET_STATUS_ORDER: TicketStatus[] = [
   "pending",
+  "needs_info",
   "accepted",
   "scheduled",
   "in_progress",

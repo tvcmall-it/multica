@@ -714,6 +714,29 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(screen.queryByRole("button", { name: "Customize projects" })).toBeNull();
   });
 
+  it("places the ticket workbench entry in the bottom dock in both sidebar modes", () => {
+    const expanded = renderV1Sidebar();
+    const expandedEntry = expanded.container.querySelector(
+      '[data-slot="v1-ticket-workbench-entry"]',
+    );
+    const expandedSettings = expanded.container.querySelector('[data-slot="v1-settings-entry"]');
+
+    expect(expandedEntry).toHaveAttribute("href", "/tickets");
+    if (expandedEntry === null || expandedSettings === null) {
+      throw new Error("Expected ticket and settings entries in the expanded sidebar");
+    }
+    expect(expandedEntry.compareDocumentPosition(expandedSettings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    expanded.unmount();
+
+    const collapsed = renderV1Sidebar(false);
+    const collapsedEntry = collapsed.container.querySelector(
+      '[data-slot="v1-ticket-workbench-entry"]',
+    );
+
+    expect(collapsedEntry).toHaveAttribute("href", "/tickets");
+  });
+
   it("supports Plan A sidebar customization: toggling top entries, hiding & reordering sections, resetting, and syncing 52px rail", async () => {
     const { container, unmount, qc } = renderV1Sidebar();
     await screen.findByText("Lambda");

@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import { config } from "dotenv";
+import { networkInterfaces } from "node:os";
 import { resolve } from "path";
 import {
   resolveDevDocsUrl,
@@ -24,19 +25,36 @@ const docsUrl = isDev
   ? resolveDevDocsUrl(process.env)
   : resolveDocsUrl(process.env);
 
-// Parse hostnames from CORS_ALLOWED_ORIGINS so that Next.js dev server
-// allows cross-origin HMR / webpack requests (e.g. from Tailscale IPs).
-const allowedDevOrigins = process.env.CORS_ALLOWED_ORIGINS
+// Parse hostnames from CORS_ALLOWED_ORIGINS and include this machine's LAN
+// addresses in development so other devices can load the dev server's HMR
+// resources (e.g. http://<lan-ip>:13131).
+const configuredDevOrigins = process.env.CORS_ALLOWED_ORIGINS
   ? process.env.CORS_ALLOWED_ORIGINS.split(",")
       .map((origin) => {
         try {
-          return new URL(origin.trim()).host;
+          return new URL(origin.trim()).hostname;
         } catch {
           return origin.trim();
         }
       })
       .filter(Boolean)
-  : undefined;
+  : [];
+const localDevOrigins = isDev
+  ? Object.values(networkInterfaces())
+      .flatMap((entries) => entries ?? [])
+      .filter(
+        (entry) =>
+          entry &&
+          !entry.internal &&
+          (entry.family === "IPv4" || String(entry.family) === "4"),
+      )
+      .map((entry) => entry.address)
+  : [];
+const allowedDevOriginsList = Array.from(
+  new Set([...configuredDevOrigins, ...localDevOrigins]),
+);
+const allowedDevOrigins =
+  allowedDevOriginsList.length > 0 ? allowedDevOriginsList : undefined;
 
 const nextConfig: NextConfig = {
   ...(process.env.STANDALONE === "true" ? { output: "standalone" as const } : {}),
@@ -56,6 +74,11 @@ const nextConfig: NextConfig = {
     // one for 30s lets a click (an Inbox notification, back to an issue just
     // read) render without a server round trip first (MUL-9538).
     staleTimes: { dynamic: 30 },
+    // Turbopack's persistent dev cache grows past 1 GB here and its periodic
+    // compaction has been crashing the Next dev static-paths/transform workers
+    // on Windows (EPIPE / "Jest worker encountered 2 child process exceptions").
+    // Keep the dev server stable by using the in-memory cache instead.
+    turbopackFileSystemCacheForDev: false,
   },
   ...(allowedDevOrigins && allowedDevOrigins.length > 0
     ? { allowedDevOrigins }

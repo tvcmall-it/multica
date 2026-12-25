@@ -36,6 +36,20 @@ func TestConfigFromEnv(t *testing.T) {
 	}
 }
 
+func TestConfigFromEnvParsesMultipleRedirectURIs(t *testing.T) {
+	t.Setenv(EnvRedirectURI, " http://localhost:13131/auth/callback , http://192.168.0.129:13131/auth/callback,http://localhost:13131/auth/callback , ")
+
+	cfg := ConfigFromEnv()
+	if cfg.RedirectURI != "http://localhost:13131/auth/callback" {
+		t.Fatalf("RedirectURI = %q, want first entry", cfg.RedirectURI)
+	}
+	if len(cfg.RedirectURIs) != 2 ||
+		cfg.RedirectURIs[0] != "http://localhost:13131/auth/callback" ||
+		cfg.RedirectURIs[1] != "http://192.168.0.129:13131/auth/callback" {
+		t.Fatalf("RedirectURIs = %#v", cfg.RedirectURIs)
+	}
+}
+
 func TestExchangeCodeSuccess(t *testing.T) {
 	var gotBody map[string]string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -83,17 +83,69 @@ function ExternalItem({ href, icon, label }: { href: string; icon: React.ReactNo
   );
 }
 
+interface AccountMenuProps {
+  variant?: "icon" | "row" | "dock";
+  className?: string;
+  /**
+   * Explicit settings URL base for surfaces outside a workspace route (the
+   * ticket workbench). When omitted the menu derives it from the current
+   * workspace route as before.
+   */
+  settingsBaseHref?: string;
+  /** Show only the account summary and sign out (ticket workbench rail). */
+  minimal?: boolean;
+}
+
 /** The signed-in user's menu at the foot of the rail. */
 export function AccountMenu({
   variant = "icon",
   className,
-}: {
-  variant?: "icon" | "row" | "dock";
-  className?: string;
-} = {}) {
+  settingsBaseHref,
+  minimal = false,
+}: AccountMenuProps = {}) {
+  if (settingsBaseHref !== undefined) {
+    return (
+      <AccountMenuContent
+        variant={variant}
+        className={className}
+        settingsBaseHref={settingsBaseHref}
+        minimal={minimal}
+      />
+    );
+  }
+  return (
+    <WorkspaceAccountMenu
+      variant={variant}
+      className={className}
+      minimal={minimal}
+    />
+  );
+}
+
+function WorkspaceAccountMenu({
+  variant = "icon",
+  className,
+  minimal = false,
+}: Omit<AccountMenuProps, "settingsBaseHref">) {
+  const p = useWorkspacePaths();
+  return (
+    <AccountMenuContent
+      variant={variant}
+      className={className}
+      settingsBaseHref={p.settings()}
+      minimal={minimal}
+    />
+  );
+}
+
+function AccountMenuContent({
+  variant = "icon",
+  className,
+  settingsBaseHref,
+  minimal = false,
+}: Omit<AccountMenuProps, "settingsBaseHref"> & { settingsBaseHref: string }) {
   const { t, i18n } = useT("layout");
   const user = useAuthStore((s) => s.user);
-  const p = useWorkspacePaths();
   const logout = useLogout();
   const { theme: mode, setTheme: setMode } = useTheme();
   const appliedMode = useAppliedMode();
@@ -194,8 +246,10 @@ export function AccountMenu({
           </div>
         </div>
         <DropdownMenuSeparator />
+        {minimal ? null : (
+          <>
         <DropdownMenuGroup>
-          <DropdownMenuItem render={<AppLink href={`${p.settings()}?tab=profile`} />}>
+          <DropdownMenuItem render={<AppLink href={`${settingsBaseHref}?tab=profile`} />}>
             <User />
             <span>{t(($) => $.account.profile)}</span>
           </DropdownMenuItem>
@@ -251,7 +305,7 @@ export function AccountMenu({
                   {t(($) => $.account.get_more_themes)}
                 </DropdownMenuItem>
               ) : null}
-              <DropdownMenuItem render={<AppLink href={`${p.settings()}?tab=appearance`} />}>
+              <DropdownMenuItem render={<AppLink href={`${settingsBaseHref}?tab=appearance`} />}>
                 <Settings2 />
                 {t(($) => $.account.appearance_settings)}
               </DropdownMenuItem>
@@ -280,7 +334,7 @@ export function AccountMenu({
               </DropdownMenuRadioGroup>
             </DropdownMenuSubContent>
           </DropdownMenuSub>
-          <DropdownMenuItem render={<AppLink href={`${p.settings()}?tab=shortcuts`} />}>
+          <DropdownMenuItem render={<AppLink href={`${settingsBaseHref}?tab=shortcuts`} />}>
             <Keyboard />
             <span>{t(($) => $.account.shortcuts)}</span>
           </DropdownMenuItem>
@@ -310,6 +364,8 @@ export function AccountMenu({
           )}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuGroup>
           <DropdownMenuItem variant="destructive" onClick={logout}>
             <LogOut />

@@ -20,6 +20,7 @@ import { selectRecentIssues, useRecentIssuesStore } from "@multica/core/issues/s
 import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { workspaceKeys } from "@multica/core/workspace/queries";
+import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { projectKeys } from "@multica/core/projects/queries";
 import { docKeys, docTreeOptions } from "@multica/core/docs";
 import { useAuthStore } from "@multica/core/auth";
@@ -51,6 +52,7 @@ import type {
   SearchIssueResult,
 } from "@multica/core/types";
 import { FileText, ListTodo, Users } from "@multica/ui/icons";
+import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { ProjectIcon } from "../../projects/components/project-icon";
@@ -102,6 +104,8 @@ import {
 export interface MentionItem {
   id: string;
   label: string;
+  /** Resolved avatar URL for collaborators, so standalone pickers need no workspace avatar hooks. */
+  avatarUrl?: string | null;
   type: "member" | "agent" | "squad" | "issue" | "project" | "doc" | "all";
   /** Optional grouping hint for injected context items. */
   group?: "current" | "recent" | "search";
@@ -134,6 +138,8 @@ interface MentionListProps {
   command: (item: MentionItem) => void;
   /** Chat context picker: fewer server issues, all server matches under "Search". */
   contextSearch?: boolean;
+  /** Explicit workspace context for editors mounted outside a workspace route. */
+  workspaceId?: string;
 }
 
 export interface MentionListRef {
@@ -698,9 +704,13 @@ function groupContextItems(items: MentionItem[], query: string): MentionGroup[] 
 // MentionList — the popup rendered inside the editor
 
 export const MentionList = forwardRef<MentionListRef, MentionListProps>(
-  function MentionList({ items, query, command, contextSearch = false }, ref) {
+  function MentionList({ items, query, command, contextSearch = false, workspaceId }, ref) {
     const { t } = useT("editor");
-    const wsId = getCurrentWsId() ?? "";
+    const wsId = workspaceId || getCurrentWsId() || "";
+    // Editors outside a workspace route (ticket pages) cannot use the workspace
+    // profile avatar (it reads the active workspace slug); render picker rows
+    // from the item's own resolved avatar instead.
+    const standalone = Boolean(workspaceId && workspaceId !== getCurrentWsId());
     const { colorOf: statusColorOf, iconOf: statusIconOf } = useIssueStatuses(wsId);
     const recentIssues = useRecentIssuesStore(selectRecentIssues(wsId || null));
     const recentIssueIds = useMemo(
@@ -733,12 +743,13 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
         return;
       }
 
-      const currentWsId = getCurrentWsId();
+      const currentWsId = wsId;
       if (!currentWsId) {
         setRemoteState({ query: q, items: [] });
         setIsSearching(false);
         return;
       }
+      const workspace = currentWsId !== getCurrentWsId() ? { workspaceId: currentWsId } : undefined;
 
       let cancelled = false;
       const controller = new AbortController();
@@ -753,6 +764,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
               limit: contextSearch ? SERVER_CONTEXT_SEARCH_LIMIT : SERVER_ISSUE_SEARCH_LIMIT,
               include_closed: true,
               signal: controller.signal,
+              ...(workspace ? { workspace } : {}),
             }),
             searchProjectsLite({
               q,
@@ -760,6 +772,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
               include_closed: true,
               include_archived: true,
               signal: controller.signal,
+              ...(workspace ? { workspace } : {}),
             }),
           ]);
           if (!cancelled && !controller.signal.aborted) {
@@ -808,7 +821,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
         clearTimeout(timer);
         controller.abort();
       };
-    }, [contextSearch, normalizedQuery]);
+    }, [contextSearch, normalizedQuery, wsId]);
 
     const hasContextGroups = useMemo(
       () =>
@@ -1010,11 +1023,10 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
     const selectItem = useCallback(
       (item: MentionItem | undefined) => {
         if (!item || isItemDisabled(item)) return;
-        const currentWsId = getCurrentWsId();
-        if (currentWsId) recordMentionUsage(currentWsId, item);
+        if (wsId) recordMentionUsage(wsId, item);
         command(item);
       },
-      [command, isItemDisabled],
+      [command, isItemDisabled, wsId],
     );
 
     useImperativeHandle(ref, () => ({
@@ -1079,6 +1091,11 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
           statusColor={item.type === "issue" && item.status ? statusColorOf(item.status) : null}
           selected={idx === selectedIndex}
           staleDisabled={staleDisabled}
+          standaloneAvatar={
+            standalone && item.type !== "all"
+              ? { name: item.label, avatarUrl: item.avatarUrl ?? null }
+              : undefined
+          }
           onHover={(event) => {
             handleRowMouseMove(event, () => {
               if (!isItemDisabled(item)) setSelectedKey(mentionItemKey(item));
@@ -1178,6 +1195,7 @@ function MentionRow({
   statusIcon,
   selected,
   staleDisabled = false,
+  standaloneAvatar,
   onHover,
   onSelect,
   buttonRef,
@@ -1188,6 +1206,7 @@ function MentionRow({
   statusIcon?: string | null;
   selected: boolean;
   staleDisabled?: boolean;
+  standaloneAvatar?: { name: string; avatarUrl: string | null };
   onHover: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   onSelect: () => void;
   buttonRef: (el: HTMLButtonElement | null) => void;
@@ -1363,6 +1382,20 @@ function MentionRow({
         <span className="flex size-5 shrink-0 items-center justify-center">
           <Users className="size-3.5 text-muted-foreground" />
         </span>
+      ) : standaloneAvatar ? (
+        <ActorAvatarBase
+          name={standaloneAvatar.name}
+          initials={standaloneAvatar.name
+            .split(" ")
+            .map((word) => word[0])
+            .join("")
+            .toUpperCase()
+            .slice(0, 2)}
+          avatarUrl={standaloneAvatar.avatarUrl}
+          isAgent={item.type === "agent"}
+          isSquad={item.type === "squad"}
+          size="sm"
+        />
       ) : (
         <ActorAvatar
           actorType={item.type}
@@ -1560,6 +1593,8 @@ interface MentionSuggestionOptions {
   hideGuests?: boolean;
   /** Leave squads out, where a squad cannot be asked (doc discussions). */
   hideSquads?: boolean;
+  /** Explicit workspace context for editors mounted outside a workspace route. */
+  workspaceId?: string;
 }
 
 export function createMentionSuggestion(
@@ -1567,6 +1602,7 @@ export function createMentionSuggestion(
   options: MentionSuggestionOptions = {},
 ): Omit<SuggestionOptions<MentionItem>, "editor"> {
   const pluginKey = new PluginKey("mentionSuggestion");
+  const resolveWsId = () => options.workspaceId || getCurrentWsId();
 
   function isCurrentUserGuest(wsId: string): boolean {
     const members: MemberWithUser[] = qc.getQueryData(workspaceKeys.members(wsId)) ?? [];
@@ -1576,7 +1612,7 @@ export function createMentionSuggestion(
   }
 
   function buildSyncItems(query: string): MentionItem[] {
-    const wsId = getCurrentWsId();
+    const wsId = resolveWsId();
     if (!wsId) return [];
 
     const members: MemberWithUser[] = qc.getQueryData(workspaceKeys.members(wsId)) ?? [];
@@ -1603,6 +1639,7 @@ export function createMentionSuggestion(
       .map((m) => ({
         id: m.user_id,
         label: m.name,
+        avatarUrl: resolvePublicFileUrl(m.avatar_url),
         type: "member" as const,
       }));
 
@@ -1617,6 +1654,7 @@ export function createMentionSuggestion(
       .map((a) => ({
         id: a.id,
         label: a.name,
+        avatarUrl: resolvePublicFileUrl(a.avatar_url),
         type: "agent" as const,
         disabledReason: isAgentRuntimeBound(a)
           ? undefined
@@ -1639,6 +1677,7 @@ export function createMentionSuggestion(
       .map((s) => ({
         id: s.id,
         label: s.name,
+        avatarUrl: resolvePublicFileUrl(s.avatar_url),
         type: "squad" as const,
         disabledReason:
           activeAgentRuntimeBinding.get(s.leader_id) === false
@@ -1705,7 +1744,7 @@ export function createMentionSuggestion(
   }
 
   function withCachedDocs(items: MentionItem[], query: string): MentionItem[] {
-    const wsId = getCurrentWsId();
+    const wsId = resolveWsId();
     if (!wsId || isCurrentUserGuest(wsId)) return items;
     const docTree = qc.getQueryData<DocTree>(docKeys.tree(wsId));
     if (!docTree) return items;
@@ -1740,12 +1779,19 @@ export function createMentionSuggestion(
       pluginKey,
       component: MentionList,
       subscribe: (refresh) => {
-        const wsId = getCurrentWsId();
+        const wsId = resolveWsId();
         const cache = qc.getQueryCache?.();
         if (!wsId || !cache) return () => {};
-        const treeKey = JSON.stringify(docKeys.tree(wsId));
+        const watched = new Set(
+          [
+            docKeys.tree(wsId),
+            workspaceKeys.members(wsId),
+            workspaceKeys.agents(wsId),
+            workspaceKeys.squads(wsId),
+          ].map((key) => JSON.stringify(key)),
+        );
         return cache.subscribe((event) => {
-          if (event.type === "updated" && JSON.stringify(event.query.queryKey) === treeKey) refresh();
+          if (event.type === "updated" && watched.has(JSON.stringify(event.query.queryKey))) refresh();
         });
       },
       getProps: (props) => ({
@@ -1753,6 +1799,7 @@ export function createMentionSuggestion(
         query: props.query,
         command: props.command,
         contextSearch: options.mode === "context",
+        workspaceId: resolveWsId() ?? "",
       }),
       onKeyDown: (ref, props) => ref?.onKeyDown(props) ?? false,
     }),

@@ -1,5 +1,6 @@
 export type TicketStatus =
   | "pending"
+  | "needs_info"
   | "accepted"
   | "scheduled"
   | "in_progress"
@@ -98,6 +99,8 @@ export interface LinkedIssue {
   status: IssueStatus;
   priority?: TicketPriority;
   assignee: string;
+  assigneeType?: "member" | "agent" | "squad";
+  assigneeId?: string;
   role: IssueRole;
   isPrimary: boolean;
   syncStatus: IssueSyncStatus;
@@ -164,13 +167,17 @@ export interface TicketMessageReaction {
 
 export interface TicketMessage {
   id: string;
-  author: "customer" | "support";
+  author: "customer" | "support" | "agent";
+  authorAgentId?: string;
   authorName: string;
+  authorAvatarUrl?: string;
   body: string;
   at: string;
   parentId?: string;
   pinned?: boolean;
   resolved?: boolean;
+  status?: "complete" | "pending" | "failed";
+  error?: string;
   editedAt?: string;
   deletedAt?: string;
   reactions?: TicketMessageReaction[];
@@ -199,6 +206,7 @@ export interface TicketAgentSettingAgent {
   id: string;
   name: string;
   description?: string;
+  avatarUrl?: string;
 }
 
 export interface TicketDiscussionMessage {
@@ -231,6 +239,7 @@ export interface TicketAgentSettings {
   workspaceId: string;
   workspaceName?: string;
   allowlist: string[];
+  defaultAgentId?: string;
   actorUserId: string;
   actorName?: string;
   actorEmail?: string;
@@ -255,10 +264,13 @@ export interface Ticket {
   isCore: boolean;
   acceptanceFeedback: string;
   actualLaunchedAt?: string;
+  expectedLaunchedAt?: string;
   assignee: string;
   assigneeType?: "member" | "agent" | "squad" | "none";
   assigneeAgentId?: string;
   assigneeMemberId?: string;
+  agentId?: string;
+  agentName?: string;
   reporterId?: string;
   reporterName: string;
   reporterEmail?: string;

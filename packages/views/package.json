@@ -97,7 +97,9 @@
     "./locales/pt-BR": "./locales/pt-BR.ts",
     "./locales/*": "./locales/*",
     "./docs": "./docs/index.ts",
-    "./tickets": "./tickets/index.ts"
+    "./tickets": "./tickets/index.ts",
+    "./tickets/ticket-detail-page": "./tickets/ticket-detail-page.tsx",
+    "./tickets/ticket-task-detail-page": "./tickets/ticket-task-detail-page.tsx"
   },
   "dependencies": {
     "@base-ui/react": "catalog:",

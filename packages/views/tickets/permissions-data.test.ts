@@ -22,11 +22,22 @@ const tickets = [
 ];
 
 describe("role data scope", () => {
-  it("project roles only see tickets in their bound projects", () => {
+  it("project managers see every project and ticket", () => {
     const lina = findMemberByEmail("lina@example.com")!;
+    expect(lina.role).toBe("product");
     expect(lina.projectIds).toEqual(["proj-web"]);
-    const visible = tickets.filter((item) => canMemberViewTicket(lina, item));
-    expect(visible.map((item) => item.title)).toEqual(["ticket-web"]);
+    expect(tickets.every((item) => canMemberViewTicket(lina, item))).toBe(true);
+  });
+
+  it("project-scoped roles only see tickets in their bound projects", () => {
+    const zhou = findMemberByEmail("zhouyuan@example.com")!;
+    expect(zhou.role).toBe("developer");
+    expect(zhou.projectIds).toEqual(["proj-ticket", "proj-ops"]);
+    const visible = tickets.filter((item) => canMemberViewTicket(zhou, item));
+    expect(visible.map((item) => item.title)).toEqual([
+      "ticket-platform-business",
+      "ticket-platform-customer",
+    ]);
   });
 
   it("business members only see tickets they submitted", () => {

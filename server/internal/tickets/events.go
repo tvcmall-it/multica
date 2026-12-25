@@ -131,7 +131,33 @@ func RegisterEventListeners(bus *events.Bus, h *Handler) {
 		ws, id := parseIssueEventPayload(e)
 		h.enqueue(syncEvent{Kind: "deleted", WorkspaceID: ws, IssueID: id})
 	})
+	// Live ticket agent replies stream from the daemon's task transcript. Only
+	// tasks with an active ticket agent run are enqueued; the worker persists
+	// the partial body and broadcasts SSE deltas.
+	bus.Subscribe(protocol.EventTaskMessage, func(e events.Event) {
+		payload, ok := e.Payload.(protocol.TaskMessagePayload)
+		if !ok || payload.TaskID == "" || !h.svc.isAgentStreamTracked(payload.TaskID) {
+			return
+		}
+		h.enqueueAgentStream(payload)
+	})
 	h.startSync()
+}
+
+func (h *Handler) enqueueAgentStream(payload protocol.TaskMessagePayload) {
+	select {
+	case h.agentStreamQueue <- payload:
+	default:
+		slog.Warn("ticket agent stream queue full; dropping task message", "task_id", payload.TaskID)
+	}
+}
+
+func (h *Handler) runAgentStreamWorker() {
+	for payload := range h.agentStreamQueue {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		h.svc.handleAgentTaskMessage(ctx, payload)
+		cancel()
+	}
 }
 
 func (h *Handler) startSync() {
@@ -140,6 +166,7 @@ func (h *Handler) startSync() {
 			for i := 0; i < 2; i++ {
 				go h.runSyncWorker()
 			}
+			go h.runAgentStreamWorker()
 			go h.runSweeper()
 		}()
 	})
@@ -184,6 +211,30 @@ func (s *Service) sweepStaleTasks(ctx context.Context) {
 			slog.Warn("ticket sweeper refresh failed", "task_id", task.ID, "error", err)
 		}
 	}
+}
+
+// publishTaskCreated broadcasts a newly linked/created ticket task so viewers
+// refresh the ticket timeline without waiting for a manual reload.
+func (s *Service) publishTaskCreated(task Task) {
+	if s.hub == nil || task.TicketID == "" {
+		return
+	}
+	payload := map[string]any{
+		"ticket_id":        task.TicketID,
+		"task_id":          task.ID,
+		"issue_id":         task.IssueID,
+		"workspace_id":     task.WorkspaceID,
+		"workspace_slug":   task.WorkspaceSlug,
+		"changed":          []string{"created"},
+		"activity_created": true,
+		"task":             task,
+		"emitted_at":       s.now().UTC().Format(time.RFC3339),
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	s.hub.publish(sseMessage{Event: "ticket_task:updated", TicketID: task.TicketID, Data: raw})
 }
 
 // syncTaskFromIssue refreshes one ticket_task snapshot from the canonical core
@@ -242,7 +293,7 @@ func (s *Service) syncTaskFromIssue(ctx context.Context, workspaceID, issueID st
 	if err != nil {
 		return Task{}, err
 	}
-	if s.hub != nil {
+	if s.hub != nil && (len(changed) > 0 || activityCreated) {
 		payload := map[string]any{
 			"ticket_id": out.TicketID, "task_id": out.ID, "issue_id": out.IssueID,
 			"workspace_id": out.WorkspaceID, "workspace_slug": out.WorkspaceSlug,

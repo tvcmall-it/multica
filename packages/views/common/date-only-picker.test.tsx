@@ -84,4 +84,35 @@ describe("date picker progressive disclosure", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onChange).toHaveBeenCalledWith("2026-12-28");
   });
+  it("disables days before minDate and filters past natural-language dates", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 25, 12, 0));
+    const onChange = vi.fn();
+    renderWithI18n(
+      <DateOnlyPicker
+        value={null}
+        onChange={onChange}
+        icon={<span />}
+        placeholder="Expected launch"
+        emptyLabel="Not set"
+        minDate="2026-12-25"
+        defaultOpen
+      />,
+    );
+    await act(() => vi.dynamicImportSettled());
+    await screen.findByRole("grid");
+    const dayButton = (date: Date) =>
+      document.querySelector(
+        `button[data-day="${date.toLocaleDateString()}"]`,
+      ) as HTMLButtonElement | null;
+    expect(dayButton(new Date(2026, 11, 24))).toBeDisabled();
+    expect(dayButton(new Date(2026, 11, 25))).not.toBeDisabled();
+
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "yesterday" } });
+    expect(screen.queryByText("2026-12-24")).not.toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "tomorrow" } });
+    fireEvent.click(screen.getByText("2026-12-26").closest("button")!);
+    expect(onChange).toHaveBeenCalledWith("2026-12-26");
+  });
 });

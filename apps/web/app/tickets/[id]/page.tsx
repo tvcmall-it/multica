@@ -1,4 +1,4 @@
-import { TicketDetailPage } from "@multica/views/tickets";
+import { TicketDetailPage } from "@multica/views/tickets/ticket-detail-page";
 import { ErrorBoundary } from "@multica/ui/components/common/error-boundary";
 
 export default async function Page({

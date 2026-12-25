@@ -149,5 +149,9 @@ func (s *Service) AddTaskFromNewIssue(ctx context.Context, p Principal, ref stri
 		out = task
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return Task{}, err
+	}
+	s.publishTaskCreated(out)
+	return out, nil
 }

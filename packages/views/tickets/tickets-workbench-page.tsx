@@ -1,17 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Check, ListTodo, Plus, X } from "@multica/ui/icons";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@multica/ui/components/ui/dropdown-menu";
+import { ListTodo, Plus } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { useAuthStore } from "@multica/core/auth";
 import { ticketPaths as paths } from "./routes";
@@ -19,17 +10,12 @@ import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
 import {
   CollectionCreateButton,
-  CollectionFilterButton,
   CollectionPageHeader,
   CollectionPageState,
   CollectionSearch,
   CollectionScopeItems,
 } from "../layout/collection-page";
-import {
-  PriorityIcon,
-  TicketStatusIcon,
-  useTicketLabels,
-} from "./labels";
+import { useTicketLabels } from "./labels";
 import { CreateTicketDialog, type CreateTicketDialogDefaults } from "./components/create-ticket-dialog";
 import { TicketBoardView } from "./components/ticket-board";
 import { TicketDisplayControls } from "./components/ticket-display-controls";
@@ -47,6 +33,18 @@ import {
   type TicketViewMode,
 } from "./components/view-config";
 import { TicketWorkbenchShell } from "./workbench-shell";
+import { invalidateTicketScopeCache, loadTicketScope } from "./api-sync";
+import {
+  TicketFilterChipsBar,
+  TicketFilterMenu,
+  useTicketFilterContext,
+} from "./components/ticket-filter";
+import {
+  countActiveTicketFilters,
+  createEmptyTicketFilterState,
+  matchesTicketFilter,
+  type TicketFilterState,
+} from "./components/ticket-filter-model";
 import {
   appendTicketEvent,
   listProjects,
@@ -54,26 +52,36 @@ import {
   MOCK_CURRENT_USER,
   updateTicket,
 } from "./mock-data";
-import type { Ticket, TicketPriority, TicketSource, TicketStatus } from "./types";
+import type { Ticket, TicketStatus } from "./types";
+import {
+  getCurrentTicketMember,
+  roleHasPermission,
+  ticketRoleIsRestrictedNav,
+} from "./permissions-data";
 
 type TicketScope = "all" | "mine" | "submitted";
 
-const STATUS_FILTERS: TicketStatus[] = [
-  "pending",
-  "accepted",
-  "scheduled",
-  "in_progress",
-  "launched",
-  "deferred",
-];
-
-const PRIORITY_FILTERS: TicketPriority[] = ["p0", "p1", "p2", "p3"];
-const SOURCE_FILTERS: TicketSource[] = ["business", "product", "developer", "customer", "system"];
+function initialTicketFilter(projectParam: string): TicketFilterState {
+  const state = createEmptyTicketFilterState();
+  if (projectParam === "__none__") return { ...state, includeNoProject: true };
+  if (projectParam) return { ...state, projectFilters: [projectParam] };
+  return state;
+}
 
 export function TicketsWorkbenchPage() {
   const { t } = useT("tickets");
   const labels = useTicketLabels();
   const user = useAuthStore((state) => state.user);
+  const currentMember = getCurrentTicketMember({
+    id: user?.id,
+    name: user?.name,
+    email: user?.email,
+  });
+  const restrictedNav = ticketRoleIsRestrictedNav(currentMember?.role);
+  const canSubmitTicket = roleHasPermission(
+    currentMember?.role,
+    "submit_ticket",
+  );
   const { searchParams, push, replace } = useNavigation();
   const scopeParam = searchParams.get("scope");
   const scope: TicketScope =
@@ -81,6 +89,7 @@ export function TicketsWorkbenchPage() {
   const projectParam = searchParams.get("project") ?? "";
 
   const [tickets, setTickets] = useState<Ticket[]>(() => listTickets());
+  const loadedScopeRef = useRef<TicketScope>(scope);
   const [view, setView] = useState<TicketViewMode>("table");
   const [sortBy, setSortBy] = useState<TicketSortBy>("updated");
   const [sortDirection, setSortDirection] = useState<TicketSortDirection>("desc");
@@ -90,22 +99,58 @@ export function TicketsWorkbenchPage() {
   const [hiddenStatuses, setHiddenStatuses] = useState<TicketStatus[]>([]);
   const [cardProperties, setCardProperties] = useState<TicketCardProperties>(DEFAULT_CARD_PROPERTIES);
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<TicketStatus | "all">("all");
-  const [priorityFilter, setPriorityFilter] = useState<TicketPriority | "all">("all");
-  const [sourceFilter, setSourceFilter] = useState<TicketSource | "all">("all");
-  const [projectFilter, setProjectFilter] = useState(projectParam);
+  const [filters, setFilters] = useState<TicketFilterState>(() =>
+    initialTicketFilter(projectParam),
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [createDefaults, setCreateDefaults] = useState<CreateTicketDialogDefaults>({});
+  const filterContext = useTicketFilterContext();
 
   useEffect(() => {
-    setProjectFilter(projectParam);
+    setFilters((current) => {
+      const projectFilters =
+        projectParam && projectParam !== "__none__" ? [projectParam] : [];
+      const includeNoProject = projectParam === "__none__";
+      if (
+        current.includeNoProject === includeNoProject &&
+        current.projectFilters.length === projectFilters.length &&
+        current.projectFilters.every((value, index) => value === projectFilters[index])
+      ) {
+        return current;
+      }
+      return { ...current, projectFilters, includeNoProject };
+    });
   }, [projectParam]);
+
+  useEffect(() => {
+    const handleTicketCreated = () => {
+      invalidateTicketScopeCache(scope);
+      setTickets(listTickets());
+    };
+    window.addEventListener("multica:ticket-created", handleTicketCreated);
+    return () =>
+      window.removeEventListener("multica:ticket-created", handleTicketCreated);
+  }, [scope]);
+
+  useEffect(() => {
+    if (loadedScopeRef.current === scope) return;
+    loadedScopeRef.current = scope;
+    let active = true;
+    void loadTicketScope(scope)
+      .then((items) => {
+        if (active) setTickets(items);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [scope]);
 
   const searchString = searchParams.toString();
 
   useEffect(() => {
     const params = new URLSearchParams(searchString);
-    if (params.get("new") !== "1") return;
+    if (params.get("new") !== "1" || !canSubmitTicket) return;
     setCreateDefaults({});
     setCreateOpen(true);
     params.delete("new");
@@ -113,34 +158,22 @@ export function TicketsWorkbenchPage() {
     replace(query ? `${paths.tickets()}?${query}` : paths.tickets());
     // Only react to the create hint arriving in the URL.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchString]);
+  }, [canSubmitTicket, searchString]);
 
   const projects = listProjects();
   const currentUserName = user?.name || user?.email || MOCK_CURRENT_USER;
 
-  const scopedTickets = useMemo(() => {
-    return tickets.filter((ticket) => {
-      if (projectFilter === "__none__") {
-        if (ticket.projectId) return false;
-      } else if (projectFilter && ticket.projectId !== projectFilter) {
-        return false;
-      }
-      if (scope === "mine" && ticket.assignee !== currentUserName && ticket.assignee !== MOCK_CURRENT_USER) {
-        return false;
-      }
-      if (scope === "submitted" && ticket.reporterName !== currentUserName) {
-        return false;
-      }
-      if (statusFilter !== "all" && ticket.status !== statusFilter) return false;
-      if (priorityFilter !== "all" && ticket.priority !== priorityFilter) return false;
-      if (sourceFilter !== "all" && ticket.source !== sourceFilter) return false;
-      return true;
-    });
-  }, [currentUserName, priorityFilter, projectFilter, scope, sourceFilter, statusFilter, tickets]);
+  const filterMatchedTickets = useMemo(
+    () =>
+      tickets.filter((ticket) =>
+        matchesTicketFilter(ticket, filters, filterContext),
+      ),
+    [filterContext, filters, tickets],
+  );
 
   const visibleTickets = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return scopedTickets.filter((ticket) => {
+    return filterMatchedTickets.filter((ticket) => {
       if (!needle) return true;
       const project = projects.find((item) => item.id === ticket.projectId)?.name ?? "";
       return [ticket.ticketNumber, ticket.title, ticket.reporterName, project]
@@ -148,7 +181,7 @@ export function TicketsWorkbenchPage() {
         .toLowerCase()
         .includes(needle);
     });
-  }, [projects, query, scopedTickets]);
+  }, [filterMatchedTickets, projects, query]);
 
   const sortedTickets = useMemo(
     () => sortTicketList(visibleTickets, sortBy, sortDirection),
@@ -169,18 +202,10 @@ export function TicketsWorkbenchPage() {
     setCardProperties((current) => ({ ...current, [key]: visible }));
   };
 
-  const activeFilterCount =
-    (statusFilter !== "all" ? 1 : 0) +
-    (priorityFilter !== "all" ? 1 : 0) +
-    (sourceFilter !== "all" ? 1 : 0) +
-    (projectFilter ? 1 : 0) +
-    (query.trim() ? 1 : 0);
+  const activeFilterCount = countActiveTicketFilters(filters);
 
   const resetFilters = () => {
-    setStatusFilter("all");
-    setPriorityFilter("all");
-    setSourceFilter("all");
-    setProjectFilter("");
+    setFilters(createEmptyTicketFilterState());
     setQuery("");
   };
 
@@ -192,6 +217,7 @@ export function TicketsWorkbenchPage() {
         : t(($) => $.nav.all_tickets);
 
   const openCreate = (defaults?: CreateTicketDialogDefaults) => {
+    if (!canSubmitTicket) return;
     setCreateDefaults({ ...defaults });
     setCreateOpen(true);
   };
@@ -226,122 +252,28 @@ export function TicketsWorkbenchPage() {
           icon={ListTodo}
           title={scopeLabel}
           menu={
-            <CollectionScopeItems
-              value={scope}
-              options={[
-                { value: "all", label: t(($) => $.nav.all_tickets), count: tickets.length },
-                { value: "mine", label: t(($) => $.nav.mine) },
-                { value: "submitted", label: t(($) => $.nav.submitted) },
-              ]}
-              onChange={(value) => {
-                const next = value === "all" ? paths.tickets() : `${paths.tickets()}?scope=${value}`;
-                push(next);
-              }}
-            />
+            restrictedNav ? undefined : (
+              <CollectionScopeItems
+                value={scope}
+                options={[
+                  { value: "all", label: t(($) => $.nav.all_tickets), count: tickets.length },
+                  { value: "mine", label: t(($) => $.nav.mine) },
+                  { value: "submitted", label: t(($) => $.nav.submitted) },
+                ]}
+                onChange={(value) => {
+                  const next = value === "all" ? paths.tickets() : `${paths.tickets()}?scope=${value}`;
+                  push(next);
+                }}
+              />
+            )
           }
           tools={
             <>
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <CollectionFilterButton count={activeFilterCount - (query.trim() ? 1 : 0)} />
-                  }
-                />
-                <DropdownMenuContent align="start" className="w-56">
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>{t(($) => $.common.project)}</DropdownMenuLabel>
-                    <FilterItem
-                      active={projectFilter === ""}
-                      onClick={() => setProjectFilter("")}
-                    >
-                      {t(($) => $.common.all)}
-                    </FilterItem>
-                    <FilterItem
-                      active={projectFilter === "__none__"}
-                      onClick={() => setProjectFilter("__none__")}
-                    >
-                      {t(($) => $.common.no_project)}
-                    </FilterItem>
-                    {projects.map((project) => (
-                      <FilterItem
-                        key={project.id}
-                        active={projectFilter === project.id}
-                        onClick={() => setProjectFilter(project.id)}
-                      >
-                        {project.name}
-                      </FilterItem>
-                    ))}
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>{t(($) => $.common.status)}</DropdownMenuLabel>
-                    <FilterItem
-                      active={statusFilter === "all"}
-                      onClick={() => setStatusFilter("all")}
-                    >
-                      {t(($) => $.common.all)}
-                    </FilterItem>
-                    {STATUS_FILTERS.map((status) => (
-                      <FilterItem
-                        key={status}
-                        active={statusFilter === status}
-                        onClick={() => setStatusFilter(status)}
-                      >
-                        <TicketStatusIcon status={status} className="size-3.5" />
-                        {labels.status[status]}
-                      </FilterItem>
-                    ))}
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>{t(($) => $.common.priority)}</DropdownMenuLabel>
-                    <FilterItem
-                      active={priorityFilter === "all"}
-                      onClick={() => setPriorityFilter("all")}
-                    >
-                      {t(($) => $.common.all)}
-                    </FilterItem>
-                    {PRIORITY_FILTERS.map((priority) => (
-                      <FilterItem
-                        key={priority}
-                        active={priorityFilter === priority}
-                        onClick={() => setPriorityFilter(priority)}
-                      >
-                        <PriorityIcon priority={priority} />
-                        {labels.priority[priority]}
-                      </FilterItem>
-                    ))}
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>{t(($) => $.common.source)}</DropdownMenuLabel>
-                    <FilterItem
-                      active={sourceFilter === "all"}
-                      onClick={() => setSourceFilter("all")}
-                    >
-                      {t(($) => $.common.all)}
-                    </FilterItem>
-                    {SOURCE_FILTERS.map((source) => (
-                      <FilterItem
-                        key={source}
-                        active={sourceFilter === source}
-                        onClick={() => setSourceFilter(source)}
-                      >
-                        {labels.source[source]}
-                      </FilterItem>
-                    ))}
-                  </DropdownMenuGroup>
-                  {activeFilterCount > 0 && (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem onClick={resetFilters}>
-                        <X />
-                        {t(($) => $.common.reset)}
-                      </DropdownMenuItem>
-                    </>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <TicketFilterMenu
+                filters={filters}
+                onChange={setFilters}
+                tickets={tickets}
+              />
               <CollectionSearch
                 value={query}
                 onChange={setQuery}
@@ -369,13 +301,17 @@ export function TicketsWorkbenchPage() {
                 cardProperties={cardProperties}
                 onToggleCardProperty={toggleCardProperty}
               />
-              <CollectionCreateButton
-                label={t(($) => $.workbench.new_ticket)}
-                onClick={() => openCreate()}
-              />
+              {canSubmitTicket && (
+                <CollectionCreateButton
+                  label={t(($) => $.workbench.new_ticket)}
+                  onClick={() => openCreate()}
+                />
+              )}
             </>
           }
         />
+
+        <TicketFilterChipsBar filters={filters} onChange={setFilters} tickets={tickets} />
 
         {visibleTickets.length === 0 ? (
           <CollectionPageState
@@ -395,18 +331,18 @@ export function TicketsWorkbenchPage() {
                 <Button size="sm" variant="outline" onClick={resetFilters}>
                   {t(($) => $.common.reset)}
                 </Button>
-              ) : (
+              ) : canSubmitTicket ? (
                 <Button size="sm" onClick={() => openCreate()}>
                   <Plus />
                   {t(($) => $.workbench.new_ticket)}
                 </Button>
-              )
+              ) : undefined
             }
           />
         ) : view === "board" ? (
           <TicketBoardView
             tickets={sortedTickets}
-            onCreate={() => openCreate()}
+            onCreate={canSubmitTicket ? () => openCreate() : undefined}
             onMoveTicket={handleMoveTicket}
             hiddenStatuses={hiddenStatuses}
             showLinkedIssues={showLinkedIssues}
@@ -439,7 +375,7 @@ export function TicketsWorkbenchPage() {
       </div>
 
       <CreateTicketDialog
-        open={createOpen}
+        open={createOpen && canSubmitTicket}
         onOpenChange={setCreateOpen}
         defaults={createDefaults}
         onCreated={(ticket) => {
@@ -448,22 +384,5 @@ export function TicketsWorkbenchPage() {
         }}
       />
     </TicketWorkbenchShell>
-  );
-}
-
-function FilterItem({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <DropdownMenuItem onClick={onClick} className="justify-between">
-      <span className="flex items-center gap-2">{children}</span>
-      {active && <Check />}
-    </DropdownMenuItem>
   );
 }

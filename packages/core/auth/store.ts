@@ -25,6 +25,11 @@ export type AuthStatus =
   | "unauthenticated"
   | "recovering";
 
+export type DingTalkLoginUser = User & {
+  isNewUser?: boolean;
+  ticketRole?: string;
+};
+
 export interface AuthState {
   user: User | null;
   isLoading: boolean;
@@ -49,7 +54,7 @@ export interface AuthState {
   sendCode: (email: string) => Promise<void>;
   verifyCode: (email: string, code: string) => Promise<User>;
   loginWithGoogle: (code: string, redirectUri: string) => Promise<User>;
-  loginWithDingTalk: (code: string, redirectUri: string) => Promise<User>;
+  loginWithDingTalk: (code: string, redirectUri: string) => Promise<DingTalkLoginUser>;
   loginWithToken: (token: string) => Promise<User>;
   logout: () => void;
   sessionExpired: (reason?: SessionEndReason) => void;
@@ -107,7 +112,8 @@ export function createAuthStore(options: AuthStoreOptions) {
     },
 
     loginWithDingTalk: async (code: string, redirectUri: string) => {
-      const { token, user } = await api.dingtalkLogin(code, redirectUri);
+      const { token, user, is_new_user, ticket_role } =
+        await api.dingtalkLogin(code, redirectUri);
       if (!cookieAuth) {
         storage.setItem("multica_token", token);
         api.setToken(token);
@@ -115,7 +121,7 @@ export function createAuthStore(options: AuthStoreOptions) {
       onLogin?.();
       identifyAnalytics(user.id, { email: user.email, name: user.name });
       set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
-      return user;
+      return { ...user, isNewUser: is_new_user, ticketRole: ticket_role };
     },
 
     loginWithToken: async (token: string) => {

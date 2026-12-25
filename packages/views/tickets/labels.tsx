@@ -111,6 +111,7 @@ function XGlyph() {
 
 const STATUS_COLOR: Record<TicketStatus, string> = {
   pending: "text-info",
+  needs_info: "text-warning",
   accepted: "text-brand",
   scheduled: "text-chart-1",
   in_progress: "text-info",
@@ -129,6 +130,19 @@ export function TicketStatusIcon({
   switch (status) {
     case "pending":
       glyph = <ProgressCircle progress={0} />;
+      break;
+    case "needs_info":
+      glyph = (
+        <ProgressCircle progress={0}>
+          <path
+            d={`M${CX} ${CY - FILL_R + 0.75}V${CY + 0.75}`}
+            stroke="currentColor"
+            strokeWidth={1.5}
+            strokeLinecap="round"
+          />
+          <circle cx={CX} cy={CY + FILL_R - 0.4} r={0.85} fill="currentColor" />
+        </ProgressCircle>
+      );
       break;
     case "accepted":
       glyph = <ProgressCircle progress={0.25} />;
@@ -371,6 +385,7 @@ export function useTicketLabels() {
     () => ({
       status: {
         pending: t(($) => $.status.pending),
+        needs_info: t(($) => $.status.needs_info),
         accepted: t(($) => $.status.accepted),
         scheduled: t(($) => $.status.scheduled),
         in_progress: t(($) => $.status.in_progress),
@@ -379,6 +394,7 @@ export function useTicketLabels() {
       } satisfies Record<TicketStatus, string>,
       statusDesc: {
         pending: t(($) => $.status_desc.pending),
+        needs_info: t(($) => $.status_desc.needs_info),
         accepted: t(($) => $.status_desc.accepted),
         scheduled: t(($) => $.status_desc.scheduled),
         in_progress: t(($) => $.status_desc.in_progress),

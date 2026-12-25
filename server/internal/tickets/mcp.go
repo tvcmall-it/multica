@@ -78,7 +78,7 @@ func ticketMCPTools() []ticketMCPTool {
 			description: "List tickets visible to the current ticket member, with optional filters.",
 			inputSchema: obj(map[string]any{
 				"query":      str("Search ticket title or ticket number."),
-				"status":     str("Filter by status: pending, accepted, scheduled, in_progress, launched, deferred."),
+				"status":     str("Filter by status: pending, needs_info, accepted, scheduled, in_progress, launched, deferred."),
 				"priority":   str("Filter by priority: p0, p1, p2, p3."),
 				"source":     str("Filter by source: business, product, developer, customer, system."),
 				"project_id": str("Filter by linked Multica project UUID."),
@@ -122,6 +122,21 @@ func ticketMCPTools() []ticketMCPTool {
 			inputSchema: obj(map[string]any{}),
 		},
 		{
+			name: "ticket_update",
+			description: "Update a ticket's status and/or acceptance note (受理反馈/备注). " +
+				"Provide `status` to transition through the ticket workflow (inspect ticket_get available_transitions first), " +
+				"`note` to save an acceptance feedback remark (required when moving to deferred, and can be set without a status change), " +
+				"and `actual_launched_at` (YYYY-MM-DD) when moving to launched. ",
+			write: true,
+			inputSchema: obj(map[string]any{
+				"ticket":             str("Ticket number or UUID."),
+				"status":             str("Target status: needs_info, accepted, scheduled, in_progress, launched, or deferred."),
+				"note":               str("Acceptance note / feedback remark (受理反馈/备注, Markdown supported; prefer lists/headings for multi-point feedback). Required when status is deferred; recommended when status is needs_info; may be set alone."),
+				"actual_launched_at": str("Actual launch date in YYYY-MM-DD; required when status is launched."),
+				"reason":             str("Optional reason recorded on the status-change activity; for needs_info/deferred it is also saved as acceptance feedback when note is omitted."),
+			}, "ticket"),
+		},
+		{
 			name:        "ticket_add_comment",
 			description: "Add a formal comment to a ticket as the token owner's ticket identity.",
 			write:       true,
@@ -132,7 +147,7 @@ func ticketMCPTools() []ticketMCPTool {
 		},
 		{
 			name:        "ticket_add_discussion_message",
-			description: "Post a message into the ticket's shared discussion thread as the token owner's ticket identity.",
+			description: "Post a message into the ticket's shared discussion thread as the token owner's ticket identity. Do not use this to reply to a discussion message delivered to you — return that answer as your final reply; the platform syncs final replies into the discussion automatically.",
 			write:       true,
 			inputSchema: obj(map[string]any{
 				"ticket": str("Ticket number or UUID."),
@@ -259,7 +274,7 @@ func (m *ticketMCPServer) dispatch(
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "multica-tickets", "version": "1.0.0"},
 			"instructions": "These tools operate on the Multica ticket system (separate from Multica workspace issues). " +
-				"Use ticket_get/ticket_list to read tickets, ticket_get_discussion for discussion threads, and ticket_create_task to turn agreed work into a linked Multica issue. " +
+				"Use ticket_get/ticket_list to read tickets, ticket_get_discussion for discussion threads, ticket_update to change status or acceptance notes, and ticket_create_task to turn agreed work into a linked Multica issue. " +
 				"All calls run with the token owner's ticket membership and permissions.",
 		}
 	case "ping":
@@ -417,6 +432,37 @@ func (m *ticketMCPServer) callTool(ctx context.Context, p Principal, name string
 			return nil, err
 		}
 		return map[string]any{"items": projects}, nil
+	case "ticket_update":
+		ref := strArg("ticket")
+		status := strArg("status")
+		note := strArg("note")
+		if note == "" {
+			note = strArg("acceptance_feedback")
+		}
+		if note == "" {
+			note = strArg("remark")
+		}
+		if status == "" && note == "" {
+			return nil, badRequest("nothing_to_update", "provide status and/or note to update")
+		}
+		if status != "" {
+			ticket, err := m.svc.TransitionTicket(ctx, p, ref, TransitionInput{
+				To:                 status,
+				AcceptanceFeedback: note,
+				ActualLaunchedAt:   strArg("actual_launched_at"),
+				Reason:             strArg("reason"),
+			})
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"ticket": ticket}, nil
+		}
+		feedback := note
+		ticket, err := m.svc.UpdateTicket(ctx, p, ref, UpdateTicketInput{AcceptanceFeedback: &feedback})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ticket": ticket}, nil
 	case "ticket_add_comment":
 		msg, err := m.svc.CreateMessage(ctx, p, strArg("ticket"), MessageInput{Body: strArg("body")})
 		if err != nil {

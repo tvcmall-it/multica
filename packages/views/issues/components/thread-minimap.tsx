@@ -211,6 +211,12 @@ export interface ThreadMinimapThread {
   };
 }
 
+export interface ThreadMinimapActorApi {
+  getActorName: (type: string, id: string) => string;
+  getActorInitials: (type: string, id: string, nameOverride?: string) => string;
+  getActorAvatarUrl: (type: string, id: string) => string | null;
+}
+
 interface ThreadMinimapProps {
   /** The issue title + description section; always the first destination. */
   description: { targetId: string; title: string; onJump: () => void };
@@ -229,6 +235,10 @@ interface ThreadMinimapProps {
   tailPending?: boolean;
   /** Positioning within the page (e.g. `absolute right-3 top-12 bottom-0`) — owned by the caller, like FindBar. */
   className?: string;
+  /** Explicit actor display helpers for callers outside a workspace route. */
+  actors?: ThreadMinimapActorApi;
+  /** Override the sub-issues row label (e.g. ticket tasks). */
+  subIssuesLabel?: string;
 }
 
 /** An issue section ahead of the discussion: the description or the sub-issues overview. */
@@ -606,11 +616,19 @@ interface ThreadOutlineData {
   description: ThreadMinimapProps["description"];
   subIssues?: ThreadMinimapProps["subIssues"];
   threads: ThreadMinimapThread[];
+  actors: ThreadMinimapActorApi;
+  subIssuesLabel?: string;
 }
 
-function useThreadOutlineModel({ description, subIssues, threads }: ThreadOutlineData) {
+function useThreadOutlineModel({
+  description,
+  subIssues,
+  threads,
+  actors,
+  subIssuesLabel,
+}: ThreadOutlineData) {
   const { t } = useT("issues");
-  const { getActorName, getActorInitials, getActorAvatarUrl } = useActorName();
+  const { getActorName, getActorInitials, getActorAvatarUrl } = actors;
   const [expandedResolvedIds, setExpandedResolvedIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -661,7 +679,9 @@ function useThreadOutlineModel({ description, subIssues, threads }: ThreadOutlin
   const itemTitle = useCallback(
     (item: MinimapItem, index: number) => {
       if (item.kind === "description") return description.title.slice(0, PREVIEW_TITLE_MAX);
-      if (item.kind === "subIssues") return t(($) => $.detail.sub_issues_label);
+      if (item.kind === "subIssues") {
+        return subIssuesLabel ?? t(($) => $.detail.sub_issues_label);
+      }
       if (item.kind === "handoff-fold") {
         return t(($) => $.comment.handoff_fold.minimap_folded, { count: item.count });
       }
@@ -669,7 +689,7 @@ function useThreadOutlineModel({ description, subIssues, threads }: ThreadOutlin
         ? t(($) => $.comment.deleted_placeholder)
         : previews[index]!.title || actorName(item.entry);
     },
-    [actorName, description.title, previews, t],
+    [actorName, description.title, previews, subIssuesLabel, t],
   );
   // Accessible name shared by a tick and its outline row: the description row
   // shows the issue title but is announced as the description, resolution is
@@ -965,6 +985,7 @@ export function ThreadOutlineButton({
   "description" | "subIssues" | "threads" | "scrollContainerEl" | "onJump" | "onExpandHandoffs" | "onJumpToBottom" | "tailPending"
 >) {
   const [open, setOpen] = useState(false);
+  const actors = useActorName();
   const {
     t,
     items,
@@ -974,7 +995,7 @@ export function ThreadOutlineButton({
     itemTitle,
     itemLabel,
     avatarFor,
-  } = useThreadOutlineModel({ description, subIssues, threads });
+  } = useThreadOutlineModel({ description, subIssues, threads, actors });
   const { atTop, atBottom } = useMinimapScrollState(EMPTY_ANCHOR_IDS, scrollContainerEl, tailPending);
 
   const descriptionJump = description.onJump;
@@ -1096,7 +1117,7 @@ export function ThreadOutlineButton({
   );
 }
 
-export function ThreadMinimap({
+function ThreadMinimapView({
   description,
   subIssues,
   threads,
@@ -1106,7 +1127,9 @@ export function ThreadMinimap({
   onJumpToBottom,
   tailPending = false,
   className,
-}: ThreadMinimapProps) {
+  actors,
+  subIssuesLabel,
+}: ThreadMinimapProps & { actors: ThreadMinimapActorApi }) {
   const {
     t,
     items,
@@ -1117,7 +1140,7 @@ export function ThreadMinimap({
     itemTitle,
     itemLabel,
     avatarFor,
-  } = useThreadOutlineModel({ description, subIssues, threads });
+  } = useThreadOutlineModel({ description, subIssues, threads, actors, subIssuesLabel });
   // Item indexes that get a rail tick: every destination while they fit;
   // beyond MAX_RAIL_TICKS the reply ticks drop and sections + threads remain.
   const railIndexes = useMemo(() => {
@@ -1504,5 +1527,18 @@ export function ThreadMinimap({
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+function ThreadMinimapWithWorkspaceActors(props: ThreadMinimapProps) {
+  const actors = useActorName();
+  return <ThreadMinimapView {...props} actors={actors} />;
+}
+
+export function ThreadMinimap(props: ThreadMinimapProps) {
+  return props.actors ? (
+    <ThreadMinimapView {...props} actors={props.actors} />
+  ) : (
+    <ThreadMinimapWithWorkspaceActors {...props} />
   );
 }

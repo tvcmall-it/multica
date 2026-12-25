@@ -44,6 +44,10 @@ type Config struct {
 	ClientID     string
 	ClientSecret string
 	RedirectURI  string
+	// RedirectURIs contains every allowed callback URL parsed from the
+	// comma-separated DINGTALK_LOGIN_REDIRECT_URI setting. RedirectURI is
+	// kept as the first entry for backwards compatibility.
+	RedirectURIs []string
 	// CorpID is required: the login endpoint only admits users from this
 	// DingTalk organization.
 	CorpID   string
@@ -51,12 +55,34 @@ type Config struct {
 	OAPIBase string
 }
 
+// ParseRedirectURIs splits a comma-separated callback URL list, trimming
+// whitespace and dropping blanks/duplicates while preserving order.
+func ParseRedirectURIs(raw string) []string {
+	seen := make(map[string]bool)
+	var uris []string
+	for _, part := range strings.Split(raw, ",") {
+		uri := strings.TrimSpace(part)
+		if uri == "" || seen[uri] {
+			continue
+		}
+		seen[uri] = true
+		uris = append(uris, uri)
+	}
+	return uris
+}
+
 // ConfigFromEnv reads the DingTalk login configuration from the environment.
 func ConfigFromEnv() Config {
+	redirectURIs := ParseRedirectURIs(os.Getenv(EnvRedirectURI))
+	redirectURI := ""
+	if len(redirectURIs) > 0 {
+		redirectURI = redirectURIs[0]
+	}
 	return Config{
 		ClientID:     strings.TrimSpace(os.Getenv(EnvClientID)),
 		ClientSecret: strings.TrimSpace(os.Getenv(EnvClientSecret)),
-		RedirectURI:  strings.TrimSpace(os.Getenv(EnvRedirectURI)),
+		RedirectURI:  redirectURI,
+		RedirectURIs: redirectURIs,
 		CorpID:       strings.TrimSpace(os.Getenv(EnvCorpID)),
 		APIBase:      strings.TrimSpace(os.Getenv(EnvAPIBase)),
 		OAPIBase:     strings.TrimSpace(os.Getenv(EnvOAPIBase)),

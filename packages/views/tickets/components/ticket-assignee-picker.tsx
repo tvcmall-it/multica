@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { ChevronDown, CircleUser } from "@multica/ui/icons";
+import { CircleUser } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { getTicketAgentSettings } from "../mock-data";
@@ -52,10 +52,30 @@ export function assigneeValueFromTicket(
   return { type: "member", id: ticket.assigneeMemberId, name };
 }
 
+export function agentValueFromTicket(
+  ticket: Pick<
+    Ticket,
+    "agentId" | "agentName" | "assigneeType" | "assigneeAgentId" | "assignee"
+  >,
+): TicketAssigneeValue {
+  const agentId =
+    ticket.agentId ||
+    (ticket.assigneeType === "agent" ? ticket.assigneeAgentId : undefined);
+  if (!agentId) return { type: "none", name: "" };
+  const name =
+    ticket.agentName ||
+    (ticket.assigneeType === "agent" ? ticket.assignee : "") ||
+    getTicketAgentSettings().agents.find((agent) => agent.id === agentId)?.name ||
+    "";
+  return { type: "agent", id: agentId, name };
+}
+
 export function TicketAssigneePicker({
   value,
   onChange,
   allowUnassigned = false,
+  includeMembers = true,
+  includeAgents = true,
   disabled = false,
   label,
   placeholder,
@@ -66,6 +86,8 @@ export function TicketAssigneePicker({
   value: TicketAssigneeValue;
   onChange: (value: TicketAssigneeValue) => void;
   allowUnassigned?: boolean;
+  includeMembers?: boolean;
+  includeAgents?: boolean;
   disabled?: boolean;
   label?: string;
   placeholder?: string;
@@ -81,7 +103,7 @@ export function TicketAssigneePicker({
   const selectedAgent =
     value.type === "agent"
       ? agents.find((agent) => agent.id === value.id) ??
-        (value.id ? { id: value.id, name: value.name } : undefined)
+        (value.id ? { id: value.id, name: value.name, avatarUrl: undefined } : undefined)
       : undefined;
   const selectedMember =
     value.type === "member"
@@ -114,13 +136,20 @@ export function TicketAssigneePicker({
       ],
     });
   }
-  if (agents.length > 0) {
+  if (includeAgents && agents.length > 0) {
     groups.push({
       label: t(($) => $.discussion.agent_badge),
       options: agents.map((agent) => ({
         value: `agent:${agent.id}`,
         label: agent.name,
-        icon: <InitialAvatar name={agent.name} size="sm" kind="agent" />,
+        icon: (
+          <InitialAvatar
+            name={agent.name}
+            avatarUrl={agent.avatarUrl}
+            size="sm"
+            kind="agent"
+          />
+        ),
       })),
     });
   }
@@ -145,7 +174,7 @@ export function TicketAssigneePicker({
     seenMembers.add(option.label);
     return true;
   });
-  if (uniqueMemberOptions.length > 0) {
+  if (includeMembers && uniqueMemberOptions.length > 0) {
     groups.push({
       label: t(($) => $.detail.members_label),
       options: uniqueMemberOptions.map(({ member, ...option }) => ({
@@ -196,6 +225,7 @@ export function TicketAssigneePicker({
   ) : selectedAgent ? (
     <InitialAvatar
       name={selectedAgent.name}
+      avatarUrl={selectedAgent.avatarUrl}
       size={triggerVariant === "inline" ? "xs" : "sm"}
       kind="agent"
     />
@@ -213,15 +243,12 @@ export function TicketAssigneePicker({
         type="button"
         disabled={disabled}
         className={cn(
-          "-mx-1 inline-flex h-6 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-body text-foreground transition-colors outline-none hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring data-popup-open:bg-accent disabled:cursor-default disabled:hover:bg-transparent",
+          "-mx-1 inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-xs px-1 text-label text-foreground transition-colors outline-none hover:bg-accent/30 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring data-popup-open:bg-accent disabled:cursor-default disabled:hover:bg-transparent",
           className,
         )}
       >
         {avatar}
         <span className="truncate">{displayName}</span>
-        {!disabled && (
-          <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
-        )}
       </button>
     ) : (
       <PillButton

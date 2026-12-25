@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -32,9 +33,10 @@ type DingTalkLoginRequest struct {
 }
 
 type DingTalkLoginConfigResponse struct {
-	Enabled     bool   `json:"enabled"`
-	ClientID    string `json:"client_id,omitempty"`
-	RedirectURI string `json:"redirect_uri,omitempty"`
+	Enabled      bool     `json:"enabled"`
+	ClientID     string   `json:"client_id,omitempty"`
+	RedirectURI  string   `json:"redirect_uri,omitempty"`
+	RedirectURIs []string `json:"redirect_uris,omitempty"`
 }
 
 // GetDingTalkLoginConfig exposes only the public parts of the DingTalk login
@@ -45,9 +47,38 @@ func (h *Handler) GetDingTalkLoginConfig(w http.ResponseWriter, r *http.Request)
 	resp := DingTalkLoginConfigResponse{Enabled: cfg.Enabled()}
 	if resp.Enabled {
 		resp.ClientID = cfg.ClientID
-		resp.RedirectURI = cfg.RedirectURI
+		resp.RedirectURIs = cfg.RedirectURIs
+		resp.RedirectURI = pickDingTalkRedirectURI(r, cfg.RedirectURIs, cfg.RedirectURI)
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// pickDingTalkRedirectURI prefers the configured callback whose origin
+// matches the browser that requested the config, so old web bundles that
+// only read redirect_uri behave correctly on both localhost and LAN origins.
+func pickDingTalkRedirectURI(r *http.Request, redirectURIs []string, fallback string) string {
+	if len(redirectURIs) == 0 {
+		return fallback
+	}
+	requestOrigin := ""
+	for _, raw := range []string{r.Header.Get("Origin"), r.Header.Get("Referer")} {
+		if raw == "" {
+			continue
+		}
+		if u, err := url.Parse(raw); err == nil && u.Scheme != "" && u.Host != "" {
+			requestOrigin = u.Scheme + "://" + u.Host
+			break
+		}
+	}
+	if requestOrigin != "" {
+		for _, candidate := range redirectURIs {
+			if u, err := url.Parse(candidate); err == nil && u.Scheme != "" &&
+				u.Scheme+"://"+u.Host == requestOrigin {
+				return candidate
+			}
+		}
+	}
+	return fallback
 }
 
 // DingTalkLogin exchanges a DingTalk OAuth2 authorization code for a Multica
@@ -137,6 +168,7 @@ func (h *Handler) DingTalkLogin(w http.ResponseWriter, r *http.Request) {
 		evt.Properties["auth_method"] = "dingtalk"
 		obsmetrics.RecordEvent(h.Analytics, h.Metrics, evt)
 	}
+	ticketRole := h.ensureDingTalkTicketMember(r.Context(), uuidToString(user.ID), email)
 
 	// Match the Google profile backfill behavior: fill a default name or a
 	// missing avatar, but never overwrite a user's customized profile.
@@ -183,9 +215,36 @@ func (h *Handler) DingTalkLogin(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("user logged in via dingtalk", append(logger.RequestAttrs(r), "user_id", uuidToString(user.ID), "email", user.Email)...)
 	writeJSON(w, http.StatusOK, LoginResponse{
-		Token: tokenString,
-		User:  h.userToResponse(user),
+		Token:      tokenString,
+		User:       h.userToResponse(user),
+		IsNewUser:  isNew,
+		TicketRole: ticketRole,
 	})
+}
+
+// ensureDingTalkTicketMember gives a DingTalk sign-in account a default
+// business ticket membership: ordinary employees can submit tickets and only
+// see their own submissions. Ticket membership is a separate table from
+// Multica workspace membership, so without this row a newly created DingTalk
+// user cannot enter the ticket module. Existing members (including owners and
+// admins) are left untouched by ON CONFLICT DO NOTHING, and login never fails
+// when the ticket schema has not been migrated yet.
+func (h *Handler) ensureDingTalkTicketMember(ctx context.Context, userID, email string) string {
+	if h.DB == nil || strings.TrimSpace(userID) == "" {
+		return ""
+	}
+	if _, err := h.DB.Exec(ctx, `INSERT INTO tk.ticket_member (user_id, role, status)
+		VALUES ($1::uuid, 'business', 'active')
+		ON CONFLICT (user_id) DO NOTHING`, userID); err != nil {
+		slog.Warn("dingtalk login: ensure ticket member failed", "email", email, "error", err)
+		return ""
+	}
+	var role string
+	if err := h.DB.QueryRow(ctx, `SELECT role FROM tk.ticket_member WHERE user_id = $1::uuid`, userID).Scan(&role); err != nil {
+		slog.Warn("dingtalk login: read ticket member role failed", "email", email, "error", err)
+		return ""
+	}
+	return role
 }
 
 // dingTalkDirectoryEmail resolves the enterprise email address from the

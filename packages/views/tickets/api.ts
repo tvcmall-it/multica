@@ -141,12 +141,14 @@ export interface AgentSettingAgentDTO {
   id: string;
   name: string;
   description?: string;
+  avatar_url?: string;
 }
 
 export interface AgentSettingsDTO {
   workspace_id: string;
   workspace_name?: string;
   allowlist: string[];
+  default_agent_id?: string;
   actor_user_id: string;
   actor_name?: string;
   actor_email?: string;
@@ -177,10 +179,13 @@ export interface TicketDTO {
   is_core: boolean;
   acceptance_feedback: string;
   actual_launched_at?: string;
+  expected_launched_at?: string;
   assignee_type: string;
   assignee_member_id?: string;
   assignee_agent_id?: string;
   assignee_name: string;
+  agent_id?: string;
+  agent_name?: string;
   reporter_member_id?: string;
   reporter_name: string;
   reporter_email?: string;
@@ -211,10 +216,14 @@ export interface TicketMessageDTO {
   parent_id?: string;
   author_type: string;
   author_member_id?: string;
+  author_agent_id?: string;
   author_name: string;
+  author_avatar_url?: string;
   body: string;
   pinned: boolean;
   resolved: boolean;
+  status?: string;
+  error?: string;
   reactions?: TicketMessageReactionDTO[];
   created_at: string;
   updated_at: string;
@@ -310,7 +319,9 @@ export interface CreateTicketPayload {
   assignee_type?: string;
   assignee_member_id?: string;
   assignee_agent_id?: string;
+  agent_id?: string;
   due_date?: string;
+  expected_launched_at?: string;
   estimated_points?: number;
   related_ticket_id?: string;
 }
@@ -329,8 +340,36 @@ function listItems<T>(path: string, query: Record<string, string | number | unde
   return request<{ items: T[] }>(withQuery(path, query)).then((r) => r.items ?? []);
 }
 
+export interface TicketSummaryDTO {
+  total: number;
+  no_project: number;
+  projects?: Record<string, number>;
+}
+
+export interface TicketAttachmentUploadDTO {
+  id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  url: string;
+  download_url?: string;
+  markdown_url?: string;
+  created_at?: string;
+}
+
 export const ticketApi = {
   me: () => request<TicketMeDTO>("/me"),
+
+  getTicketSummary: () => request<TicketSummaryDTO>("/tickets/summary"),
+
+  uploadAttachment: (file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    return request<TicketAttachmentUploadDTO>("/attachments", {
+      method: "POST",
+      body: formData,
+    });
+  },
 
   listDepartments: () => listItems<DepartmentDTO>("/departments"),
   createDepartment: (body: Partial<DepartmentDTO>) => jsonRequest<DepartmentDTO>("POST", "/departments", body),
@@ -375,6 +414,7 @@ export const ticketApi = {
   updateAgentSettings: (body: {
     workspace_id: string;
     allowlist: string[];
+    default_agent_id?: string;
     actor_user_id: string;
   }) => jsonRequest<AgentSettingsDTO>("PUT", "/settings/agent", body),
   getAgentSettingOptions: (workspaceId: string) =>
@@ -433,7 +473,10 @@ export const ticketApi = {
 export type TicketStreamEvent =
   | { event: "ticket_task:updated"; data: { ticket_id: string; task_id: string; issue_id: string; changed: string[]; activity_created: boolean; task: TicketTaskDTO } }
   | { event: "ticket_task:issue_deleted"; data: { ticket_id: string; task_id: string; issue_id: string; workspace_id: string } }
-  | { event: "ticket_discussion:updated"; data: { ticket_id: string; emitted_at?: string } };
+  | { event: "ticket_discussion:updated"; data: { ticket_id: string; message_id?: string; emitted_at?: string } }
+  | { event: "ticket_discussion:delta"; data: { ticket_id: string; message_id: string; body: string; emitted_at?: string } }
+  | { event: "ticket_message:updated"; data: { ticket_id: string; message_id?: string; emitted_at?: string } }
+  | { event: "ticket_message:delta"; data: { ticket_id: string; message_id: string; body: string; emitted_at?: string } };
 
 /** Subscribe to the ticket SSE stream. Cookie session auth is used by EventSource. */
 export function subscribeTicketEvents(
@@ -444,7 +487,11 @@ export function subscribeTicketEvents(
   },
 ): () => void {
   if (typeof window === "undefined" || typeof EventSource === "undefined") return () => {};
-  const source = new EventSource("/api/tickets/v1/events", { withCredentials: true });
+  // Match the API client's base URL. In dev the web app talks to the backend
+  // origin directly; routing a long-lived SSE stream through the Next dev
+  // proxy buffers events and leaves viewers stuck until a manual refresh.
+  const baseUrl = api.getBaseUrl().replace(/\/+$/, "");
+  const source = new EventSource(`${baseUrl}/api/tickets/v1/events`, { withCredentials: true });
   const onUpdated = (e: MessageEvent) => {
     try {
       handlers.onEvent?.({ event: "ticket_task:updated", data: JSON.parse(e.data) });
@@ -466,10 +513,34 @@ export function subscribeTicketEvents(
       // Ignore malformed frames.
     }
   };
+  const onDiscussionDelta = (e: MessageEvent) => {
+    try {
+      handlers.onEvent?.({ event: "ticket_discussion:delta", data: JSON.parse(e.data) });
+    } catch {
+      // Ignore malformed frames.
+    }
+  };
+  const onMessageUpdated = (e: MessageEvent) => {
+    try {
+      handlers.onEvent?.({ event: "ticket_message:updated", data: JSON.parse(e.data) });
+    } catch {
+      // Ignore malformed frames.
+    }
+  };
+  const onMessageDelta = (e: MessageEvent) => {
+    try {
+      handlers.onEvent?.({ event: "ticket_message:delta", data: JSON.parse(e.data) });
+    } catch {
+      // Ignore malformed frames.
+    }
+  };
   source.addEventListener("connected", () => handlers.onConnected?.());
   source.addEventListener("ticket_task:updated", onUpdated as EventListener);
   source.addEventListener("ticket_task:issue_deleted", onDeleted as EventListener);
   source.addEventListener("ticket_discussion:updated", onDiscussionUpdated as EventListener);
+  source.addEventListener("ticket_discussion:delta", onDiscussionDelta as EventListener);
+  source.addEventListener("ticket_message:updated", onMessageUpdated as EventListener);
+  source.addEventListener("ticket_message:delta", onMessageDelta as EventListener);
   source.onerror = () => handlers.onError?.();
   return () => source.close();
 }

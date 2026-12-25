@@ -35,6 +35,7 @@ const MAX_SUMMARY_ACTORS = 3;
 function isTicketStatus(value: string): value is TicketStatus {
   switch (value) {
     case "pending":
+    case "needs_info":
     case "accepted":
     case "scheduled":
     case "in_progress":
@@ -179,6 +180,15 @@ export function TicketActivityRow({
           text = t(($) => $.activity.due_date_set, { date: formatted });
         }
       }
+    } else if (field === "expected_launched_at") {
+      const raw = readString(values.expected_launched_at) ?? "";
+      leadKind = "due_date";
+      text = raw
+        ? t(($) => $.activity.expected_launch_set, {
+            date: formatDateOnly(raw, { month: "short", day: "numeric" }, locale) || raw,
+          })
+        : t(($) => $.activity.expected_launch_removed);
+      detail = "";
     } else if (field === "description") {
       text = t(($) => $.activity.description_updated);
       detail = "";
@@ -201,6 +211,18 @@ export function TicketActivityRow({
     } else if (field === "assignee") {
       const raw =
         readString(values.assignee) ??
+        readString(meta.to) ??
+        readString(activity.detail);
+      if (raw !== undefined) {
+        text =
+          raw && raw !== "未分配" && raw !== "待分配"
+            ? t(($) => $.activity.assigned_to, { name: raw })
+            : t(($) => $.activity.removed_assignee);
+        detail = "";
+      }
+    } else if (field === "agent") {
+      const raw =
+        readString(values.agent) ??
         readString(meta.to) ??
         readString(activity.detail);
       if (raw !== undefined) {

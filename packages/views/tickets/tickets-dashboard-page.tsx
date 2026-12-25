@@ -367,8 +367,12 @@ export function TicketsDashboardPage() {
                     </Button>
                   </div>
                   <div className="border-t border-border">
-                    {tickets.slice(0, 6).map((ticket) => (
-                      <TicketRow key={ticket.id} ticket={ticket} />
+                    {tickets.slice(0, 6).map((ticket, index) => (
+                      <TicketRow
+                        key={ticket.id}
+                        ticket={ticket}
+                        parity={index % 2 === 0 ? "even" : "odd"}
+                      />
                     ))}
                   </div>
                 </section>
@@ -448,8 +452,12 @@ export function TicketsDashboardPage() {
                 count={deferred.length}
                 empty={t(($) => $.dashboard.no_risks)}
               >
-                {deferred.map((ticket) => (
-                  <TicketRow key={ticket.id} ticket={ticket} />
+                {deferred.map((ticket, index) => (
+                  <TicketRow
+                    key={ticket.id}
+                    ticket={ticket}
+                    parity={index % 2 === 0 ? "even" : "odd"}
+                  />
                 ))}
               </RiskSection>
 
@@ -458,8 +466,12 @@ export function TicketsDashboardPage() {
                 count={overdue.length}
                 empty={t(($) => $.dashboard.no_risks)}
               >
-                {overdue.map((ticket) => (
-                  <TicketRow key={ticket.id} ticket={ticket} />
+                {overdue.map((ticket, index) => (
+                  <TicketRow
+                    key={ticket.id}
+                    ticket={ticket}
+                    parity={index % 2 === 0 ? "even" : "odd"}
+                  />
                 ))}
               </RiskSection>
             </TabsContent>
