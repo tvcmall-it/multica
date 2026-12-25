@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
@@ -138,6 +138,11 @@ const mocks = vi.hoisted(() => {
       },
     ],
     projects: [{ id: "p-1", title: "Auto Marketing" }],
+    ticket: {
+      id: "ticket-1",
+      ticketNumber: "TKT-269",
+      title: "User info endpoint returns 404",
+    },
   };
 });
 
@@ -280,7 +285,11 @@ function renderDetail() {
     <QueryClientProvider client={queryClient}>
       <WorkspaceSlugProvider slug="tvc-v2">
         <NavigationProvider value={makeNavigation()}>
-          <TicketTaskDetail taskId="TVCV-3" mode="page" />
+          <TicketTaskDetail
+            taskId="TVCV-3"
+            ticket={mocks.ticket as never}
+            mode="page"
+          />
         </NavigationProvider>
       </WorkspaceSlugProvider>
     </QueryClientProvider>,
@@ -313,6 +322,14 @@ describe("TicketTaskDetail", () => {
       "href",
       "/tickets/tasks/TVCV-2",
     );
+    const header = container.querySelector(
+      '[data-mc="task-detail-header"]',
+    ) as HTMLElement;
+    expect(within(header).getByRole("link", { name: "TKT-269" })).toHaveAttribute(
+      "href",
+      "/tickets/TKT-269",
+    );
+    expect(screen.queryByText(/Ticket · TKT-269/)).toBeNull();
   });
 
   it("updates the description through the issue update mutation", async () => {

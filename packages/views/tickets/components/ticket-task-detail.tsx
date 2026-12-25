@@ -1444,21 +1444,29 @@ function TaskDetailHeader({
   issue,
   projectTitle,
   taskId,
+  ticket,
   onClose,
 }: {
   mode: "page" | "preview";
   issue?: Issue;
   projectTitle?: string;
   taskId: string;
+  ticket?: Ticket | null;
   onClose?: () => void;
 }) {
   const { t: tTickets } = useT("tickets");
   const { t: tIssues } = useT("issues");
   const backLabel =
     mode === "preview" ? tIssues(($) => $.detail.back) : tTickets(($) => $.nav.all_tasks);
+  const ticketHref = ticket
+    ? ticketPaths.ticketDetail(ticket.ticketNumber || ticket.id)
+    : null;
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border px-2 sm:px-3">
+    <header
+      data-mc="task-detail-header"
+      className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border px-2 sm:px-3"
+    >
       {mode === "preview" ? (
         <Button
           type="button"
@@ -1486,6 +1494,18 @@ function TaskDetailHeader({
         {projectTitle && (
           <>
             <span className="truncate text-muted-foreground">{projectTitle}</span>
+            <span className="shrink-0 text-faint-foreground">/</span>
+          </>
+        )}
+        {ticket && ticketHref && (
+          <>
+            <AppLink
+              href={ticketHref}
+              aria-label={ticket.ticketNumber}
+              className="shrink-0 rounded-md border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-caption font-medium text-foreground transition-colors hover:bg-accent/40"
+            >
+              {ticket.ticketNumber}
+            </AppLink>
             <span className="shrink-0 text-faint-foreground">/</span>
           </>
         )}
@@ -1578,33 +1598,20 @@ function TaskDetailContent({
     <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[860px] flex-col gap-7 px-5 py-6 sm:px-8 sm:py-8">
-          <div className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
-              <span className="font-mono">{issue.identifier}</span>
-              {ticket && ticketHref && (
-                <AppLink
-                  href={ticketHref}
-                  className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-caption text-foreground transition-colors hover:bg-accent/40"
-                >
-                  {tTickets(($) => $.detail.ticket_number)} · {ticket.ticketNumber}
-                </AppLink>
-              )}
-            </div>
-            <h1 className="text-title font-semibold leading-snug text-foreground">
-              <TitleEditor
-                key={issue.id}
-                defaultValue={issue.title}
-                placeholder={tIssues(($) => $.detail.title_placeholder)}
-                className="w-full text-title font-semibold leading-snug text-foreground"
-                onBlur={(value) => {
-                  const title = value.trim();
-                  if (title && title !== issue.title) {
-                    void updateField({ title, title_base: issue.title });
-                  }
-                }}
-              />
-            </h1>
-          </div>
+          <h1 className="text-title font-semibold leading-snug text-foreground">
+            <TitleEditor
+              key={issue.id}
+              defaultValue={issue.title}
+              placeholder={tIssues(($) => $.detail.title_placeholder)}
+              className="w-full text-title font-semibold leading-snug text-foreground"
+              onBlur={(value) => {
+                const title = value.trim();
+                if (title && title !== issue.title) {
+                  void updateField({ title, title_base: issue.title });
+                }
+              }}
+            />
+          </h1>
 
           <section className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
@@ -1815,6 +1822,7 @@ export function TicketTaskDetail({
         issue={issue}
         projectTitle={project?.title}
         taskId={taskId}
+        ticket={ticket}
         onClose={onClose}
       />
 
