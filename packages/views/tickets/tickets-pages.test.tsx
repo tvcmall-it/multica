@@ -1192,6 +1192,70 @@ describe("ticket workbench pages", () => {
       getTicketSpy.mockRestore();
     }
   });
+
+  it("sends quick reply tags directly from the collection composer", async () => {
+    const sessionDto = {
+      id: "collection-1",
+      member_id: "m-1",
+      agent_id: "agent-1",
+      workspace_id: "ws-1",
+      actor_user_id: "user-1",
+      chat_session_id: "chat-1",
+      status: "active",
+      created_at: "2026-12-25T10:00:00Z",
+      updated_at: "2026-12-25T10:00:00Z",
+    };
+    const agentDto = { id: "agent-1", name: "需求收集专家" };
+    const existingState = {
+      configured: true,
+      session: sessionDto,
+      agent: agentDto,
+      items: [
+        {
+          id: "cm-1",
+          session_id: "collection-1",
+          author_type: "agent",
+          author_agent_id: "agent-1",
+          author_name: "需求收集专家",
+          body: "信息已整理完毕，请回复「确认创建」即可提交工单。",
+          status: "complete",
+          created_at: "2026-12-25T10:00:00Z",
+          updated_at: "2026-12-25T10:00:00Z",
+        },
+      ],
+    };
+    const getSessionSpy = vi
+      .spyOn(ticketApi, "getOrCreateCollectionSession")
+      .mockResolvedValue(existingState);
+    const postSpy = vi
+      .spyOn(ticketApi, "postCollectionMessage")
+      .mockResolvedValue(existingState);
+    try {
+      renderPage(<CreateTicketDialog open onOpenChange={vi.fn()} />, "/tickets");
+      const dialog = screen.getByRole("dialog");
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: /Switch to Agent/i }),
+      );
+      const quickReply = await within(dialog).findByRole("button", {
+        name: "确认创建",
+      });
+      expect(
+        within(dialog).getByRole("button", { name: "跳过" }),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByRole("button", { name: "修改之前信息" }),
+      ).toBeInTheDocument();
+      fireEvent.click(quickReply);
+      await waitFor(() =>
+        expect(postSpy).toHaveBeenCalledWith("collection-1", {
+          body: "确认创建",
+        }),
+      );
+    } finally {
+      getSessionSpy.mockRestore();
+      postSpy.mockRestore();
+    }
+  });
 });
 
 describe("ticket create dialog", () => {

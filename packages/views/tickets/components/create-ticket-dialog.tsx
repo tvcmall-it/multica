@@ -96,6 +96,13 @@ const WORKBENCH_SOURCES: TicketSource[] = ["business", "product", "developer"];
 
 const SEND_SHORTCUT = createShortcutChord("Enter", { primary: true });
 
+const COLLECTION_QUICK_REPLIES = [
+  "确认创建",
+  "确认",
+  "跳过",
+  "修改之前信息",
+];
+
 export function CreateTicketDialog({
   open,
   onOpenChange,
@@ -375,25 +382,14 @@ export function CreateTicketDialog({
     void startCollection(seed);
   };
 
-  const handleSendCollection = async () => {
-    const pending = collectionEditorRef.current?.flushPendingUpdate?.();
-    const markdown = (
-      pending ??
-      collectionEditorRef.current?.getMarkdown() ??
-      collectionBody
-    ).trim();
-    if (
-      !markdown ||
-      collectionSending ||
-      collectionHasPending ||
-      !collectionReady
-    ) {
-      return;
+  const sendCollectionText = async (markdown: string): Promise<boolean> => {
+    const text = markdown.trim();
+    if (!text || collectionSending || collectionHasPending || !collectionReady) {
+      return false;
     }
     try {
-      await sendCollectionMessage(markdown);
-      collectionEditorRef.current?.clearContent();
-      setCollectionBody("");
+      await sendCollectionMessage(text);
+      return true;
     } catch (error) {
       const { code } = collectionErrorMessage(error);
       toast.error(
@@ -402,7 +398,25 @@ export function CreateTicketDialog({
           : t(($) => $.collection.send_failed),
       );
       void reloadCollection();
+      return false;
     }
+  };
+
+  const handleSendCollection = async () => {
+    const pending = collectionEditorRef.current?.flushPendingUpdate?.();
+    const markdown = (
+      pending ??
+      collectionEditorRef.current?.getMarkdown() ??
+      collectionBody
+    ).trim();
+    if (await sendCollectionText(markdown)) {
+      collectionEditorRef.current?.clearContent();
+      setCollectionBody("");
+    }
+  };
+
+  const handleQuickReply = async (reply: string) => {
+    await sendCollectionText(reply);
   };
 
   const handleResetCollection = async () => {
@@ -524,6 +538,34 @@ export function CreateTicketDialog({
               </div>
             ) : (
             <div className="shrink-0 px-3 pb-3 pt-1.5">
+              {collectionReady && collectionState.items.length > 0 && (
+                <div
+                  data-mc="ticket-collection-quick-replies"
+                  className="mx-auto mb-1.5 flex w-full max-w-3xl flex-wrap items-center gap-1.5"
+                >
+                  {COLLECTION_QUICK_REPLIES.map((reply, index) => (
+                    <button
+                      key={reply}
+                      type="button"
+                      data-mc="ticket-collection-quick-reply"
+                      onClick={() => void handleQuickReply(reply)}
+                      disabled={
+                        collectionSending ||
+                        collectionHasPending ||
+                        !collectionReady
+                      }
+                      className={cn(
+                        "cursor-pointer rounded-md border px-2.5 py-1 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                        index === 0
+                          ? "border-brand/25 bg-brand/5 text-brand hover:bg-brand/10"
+                          : "border-border/70 bg-surface text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                      )}
+                    >
+                      {reply}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div
                 data-mc="ticket-collection-composer"
                 className="mx-auto flex min-h-16 max-h-96 w-full max-w-3xl flex-col rounded-xl border border-surface-border bg-surface shadow-surface transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus-within:border-foreground/25"
