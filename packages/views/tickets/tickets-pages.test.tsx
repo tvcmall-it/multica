@@ -921,6 +921,15 @@ describe("ticket workbench pages", () => {
     expect(table).toBeInTheDocument();
     expect(within(table).getByText("Planning")).toBeInTheDocument();
     expect(within(table).queryByText("Project")).not.toBeInTheDocument();
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((header) => header.textContent?.trim());
+    expect(headers.indexOf("Reporter")).toBeGreaterThan(-1);
+    expect(headers.indexOf("Reporter")).toBeLessThan(headers.indexOf("Assignee"));
+    const firstRow = within(table)
+      .getByText("订单明细批量导出与异步下载")
+      .closest("tr") as HTMLElement;
+    expect(within(firstRow).getByText("王敏")).toBeInTheDocument();
     const typeSource = table.querySelector('[data-mc="ticket-type-source"]') as HTMLElement;
     expect(typeSource).toBeInTheDocument();
     expect(

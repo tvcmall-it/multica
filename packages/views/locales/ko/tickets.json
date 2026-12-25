@@ -778,6 +778,7 @@
     "type": "Type",
     "source": "Source",
     "priority": "Priority",
+    "reporter": "보고자",
     "assignee": "Assignee",
     "project": "Project",
     "due_date": "Due date",

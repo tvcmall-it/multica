@@ -787,6 +787,7 @@
     "type": "Type",
     "source": "Source",
     "priority": "Priority",
+    "reporter": "Заявитель",
     "assignee": "Assignee",
     "project": "Project",
     "due_date": "Due date",

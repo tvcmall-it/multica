@@ -778,6 +778,7 @@
     "type": "类型",
     "source": "来源",
     "priority": "优先级",
+    "reporter": "提报人",
     "assignee": "负责人",
     "project": "项目",
     "due_date": "截止日期",

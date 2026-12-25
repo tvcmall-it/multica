@@ -113,9 +113,9 @@ export function TicketTableView({
     () => [
       {
         id: "title",
-        size: 380,
-        minSize: 300,
-        maxSize: 720,
+        size: 253,
+        minSize: 200,
+        maxSize: 480,
         meta: { grow: true },
         header: () => t(($) => $.table.ticket),
         cell: ({ row, table }) => {
@@ -189,6 +189,23 @@ export function TicketTableView({
             <span className="inline-flex min-w-0 items-center gap-1.5 text-caption text-foreground">
               <PriorityIcon priority={priority} />
               <span className="truncate">{labels.priority[priority]}</span>
+            </span>
+          );
+        },
+      },
+      {
+        id: "reporter",
+        size: 120,
+        minSize: 96,
+        maxSize: 180,
+        header: () => t(($) => $.table.reporter),
+        cell: ({ row }) => {
+          if (row.original.kind !== "ticket") return null;
+          const reporter = row.original.ticket.reporterName;
+          return (
+            <span className="flex min-w-0 items-center gap-1.5">
+              <InitialAvatar name={reporter} className="size-5 shrink-0 text-micro" />
+              <span className="truncate text-caption text-foreground">{reporter}</span>
             </span>
           );
         },
