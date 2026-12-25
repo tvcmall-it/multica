@@ -26,6 +26,7 @@ import { FileUploadButton } from "@multica/ui/components/common/file-upload-butt
 import {
   ArrowLeftRight,
   CalendarDays,
+  CheckCircle2,
   ChevronRight,
   Maximize2,
   Minimize2,
@@ -128,9 +129,12 @@ export function CreateTicketDialog({
   } = useTicketCollectionConversation();
   const [collectionBody, setCollectionBody] = useState("");
   const [collectionEditorKey, setCollectionEditorKey] = useState(0);
+  const [collectionCreatedTicket, setCollectionCreatedTicket] = useState<{
+    id: string;
+    ticketNumber: string;
+  } | null>(null);
   const collectionEditorRef = useRef<ContentEditorRef>(null);
   const handledCommittedTicketRef = useRef("");
-  const finishCreatedRef = useRef<(ticket: Ticket) => void>(() => {});
 
   const [titleSeed, setTitleSeed] = useState(defaults?.title ?? "");
   const titleValueRef = useRef(defaults?.title ?? "");
@@ -175,6 +179,7 @@ export function CreateTicketDialog({
     clearCollection();
     setCollectionBody("");
     setCollectionEditorKey((key) => key + 1);
+    setCollectionCreatedTicket(null);
     handledCommittedTicketRef.current = "";
     setTitleSeed(defaults?.title ?? "");
     titleValueRef.current = defaults?.title ?? "";
@@ -231,6 +236,7 @@ export function CreateTicketDialog({
     clearCollection();
     setCollectionBody("");
     setCollectionEditorKey((key) => key + 1);
+    setCollectionCreatedTicket(null);
     setMode("manual");
     if (keepOpen) {
       setTitleSeed("");
@@ -244,7 +250,6 @@ export function CreateTicketDialog({
     }
     onOpenChange(false);
   };
-  finishCreatedRef.current = finishCreated;
 
   useEffect(() => {
     if (
@@ -259,7 +264,12 @@ export function CreateTicketDialog({
       .getTicket(committedCollectionTicketId)
       .then((dto) => {
         if (cancelled) return;
-        finishCreatedRef.current(importCreatedTicket(dto));
+        const created = importCreatedTicket(dto);
+        setCollectionCreatedTicket({
+          id: created.id,
+          ticketNumber: created.ticketNumber,
+        });
+        onCreated?.(created);
       })
       .catch(() => {
         if (cancelled) return;
@@ -269,7 +279,7 @@ export function CreateTicketDialog({
     return () => {
       cancelled = true;
     };
-  }, [committedCollectionTicketId, t]);
+  }, [committedCollectionTicketId, onCreated, t]);
 
   const submitManual = (event?: FormEvent) => {
     event?.preventDefault();
@@ -361,6 +371,7 @@ export function CreateTicketDialog({
     setMode("agent");
     setCollectionBody("");
     setCollectionEditorKey((key) => key + 1);
+    setCollectionCreatedTicket(null);
     void startCollection(seed);
   };
 
@@ -400,6 +411,7 @@ export function CreateTicketDialog({
       await resetCollection();
       setCollectionBody("");
       setCollectionEditorKey((key) => key + 1);
+      setCollectionCreatedTicket(null);
     } catch {
       toast.error(t(($) => $.collection.load_failed));
     }
@@ -496,6 +508,21 @@ export function CreateTicketDialog({
               loading={collectionLoading}
               error={collectionError}
             />
+            {collectionCreatedTicket ? (
+              <div
+                data-mc="ticket-collection-created"
+                className="shrink-0 px-3 pb-3 pt-1.5"
+              >
+                <div className="mx-auto flex w-full max-w-3xl items-center gap-2 rounded-xl border border-brand/20 bg-brand/5 px-3.5 py-3 text-label font-medium text-foreground">
+                  <CheckCircle2 className="size-4 shrink-0 text-brand" />
+                  <span>
+                    {t(($) => $.detail.ticket_created, {
+                      ticket: collectionCreatedTicket.ticketNumber,
+                    })}
+                  </span>
+                </div>
+              </div>
+            ) : (
             <div className="shrink-0 px-3 pb-3 pt-1.5">
               <div
                 data-mc="ticket-collection-composer"
@@ -560,6 +587,7 @@ export function CreateTicketDialog({
                 </div>
               </div>
             </div>
+            )}
             <div className="flex shrink-0 items-center justify-end gap-2 border-t px-4 py-3">
               <button
                 type="button"

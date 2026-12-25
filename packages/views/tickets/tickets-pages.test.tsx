@@ -1179,7 +1179,13 @@ describe("ticket workbench pages", () => {
           }),
         ),
       );
-      expect(onOpenChange).toHaveBeenCalledWith(false);
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(
+        await within(dialog).findByText("TKT-501 created"),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(/标题：优化工单列表导出/),
+      ).toBeInTheDocument();
     } finally {
       getSessionSpy.mockRestore();
       postSpy.mockRestore();
