@@ -523,7 +523,7 @@ export function TicketWorkbenchShell({
                   <PanelList>
                     <PanelLink
                       href={ticketPaths.ticketSettings()}
-                      label={t(($) => $.nav.settings)}
+                      label={t(($) => $.nav.settings_requirements)}
                       active
                       icon={<SettingsIcon />}
                     />

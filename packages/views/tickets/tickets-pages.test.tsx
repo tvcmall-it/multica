@@ -1475,6 +1475,14 @@ describe("ticket discussion thread", () => {
 });
 
 describe("ticket settings page", () => {
+  it("shows the requirements submenu under settings", () => {
+    renderPage(<TicketsSettingsPage />, "/tickets/settings");
+    const sidebar = document.querySelector('[data-mc="sidebar"]') as HTMLElement;
+    const link = within(sidebar).getByRole("link", { name: "Requirements" });
+    expect(link).toHaveAttribute("href", "/tickets/settings");
+    expect(within(sidebar).getAllByText("Settings").length).toBeGreaterThan(0);
+  });
+
   it("loads agent workspace settings and saves the allowlist", async () => {
     const dto = {
       workspace_id: "ws-1",
