@@ -859,6 +859,7 @@ describe("ticket workbench pages", () => {
     expect(screen.getByRole("menuitem", { name: /^Source/ })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /^Assignee/ })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /^Agent/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Reporter/ })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /^Project$/ })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /^Due date$/ })).toBeInTheDocument();
 
