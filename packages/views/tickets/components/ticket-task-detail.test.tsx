@@ -262,6 +262,46 @@ vi.mock("@multica/ui/components/common/tooltip-hint", () => ({
   TooltipHint: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
+vi.mock("../../editor", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../editor")>();
+  const React = await import("react");
+  const MockContentEditor = React.forwardRef(function MockContentEditor(
+    props: {
+      defaultValue?: string;
+      ariaLabel?: string;
+      onUpdate?: (markdown: string, baseMarkdown: string) => void;
+      onReady?: () => void;
+    },
+    ref,
+  ) {
+    const [value, setValue] = React.useState(props.defaultValue ?? "");
+    React.useImperativeHandle(ref, () => ({
+      getMarkdown: () => value,
+      focus: () => {},
+      focusAtCoords: () => {},
+      focusAtAnchor: () => {},
+    }) as never);
+    React.useEffect(() => {
+      props.onReady?.();
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once on mount like the real editor
+    }, []);
+    return React.createElement("textarea", {
+      "aria-label": props.ariaLabel,
+      value,
+      onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+        const next = event.target.value;
+        setValue(next);
+        props.onUpdate?.(next, props.defaultValue ?? "");
+      },
+    });
+  });
+  return {
+    ...actual,
+    ContentEditor: MockContentEditor,
+    useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
+  };
+});
+
 function makeNavigation(): NavigationAdapter {
   return {
     pathname: "/tickets/tasks/TVCV-3",
@@ -332,12 +372,16 @@ describe("TicketTaskDetail", () => {
     expect(screen.queryByText(/Ticket · TKT-269/)).toBeNull();
   });
 
-  it("updates the description through the issue update mutation", async () => {
+  it("edits the description inline through the issue update mutation", async () => {
     renderDetail();
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    const textarea = await screen.findByRole("textbox", { name: "Description" });
-    fireEvent.change(textarea, { target: { value: "Updated checkout notes" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const description = await screen.findByRole("button", {
+      name: "Description",
+    });
+    fireEvent.click(description);
+    const editor = await screen.findByRole("textbox", { name: "Description" });
+    fireEvent.change(editor, { target: { value: "Updated checkout notes" } });
+    expect(mocks.updateIssue).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
 
     await waitFor(() => {
       expect(mocks.updateIssue).toHaveBeenCalledWith({

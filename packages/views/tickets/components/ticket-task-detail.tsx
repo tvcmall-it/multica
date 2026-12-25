@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -32,6 +33,7 @@ import {
   memberListOptions,
   squadListOptions,
 } from "@multica/core/workspace/queries";
+import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 import type {
   Agent,
   Attachment,
@@ -45,6 +47,7 @@ import type {
   TimelineEntry,
   UpdateIssueRequest,
 } from "@multica/core/types";
+import { contentReferencesAttachment } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   DropdownMenu,
@@ -71,7 +74,13 @@ import {
   X,
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
-import { ReadonlyContent, TitleEditor } from "../../editor";
+import {
+  ContentEditor,
+  ReadonlyContent,
+  TitleEditor,
+  useEditorUpload,
+  type ContentEditorRef,
+} from "../../editor";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { AppLink } from "../../navigation";
 import { DateOnlyPicker } from "../../common/date-only-picker";
@@ -1567,11 +1576,74 @@ function TaskDetailContent({
   const { data: attachments = [] } = useQuery(issueAttachmentsOptions(issue.id));
 
   const [editingDescription, setEditingDescription] = useState(false);
+  const [descriptionEditorReady, setDescriptionEditorReady] = useState(false);
   const [descriptionDraft, setDescriptionDraft] = useState(issue.description ?? "");
+  const [pendingDescriptionAttachments, setPendingDescriptionAttachments] =
+    useState<Attachment[]>([]);
+  const pendingDescriptionAttachmentsRef = useRef<Attachment[]>([]);
+  const descriptionEditorRef = useRef<ContentEditorRef>(null);
+  const descriptionEditorContainerRef = useRef<HTMLDivElement>(null);
+  const descriptionFocusPointRef = useRef<{ x: number; y: number } | null>(null);
+  const { uploadWithToast } = useEditorUpload();
   const issueAttachments = useMemo(
     () => attachments.filter((attachment) => !attachment.comment_id),
     [attachments],
   );
+  const descriptionAttachments = useMemo(
+    () => [...issueAttachments, ...pendingDescriptionAttachments],
+    [issueAttachments, pendingDescriptionAttachments],
+  );
+
+  const issueIdRef = useRef(issue.id);
+  useEffect(() => {
+    if (issueIdRef.current === issue.id) return;
+    issueIdRef.current = issue.id;
+    setEditingDescription(false);
+    setDescriptionEditorReady(false);
+    setDescriptionDraft(issue.description ?? "");
+    pendingDescriptionAttachmentsRef.current = [];
+    setPendingDescriptionAttachments([]);
+  }, [issue.description, issue.id]);
+
+  useEffect(() => {
+    if (!editingDescription) setDescriptionDraft(issue.description ?? "");
+  }, [editingDescription, issue.description]);
+
+  useEffect(() => {
+    if (!editingDescription || !descriptionEditorReady) return;
+    const point = descriptionFocusPointRef.current;
+    descriptionFocusPointRef.current = null;
+    window.requestAnimationFrame(() => {
+      const editable = descriptionEditorContainerRef.current?.querySelector<HTMLElement>(
+        ".ProseMirror",
+      );
+      if (!editable) return;
+      // Focus without letting the browser scroll the long description to the
+      // focused editable's edge. Place the caret under the original click when
+      // possible, otherwise at the start of the document.
+      editable.focus({ preventScroll: true });
+      let range: Range | null = null;
+      if (point) {
+        const doc = document as Document & {
+          caretRangeFromPoint?: (x: number, y: number) => Range | null;
+        };
+        if (typeof doc.caretRangeFromPoint === "function") {
+          const candidate = doc.caretRangeFromPoint(point.x, point.y);
+          if (candidate && editable.contains(candidate.startContainer)) {
+            range = candidate;
+          }
+        }
+      }
+      if (!range) {
+        range = document.createRange();
+        range.selectNodeContents(editable);
+        range.collapse(true);
+      }
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+  }, [descriptionEditorReady, editingDescription]);
 
   const updateField = useCallback(
     async (patch: Partial<UpdateIssueRequest>): Promise<boolean> => {
@@ -1589,6 +1661,60 @@ function TaskDetailContent({
     },
     [issue.id, tIssues, updateIssue],
   );
+
+  const startDescriptionEditing = useCallback(() => {
+    setDescriptionDraft(issue.description ?? "");
+    setDescriptionEditorReady(false);
+    setEditingDescription(true);
+  }, [issue.description]);
+
+  const cancelDescriptionEditing = useCallback(() => {
+    setDescriptionDraft(issue.description ?? "");
+    setDescriptionEditorReady(false);
+    pendingDescriptionAttachmentsRef.current = [];
+    setPendingDescriptionAttachments([]);
+    setEditingDescription(false);
+  }, [issue.description]);
+
+  const handleDescriptionUpload = useCallback(
+    async (file: File): Promise<UploadResult | null> => {
+      const result = await uploadWithToast(file);
+      if (result) {
+        pendingDescriptionAttachmentsRef.current = [
+          ...pendingDescriptionAttachmentsRef.current,
+          result,
+        ];
+        setPendingDescriptionAttachments(pendingDescriptionAttachmentsRef.current);
+      }
+      return result;
+    },
+    [uploadWithToast],
+  );
+
+  const saveDescriptionEditing = useCallback(async () => {
+    const markdown =
+      descriptionEditorRef.current?.getMarkdown() ?? descriptionDraft;
+    const trimmedBase = issue.description ?? "";
+    if (markdown === trimmedBase) {
+      cancelDescriptionEditing();
+      return;
+    }
+    const attachmentIds = pendingDescriptionAttachmentsRef.current
+      .filter((attachment) => contentReferencesAttachment(markdown, attachment))
+      .map((attachment) => attachment.id);
+    const ok = await updateField({
+      description: markdown,
+      description_base: trimmedBase,
+      ...(attachmentIds.length > 0 ? { attachment_ids: attachmentIds } : {}),
+    });
+    if (ok) {
+      setDescriptionDraft(markdown);
+      setDescriptionEditorReady(false);
+      pendingDescriptionAttachmentsRef.current = [];
+      setPendingDescriptionAttachments([]);
+      setEditingDescription(false);
+    }
+  }, [cancelDescriptionEditing, descriptionDraft, issue.description, updateField]);
 
   const ticketHref = ticket
     ? ticketPaths.ticketDetail(ticket.ticketNumber || ticket.id)
@@ -1618,41 +1744,14 @@ function TaskDetailContent({
               <h2 className="text-label font-medium text-muted-foreground">
                 {tTickets(($) => $.detail.description)}
               </h2>
-              {!editingDescription && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={tIssues(($) => $.comment.edit_action)}
-                  className="text-muted-foreground"
-                  onClick={() => {
-                    setDescriptionDraft(issue.description ?? "");
-                    setEditingDescription(true);
-                  }}
-                >
-                  <Pencil />
-                </Button>
-              )}
-            </div>
-            {editingDescription ? (
-              <div className="flex flex-col gap-2">
-                <Textarea
-                  value={descriptionDraft}
-                  onChange={(event) => setDescriptionDraft(event.target.value)}
-                  aria-label={tTickets(($) => $.detail.description)}
-                  rows={10}
-                  className="min-h-[220px] font-mono text-label"
-                />
-                <div className="flex justify-end gap-2">
+              {editingDescription ? (
+                <div className="flex items-center gap-1.5">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     disabled={updating}
-                    onClick={() => {
-                      setDescriptionDraft(issue.description ?? "");
-                      setEditingDescription(false);
-                    }}
+                    onClick={cancelDescriptionEditing}
                   >
                     {tIssues(($) => $.comment.cancel_edit)}
                   </Button>
@@ -1660,28 +1759,107 @@ function TaskDetailContent({
                     type="button"
                     size="sm"
                     disabled={updating}
-                    onClick={() => {
-                      void updateField({
-                        description: descriptionDraft,
-                        description_base: issue.description ?? "",
-                      }).then((ok) => {
-                        if (ok) setEditingDescription(false);
-                      });
-                    }}
+                    onClick={() => void saveDescriptionEditing()}
                   >
+                    {updating && <Spinner className="size-3.5" />}
                     {tIssues(($) => $.comment.save_action)}
                   </Button>
                 </div>
-              </div>
-            ) : issue.description?.trim() ? (
-              <ReadonlyContent
-                content={issue.description}
-                attachments={issueAttachments}
-              />
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={tIssues(($) => $.comment.edit_action)}
+                  className="text-muted-foreground"
+                  onClick={() => {
+                    descriptionFocusPointRef.current = null;
+                    startDescriptionEditing();
+                  }}
+                >
+                  <Pencil />
+                </Button>
+              )}
+            </div>
+            {editingDescription ? (
+              <>
+                <div
+                  className={cn(
+                    "flex flex-col gap-2",
+                    !descriptionEditorReady && "hidden",
+                  )}
+                >
+                  <div
+                    ref={descriptionEditorContainerRef}
+                    className="rounded-md border border-border bg-card px-3 py-2"
+                  >
+                    <ContentEditor
+                      ref={descriptionEditorRef}
+                      key={`task-description-${issue.id}`}
+                      defaultValue={issue.description ?? ""}
+                      placeholder={tTickets(($) => $.detail.description_placeholder)}
+                      ariaLabel={tTickets(($) => $.detail.description_label)}
+                      onUpdate={(markdown) => setDescriptionDraft(markdown)}
+                      onUploadFile={handleDescriptionUpload}
+                      onReady={() => setDescriptionEditorReady(true)}
+                      enableSlashCommands
+                      slashCommandMode="blocks"
+                      disableMentions
+                      attachments={descriptionAttachments}
+                      className="min-h-16 text-body leading-relaxed text-foreground"
+                    />
+                  </div>
+                </div>
+                {!descriptionEditorReady && (
+                  <div className="-mx-1 min-h-16 rounded-md px-1 py-0.5 text-body leading-relaxed text-foreground">
+                    {issue.description?.trim() ? (
+                      <ReadonlyContent
+                        content={issue.description}
+                        attachments={issueAttachments}
+                      />
+                    ) : (
+                      <span className="text-muted-foreground">
+                        {tIssues(($) => $.detail.desc_placeholder)}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </>
             ) : (
-              <p className="text-body text-muted-foreground">
-                {tIssues(($) => $.detail.desc_placeholder)}
-              </p>
+              <div
+                role="button"
+                tabIndex={0}
+                aria-label={tTickets(($) => $.detail.description_label)}
+                onClick={(event) => {
+                  const target = event.target as HTMLElement;
+                  if (target.closest("a")) return;
+                  if (window.getSelection()?.toString()) return;
+                  descriptionFocusPointRef.current = {
+                    x: event.clientX,
+                    y: event.clientY,
+                  };
+                  startDescriptionEditing();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    descriptionFocusPointRef.current = null;
+                    startDescriptionEditing();
+                  }
+                }}
+                className="-mx-1 min-h-16 cursor-text rounded-md px-1 py-0.5 text-body leading-relaxed text-foreground outline-none transition-colors hover:bg-surface-hover/30 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                {issue.description?.trim() ? (
+                  <ReadonlyContent
+                    content={issue.description}
+                    attachments={issueAttachments}
+                  />
+                ) : (
+                  <span className="text-muted-foreground">
+                    {tIssues(($) => $.detail.desc_placeholder)}
+                  </span>
+                )}
+              </div>
             )}
           </section>
 
