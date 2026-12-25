@@ -1017,10 +1017,11 @@ describe("ticket workbench pages", () => {
         within(dialog).getAllByText("Create with agent").length,
       ).toBeGreaterThan(0);
       await waitFor(() => expect(getSessionSpy).toHaveBeenCalledTimes(1));
-      expect(within(dialog).getByText("Created by")).toBeInTheDocument();
-      expect(await within(dialog).findByText("需求收集专家")).toBeInTheDocument();
+      expect(within(dialog).queryByText("Created by")).not.toBeInTheDocument();
       expect(
-        within(dialog).getByRole("textbox", { name: /Describe your requirement/i }),
+        await within(dialog).findByRole("textbox", {
+          name: /Describe your requirement/i,
+        }),
       ).toBeInTheDocument();
       expect(
         within(dialog).getByText(/requirement collector agent will help clarify/i),

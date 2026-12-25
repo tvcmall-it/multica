@@ -45,11 +45,7 @@ import {
 } from "../../editor";
 import { useLocale, useT } from "../../i18n";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
-import {
-  InitialAvatar,
-  PriorityIcon,
-  useTicketLabels,
-} from "../labels";
+import { PriorityIcon, useTicketLabels } from "../labels";
 import { toast } from "sonner";
 import { ticketApi } from "../api";
 import { importCreatedTicket } from "../api-sync";
@@ -494,6 +490,20 @@ export function CreateTicketDialog({
             </span>
           </div>
           <div className="flex items-center gap-1">
+            {mode === "agent" &&
+              collectionState.session &&
+              collectionReady && (
+                <button
+                  type="button"
+                  onClick={() => void handleResetCollection()}
+                  disabled={collectionSending}
+                  aria-label={t(($) => $.collection.reset)}
+                  title={t(($) => $.collection.reset)}
+                  className="cursor-pointer rounded-sm p-1.5 opacity-70 transition-all hover:bg-accent/60 hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <RotateCcw className="size-4" />
+                </button>
+              )}
             <button
               type="button"
               onClick={handleToggleExpanded}
@@ -519,46 +529,6 @@ export function CreateTicketDialog({
 
         {mode === "agent" ? (
           <>
-            {/* Requester and requirement collector agent */}
-            <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-5 pt-1 pb-2 text-caption">
-              <span className="text-muted-foreground">
-                {t(($) => $.create.created_by)}
-              </span>
-              <span className="flex items-center gap-1.5 text-foreground">
-                <InitialAvatar name={actorName} size="sm" kind="member" />
-                {actorName}
-              </span>
-              {collectionState.agent && (
-                <>
-                  <span className="text-faint-foreground">·</span>
-                  <span className="flex items-center gap-1.5 text-muted-foreground">
-                    {t(($) => $.collection.agent_badge)}
-                    <InitialAvatar
-                      name={collectionState.agent.name}
-                      avatarUrl={collectionState.agent.avatarUrl}
-                      size="sm"
-                      kind="agent"
-                    />
-                    <span className="text-foreground">
-                      {collectionState.agent.name}
-                    </span>
-                  </span>
-                </>
-              )}
-              {collectionState.session && collectionReady && (
-                <button
-                  type="button"
-                  onClick={() => void handleResetCollection()}
-                  disabled={collectionSending}
-                  aria-label={t(($) => $.collection.reset)}
-                  title={t(($) => $.collection.reset)}
-                  className="ml-auto flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <RotateCcw className="size-3.5" />
-                </button>
-              )}
-            </div>
-
             {collectionConfirming ? (
               <div
                 data-mc="ticket-collection-confirm"
