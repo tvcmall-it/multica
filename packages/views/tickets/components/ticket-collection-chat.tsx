@@ -349,10 +349,56 @@ function CollectionMessageRow({ item }: { item: TicketCollectionMessage }) {
   const failed = item.status === "failed";
   const streamingBody = pending ? item.body.trim() : "";
 
+  if (!isAgent) {
+    return (
+      <div
+        data-collection-message
+        data-author-type="member"
+        data-status={item.status}
+        className="flex flex-col items-end gap-1"
+      >
+        <div
+          className={cn(
+            "max-w-[85%] rounded-2xl px-3.5 py-2.5 text-body leading-relaxed",
+            failed
+              ? "bg-destructive/10 text-destructive"
+              : "bg-muted/60 text-foreground",
+          )}
+        >
+          {pending ? (
+            streamingBody ? (
+              <ReadonlyContent
+                content={streamingBody}
+                className="text-body leading-relaxed text-foreground"
+              />
+            ) : (
+              <p className="animate-pulse text-body text-muted-foreground motion-reduce:animate-none">
+                {t(($) => $.collection.pending)}
+              </p>
+            )
+          ) : failed ? (
+            <p className="whitespace-pre-wrap break-words text-body text-destructive">
+              {t(($) => $.collection.failed)}
+              {item.error ? `：${item.error}` : ""}
+            </p>
+          ) : (
+            <ReadonlyContent
+              content={item.body}
+              className="text-body leading-relaxed text-foreground"
+            />
+          )}
+        </div>
+        <span className="pr-1 text-caption text-muted-foreground">
+          {timeAgo(normalizeTicketTime(item.createdAt))}
+        </span>
+      </div>
+    );
+  }
+
   return (
     <div
       data-collection-message
-      data-author-type={item.authorType}
+      data-author-type="agent"
       data-status={item.status}
       className="flex items-start gap-3"
     >
@@ -360,7 +406,7 @@ function CollectionMessageRow({ item }: { item: TicketCollectionMessage }) {
         name={item.authorName}
         avatarUrl={item.authorAvatarUrl}
         size="md"
-        kind={isAgent ? "agent" : "member"}
+        kind="agent"
         className="mt-0.5 shrink-0"
       />
       <div className="min-w-0 flex-1">
@@ -368,11 +414,9 @@ function CollectionMessageRow({ item }: { item: TicketCollectionMessage }) {
           <span className="text-label font-semibold text-foreground">
             {item.authorName}
           </span>
-          {isAgent && (
-            <span className="rounded-full bg-brand/10 px-2 py-0.5 text-micro font-medium text-brand">
-              {t(($) => $.collection.agent_badge)}
-            </span>
-          )}
+          <span className="rounded-full bg-brand/10 px-2 py-0.5 text-micro font-medium text-brand">
+            {t(($) => $.collection.agent_badge)}
+          </span>
           <span className="text-caption text-muted-foreground">
             {timeAgo(normalizeTicketTime(item.createdAt))}
           </span>
