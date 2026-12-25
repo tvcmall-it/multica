@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@multica/ui/components/ui/button";
+import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import {
   Dialog,
   DialogContent,
@@ -29,7 +30,6 @@ import {
   Maximize2,
   Minimize2,
   RotateCcw,
-  Send,
   X,
   type IconComponent,
 } from "@multica/ui/icons";
@@ -80,6 +80,7 @@ import {
 } from "./ticket-collection-chat";
 import { MemoTitleEditor } from "./stable-editors";
 import { uploadTicketEditorFile } from "./ticket-editor-upload";
+import { ChatAddMenu } from "../../chat/components/chat-add-menu";
 
 export interface CreateTicketDialogDefaults {
   title?: string;
@@ -495,14 +496,14 @@ export function CreateTicketDialog({
               loading={collectionLoading}
               error={collectionError}
             />
-            <div className="shrink-0 border-t border-border/60 bg-surface-raised p-3">
+            <div className="shrink-0 px-3 pb-3 pt-1.5">
               <div
                 data-mc="ticket-collection-composer"
-                className="mx-auto w-full max-w-3xl rounded-xl border border-border/70 bg-background/70 px-3 pt-2.5 pb-2 transition-colors focus-within:border-foreground/20"
+                className="mx-auto flex min-h-16 max-h-96 w-full max-w-3xl flex-col rounded-xl border border-surface-border bg-surface shadow-surface transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus-within:border-foreground/25"
               >
                 <div
                   className={cn(
-                    "max-h-[24vh] overflow-y-auto",
+                    "min-h-0 flex-1 overflow-y-auto px-3 py-2",
                     (collectionSending ||
                       collectionHasPending ||
                       !collectionReady) &&
@@ -524,29 +525,38 @@ export function CreateTicketDialog({
                     className="min-h-14 text-body leading-relaxed text-foreground"
                   />
                 </div>
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground">
-                    {collectionHasPending || collectionSending
-                      ? t(($) => $.collection.pending)
-                      : collectionState.agent?.description ?? ""}
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => void handleSendCollection()}
-                    disabled={
-                      !collectionBody.trim() ||
-                      collectionSending ||
-                      collectionHasPending ||
-                      !collectionReady
-                    }
-                    className="shrink-0"
-                  >
-                    <Send className="size-3.5" />
-                    {collectionSending
-                      ? t(($) => $.collection.sending)
-                      : t(($) => $.collection.send)}
-                  </Button>
+                <div className="relative flex items-center justify-between gap-1 px-1.5 pb-1.5 pt-0.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-1">
+                    <ChatAddMenu
+                      onSelectFile={(file) =>
+                        collectionEditorRef.current?.uploadFile(file)
+                      }
+                      disabled={
+                        !collectionReady ||
+                        collectionSending ||
+                        collectionHasPending
+                      }
+                    />
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {(collectionHasPending || collectionSending) && (
+                      <span className="text-caption text-muted-foreground">
+                        {t(($) => $.collection.pending)}
+                      </span>
+                    )}
+                    <SubmitButton
+                      onClick={() => void handleSendCollection()}
+                      disabled={
+                        !collectionBody.trim() ||
+                        collectionSending ||
+                        collectionHasPending ||
+                        !collectionReady
+                      }
+                      loading={collectionSending}
+                      ariaLabel={t(($) => $.collection.send)}
+                      tooltip={t(($) => $.collection.send)}
+                    />
+                  </div>
                 </div>
               </div>
             </div>
