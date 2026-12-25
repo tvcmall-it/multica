@@ -560,7 +560,7 @@ export function CreateTicketDialog({
                 </div>
               </div>
             </div>
-            <div className="flex shrink-0 items-center justify-between gap-2 border-t px-4 py-3">
+            <div className="flex shrink-0 items-center justify-end gap-2 border-t px-4 py-3">
               <button
                 type="button"
                 onClick={switchToManualMode}
