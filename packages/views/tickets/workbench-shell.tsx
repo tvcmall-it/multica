@@ -38,6 +38,7 @@ import {
 import { RAIL_ICON_BUTTON_CLASS } from "../layout/rail-styles";
 import { AccountMenu } from "../layout/account-menu";
 import { CreateTicketDialog } from "./components/create-ticket-dialog";
+import { TicketSettingsSidebar } from "./components/ticket-settings-layout";
 import { TicketSearchDialog } from "./components/ticket-search-dialog";
 import { IssuesEntryIcon } from "./components/ticket-icons";
 import { InitialAvatar } from "./labels";
@@ -323,6 +324,11 @@ export function TicketWorkbenchShell({
         >
           <div className="flex h-full w-[clamp(200px,var(--sidebar-panel-width,280px),320px)] shrink-0 flex-col overflow-hidden border-r border-border">
             <PanelHeader title={spaceTitle} as="h1" />
+            {active === "settings" ? (
+              <TicketSettingsSidebar
+                activeTab={tabParam === "requirements" ? "requirements" : "runtime"}
+              />
+            ) : (
             <PanelBody>
               {active === "dashboard" && (
                 <PanelSection label={t(($) => $.nav.section_views)}>
@@ -518,25 +524,6 @@ export function TicketWorkbenchShell({
                 </>
               )}
 
-              {active === "settings" && (
-                <PanelSection label={t(($) => $.nav.section_settings)}>
-                  <PanelList>
-                    <PanelLink
-                      href={`${ticketPaths.ticketSettings()}?tab=runtime`}
-                      label={t(($) => $.settings.runtime_section)}
-                      active={tabParam !== "requirements"}
-                      icon={<Bot />}
-                    />
-                    <PanelLink
-                      href={`${ticketPaths.ticketSettings()}?tab=requirements`}
-                      label={t(($) => $.nav.settings_requirements)}
-                      active={tabParam === "requirements"}
-                      icon={<SettingsIcon />}
-                    />
-                  </PanelList>
-                </PanelSection>
-              )}
-
               {active === "permissions" && (
                 <PanelSection label={t(($) => $.nav.section_permissions)}>
                   <PanelList>
@@ -557,6 +544,7 @@ export function TicketWorkbenchShell({
                 </PanelSection>
               )}
             </PanelBody>
+            )}
           </div>
         </aside>
 

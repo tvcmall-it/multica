@@ -566,6 +566,10 @@
     "expected_launch_removed": "期望上線時間已清除"
   },
   "settings": {
+    "search": "搜尋設定",
+    "search_clear": "清除搜尋",
+    "search_empty": "沒有匹配的設定",
+    "search_results_other": "{{count}} 個結果",
     "title": "工單智慧體設定",
     "description": "設定工單智慧體使用的固定 Multica 工作區、服務帳號以及允許使用的智慧體。",
     "read_only": "只有工單擁有者或管理員可以修改智慧體設定。",

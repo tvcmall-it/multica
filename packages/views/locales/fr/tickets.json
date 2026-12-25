@@ -568,6 +568,11 @@
     "expected_launch_removed": "Expected launch time removed"
   },
   "settings": {
+    "search": "Rechercher un paramètre",
+    "search_clear": "Effacer la recherche",
+    "search_empty": "Aucun paramètre correspondant",
+    "search_results_one": "{{count}} résultat",
+    "search_results_other": "{{count}} résultats",
     "title": "Ticket agent settings",
     "description": "Configure the fixed Multica workspace, service account, and allowed agents used by ticket agents.",
     "read_only": "Only ticket owners or admins can change agent settings.",

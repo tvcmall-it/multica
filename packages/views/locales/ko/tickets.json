@@ -566,6 +566,10 @@
     "expected_launch_removed": "Expected launch time removed"
   },
   "settings": {
+    "search": "설정 검색",
+    "search_clear": "검색 지우기",
+    "search_empty": "일치하는 설정이 없습니다",
+    "search_results_other": "결과 {{count}}개",
     "title": "Ticket agent settings",
     "description": "Configure the fixed Multica workspace, service account, and allowed agents used by ticket agents.",
     "read_only": "Only ticket owners or admins can change agent settings.",
