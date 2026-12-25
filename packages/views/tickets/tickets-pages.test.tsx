@@ -1499,6 +1499,11 @@ describe("ticket settings page", () => {
     );
     expect(requirements).not.toHaveAttribute("aria-current", "page");
     expect(within(sidebar).getAllByText("Settings").length).toBeGreaterThan(0);
+    const rail = document.querySelector('[data-mc="app-rail"]') as HTMLElement;
+    const railSettings = within(rail).getByRole("link", { name: "Settings" });
+    expect(railSettings).toHaveAttribute("aria-current", "page");
+    expect(railSettings.className).toContain("size-8");
+    expect(railSettings.className).not.toContain("size-12");
     expect(
       screen.getByRole("heading", { name: "Agent runtime" }),
     ).toBeInTheDocument();

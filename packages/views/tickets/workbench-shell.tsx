@@ -194,12 +194,6 @@ export function TicketWorkbenchShell({
       icon: Shield,
       label: t(($) => $.nav.permissions),
     },
-    {
-      id: "settings",
-      href: ticketPaths.ticketSettings(),
-      icon: SettingsIcon,
-      label: t(($) => $.nav.settings),
-    },
   ];
   const visibleRailItems = restrictedNav
     ? railItems.filter((item) => item.id === "tickets")
@@ -299,7 +293,18 @@ export function TicketWorkbenchShell({
               </a>
             </TooltipHint>
           )}
-          <span aria-hidden="true" className="my-1 h-px w-6 bg-border/60" />
+          {!restrictedNav && (
+            <TooltipHint label={t(($) => $.nav.settings)} side="right">
+              <AppLink
+                href={ticketPaths.ticketSettings()}
+                aria-label={t(($) => $.nav.settings)}
+                aria-current={active === "settings" ? "page" : undefined}
+                className={RAIL_ICON_BUTTON_CLASS}
+              >
+                <SettingsIcon />
+              </AppLink>
+            </TooltipHint>
+          )}
           <AccountMenu
             variant="icon"
             minimal
@@ -579,6 +584,20 @@ export function TicketWorkbenchShell({
                   </AppLink>
                 );
               })}
+              {!restrictedNav && (
+                <AppLink
+                  href={ticketPaths.ticketSettings()}
+                  aria-current={active === "settings" ? "page" : undefined}
+                  className={cn(
+                    "shrink-0 rounded-md px-2 py-1 text-caption font-medium transition-colors",
+                    active === "settings"
+                      ? "bg-surface-selected text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {t(($) => $.nav.settings)}
+                </AppLink>
+              )}
             </nav>
             <InitialAvatar name={userName || "?"} size="md" />
           </div>
