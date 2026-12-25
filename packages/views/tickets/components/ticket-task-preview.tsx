@@ -6,8 +6,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { isEditableShortcutTarget, isPortalLayerShortcutTarget } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
-import { useCanonicalIssue } from "@multica/core/issues/canonical-id";
-import { useWorkspaceId } from "@multica/core/hooks";
 import {
   WorkspaceSlugProvider,
 } from "@multica/core/paths";
@@ -25,15 +23,9 @@ import { ArrowLeft, ArrowUpRight, X } from "@multica/ui/icons";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
 import { useT } from "../../i18n";
 import { AppLink } from "../../navigation";
-import { WindowTitleBarProvider } from "../../platform/window-title-bar";
-import {
-  IssueDetail,
-  IssueDetailSkeleton,
-  IssueLoadError,
-  IssueNotFound,
-} from "../../issues/components/issue-detail";
 import { ticketPaths } from "../routes";
 import type { LinkedIssue, Ticket } from "../types";
+import { TicketTaskDetail } from "./ticket-task-detail";
 
 export interface TicketTaskPreviewTask {
   ticket: Ticket;
@@ -41,9 +33,9 @@ export interface TicketTaskPreviewTask {
 }
 
 /**
- * Side preview of a task's linked Multica issue, following the Issues side
- * peek: a right-hand panel with the full issue surface and its actions,
- * opened from a ticket task card without leaving the task board.
+ * Centered preview of a task's linked Multica issue. It reuses the canonical
+ * issue-detail data source but renders the ticket module's independent
+ * TicketTaskDetail surface instead of the workspace Issues page.
  */
 export function TicketTaskPreview({
   task,
@@ -129,75 +121,101 @@ function TaskPreviewPanel({
   const reduceMotion = useReducedMotion();
   const isPresent = useIsPresent();
   return (
-    <motion.aside
-      role="dialog"
-      aria-modal="true"
-      aria-label={ariaLabel}
-      data-testid="task-preview"
-      className={cn(
-        "fixed inset-y-0 right-0 z-50 flex w-[min(640px,100vw)] flex-col border-l border-border bg-background shadow-floating",
-        "[-webkit-app-region:no-drag]",
-        !isPresent && "pointer-events-none",
-      )}
-      initial={
-        reduceMotion
-          ? { opacity: 1, transform: "translateX(0)" }
-          : { opacity: 0, transform: "translateX(16px)" }
-      }
-      animate={{
-        opacity: 1,
-        transform: "translateX(0)",
-        transition: {
-          duration: reduceMotion ? 0 : UI_MOTION_DURATION.standard,
-          ease: UI_EASE_OUT,
-        },
-      }}
-      exit={{
-        opacity: reduceMotion ? 1 : 0,
-        transform: reduceMotion ? "translateX(0)" : "translateX(8px)",
-        transition: {
-          duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast,
-          ease: UI_EASE_OUT,
-        },
-      }}
+    <motion.div
+      className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
+      initial={false}
     >
-      {children}
-    </motion.aside>
+      <motion.aside
+        role="dialog"
+        aria-modal="true"
+        aria-label={ariaLabel}
+        data-testid="task-preview"
+        className={cn(
+          "pointer-events-auto relative flex h-[min(940px,calc(100vh-2rem))] w-[min(1560px,calc(100vw-2rem))] flex-col overflow-hidden rounded-dialog border border-border bg-background shadow-floating",
+          "[-webkit-app-region:no-drag]",
+          !isPresent && "pointer-events-none",
+        )}
+        initial={
+          reduceMotion
+            ? { opacity: 1, scale: 1 }
+            : { opacity: 0, scale: 0.96 }
+        }
+        animate={{
+          opacity: 1,
+          scale: 1,
+          transition: {
+            duration: reduceMotion ? 0 : UI_MOTION_DURATION.standard,
+            ease: UI_EASE_OUT,
+          },
+        }}
+        exit={{
+          opacity: reduceMotion ? 1 : 0,
+          scale: reduceMotion ? 1 : 0.98,
+          transition: {
+            duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast,
+            ease: UI_EASE_IN,
+          },
+        }}
+      >
+        {children}
+      </motion.aside>
+    </motion.div>
   );
 }
 
-function PreviewHeaderActions({
+function PreviewFallback({
   task,
   onClose,
+  children,
 }: {
   task: TicketTaskPreviewTask;
   onClose: () => void;
+  children: React.ReactNode;
 }) {
-  const { t } = useT("issues");
+  const { t: tIssues } = useT("issues");
   const href = ticketPaths.ticketTaskDetail(
     task.issue.identifier || task.issue.issueId,
   );
   return (
-    <div className="flex h-12 shrink-0 items-center justify-end gap-1 border-b border-border px-3">
-      <AppLink
-        href={href}
-        aria-label={t(($) => $.peek.open_full_page)}
-        className={cn(
-          buttonVariants({ variant: "ghost", size: "icon-sm" }),
-          "text-muted-foreground",
-        )}
-      >
-        <ArrowUpRight aria-hidden="true" />
-      </AppLink>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={t(($) => $.peek.close)}
-        className="text-muted-foreground"
-        onClick={onClose}
-      >
-        <X />
-      </Button>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border px-2 sm:px-3">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={tIssues(($) => $.detail.back)}
+          className="shrink-0 text-muted-foreground"
+          onClick={onClose}
+        >
+          <ArrowLeft />
+        </Button>
+        <div className="min-w-0 flex-1 truncate text-label font-medium text-foreground">
+          {task.issue.title}
+        </div>
+        <AppLink
+          href={href}
+          aria-label={tIssues(($) => $.peek.open_full_page)}
+          className={cn(
+            buttonVariants({ variant: "ghost", size: "icon-sm" }),
+            "shrink-0 text-muted-foreground",
+          )}
+        >
+          <ArrowUpRight aria-hidden="true" />
+        </AppLink>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={tIssues(($) => $.peek.close)}
+          className="shrink-0 text-muted-foreground"
+          onClick={onClose}
+        >
+          <X />
+        </Button>
+      </header>
+      <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center">
+        {children}
+      </div>
     </div>
   );
 }
@@ -217,6 +235,11 @@ function TicketTaskPreviewBody({
     slug: string | null;
     wsId: string | null;
   } | null>(null);
+  const restoreWorkspaceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const workspaceSlug = workspace?.slug ?? null;
+  const workspaceId = workspace?.id ?? null;
 
   if (workspace) {
     if (previousWorkspaceRef.current === null) {
@@ -228,146 +251,75 @@ function TicketTaskPreviewBody({
     setCurrentWorkspace(workspace.slug, workspace.id);
   }
 
+  // Restore the previous workspace only after the dialog has actually
+  // unmounted. Deferring the restore by a task keeps React StrictMode's
+  // dev-only effect cleanup from clearing the workspace while this preview is
+  // still mounted (which left issue timeline/run queries without a workspace
+  // header until the next render).
   useEffect(() => {
+    if (!workspaceSlug || !workspaceId) return;
+    if (restoreWorkspaceTimerRef.current) {
+      clearTimeout(restoreWorkspaceTimerRef.current);
+      restoreWorkspaceTimerRef.current = null;
+    }
+    setCurrentWorkspace(workspaceSlug, workspaceId);
     return () => {
-      const previous = previousWorkspaceRef.current;
-      if (previous) {
-        setCurrentWorkspace(previous.slug, previous.wsId);
-      }
+      restoreWorkspaceTimerRef.current = setTimeout(() => {
+        restoreWorkspaceTimerRef.current = null;
+        const pathname =
+          typeof window === "undefined" ? "" : window.location.pathname;
+        // Full task pages and workspace-scoped routes set the active workspace
+        // themselves; restoring the pre-preview value here would clear the
+        // workspace they just selected and break their ambient queries.
+        const destinationOwnsWorkspace =
+          pathname.startsWith(`/${workspaceSlug}/`) ||
+          pathname.startsWith("/tickets/tasks/");
+        if (destinationOwnsWorkspace) return;
+        const previous = previousWorkspaceRef.current;
+        if (previous) {
+          setCurrentWorkspace(previous.slug, previous.wsId);
+        }
+      }, 0);
     };
-  }, []);
+  }, [workspaceId, workspaceSlug]);
 
   if (isLoading) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <PreviewHeaderActions task={task} onClose={onClose} />
-        <div className="flex flex-1 items-center justify-center">
-          <Spinner className="size-5 text-muted-foreground" />
-        </div>
-      </div>
+      <PreviewFallback task={task} onClose={onClose}>
+        <Spinner className="size-5 text-muted-foreground" />
+      </PreviewFallback>
     );
   }
 
   if (!workspace) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <PreviewHeaderActions task={task} onClose={onClose} />
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
-          <p className="text-body text-muted-foreground">
-            {task.issue.workspaceName || task.issue.workspaceSlug}
-          </p>
-        </div>
-      </div>
+      <PreviewFallback task={task} onClose={onClose}>
+        <p className="text-body text-muted-foreground">
+          {task.issue.workspaceName || task.issue.workspaceSlug}
+        </p>
+      </PreviewFallback>
     );
   }
 
+  const routeId = task.issue.identifier || task.issue.issueId;
   return (
     <WorkspaceSlugProvider slug={workspace.slug}>
-      <TicketTaskPreviewIssue task={task} onClose={onClose} />
-    </WorkspaceSlugProvider>
-  );
-}
-
-function TicketTaskPreviewIssue({
-  task,
-  onClose,
-}: {
-  task: TicketTaskPreviewTask;
-  onClose: () => void;
-}) {
-  const { t: tIssues } = useT("issues");
-  const wsId = useWorkspaceId();
-  const routeId = task.issue.identifier || task.issue.issueId;
-  const {
-    canonicalId,
-    issue,
-    isResolving,
-    notFound,
-    loadFailed,
-    isRetrying,
-    retry,
-    hasLoaded,
-  } = useCanonicalIssue(wsId, routeId);
-  const fullHref = ticketPaths.ticketTaskDetail(routeId);
-
-  const leadingAction = (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label={tIssues(($) => $.detail.back)}
-      onClick={onClose}
-    >
-      <ArrowLeft />
-    </Button>
-  );
-  const trailingActions = (
-    <>
-      <AppLink
-        href={fullHref}
-        aria-label={tIssues(($) => $.peek.open_full_page)}
-        className={cn(
-          buttonVariants({ variant: "ghost", size: "icon-sm" }),
-          "text-muted-foreground",
+      <ErrorBoundary
+        resetKeys={[routeId]}
+        fallback={({ error }) => (
+          <PreviewFallback task={task} onClose={onClose}>
+            <p className="text-body text-muted-foreground">{error.message}</p>
+          </PreviewFallback>
         )}
       >
-        <ArrowUpRight aria-hidden="true" />
-      </AppLink>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={tIssues(($) => $.peek.close)}
-        className="text-muted-foreground"
-        onClick={onClose}
-      >
-        <X />
-      </Button>
-    </>
-  );
-
-  if (loadFailed) {
-    return (
-      <IssueLoadError
-        showBackLink={false}
-        leading={leadingAction}
-        onRetry={retry}
-        isRetrying={isRetrying}
-      />
-    );
-  }
-
-  if (isResolving || (!issue && !notFound)) {
-    return <IssueDetailSkeleton leading={leadingAction} />;
-  }
-
-  if (notFound || !canonicalId) {
-    return <IssueNotFound showBackLink={false} leading={leadingAction} />;
-  }
-
-  return (
-    <ErrorBoundary
-      resetKeys={[canonicalId]}
-      fallback={({ error }) => (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex h-12 shrink-0 items-center justify-end gap-1 border-b border-border px-3">
-            {leadingAction}
-            {trailingActions}
-          </div>
-          <div className="flex flex-1 items-center justify-center px-4 text-center text-body text-muted-foreground">
-            {error.message}
-          </div>
-        </div>
-      )}
-    >
-      <WindowTitleBarProvider value={null}>
-        <IssueDetail
-          issueId={canonicalId}
-          skipInitialRefetch={hasLoaded}
-          variant="peek"
-          defaultSidebarOpen={false}
-          leadingAction={leadingAction}
-          trailingActions={trailingActions}
+        <TicketTaskDetail
+          key={routeId}
+          taskId={routeId}
+          ticket={task.ticket}
+          mode="preview"
+          onClose={onClose}
         />
-      </WindowTitleBarProvider>
-    </ErrorBoundary>
+      </ErrorBoundary>
+    </WorkspaceSlugProvider>
   );
 }
