@@ -21,6 +21,22 @@ import (
 
 const agentRunTargetCollection = "collection"
 
+// collectionConfirmMarker is emitted by the requirement collector only after the
+// reporter explicitly confirms ticket creation. The backend strips it from the
+// transcript and uses it to auto-create the ticket, so the dialog needs no
+// "confirm create" button.
+const collectionConfirmMarker = "[[TICKET_CONFIRMED]]"
+
+func stripCollectionConfirmMarker(body string) string {
+	body = strings.ReplaceAll(body, collectionConfirmMarker, "")
+	if idx := strings.LastIndex(body, "[["); idx >= 0 {
+		if strings.HasPrefix(collectionConfirmMarker, body[idx:]) {
+			body = body[:idx]
+		}
+	}
+	return strings.TrimRight(body, " \t\r\n")
+}
+
 type CollectionSession struct {
 	ID            string `json:"id"`
 	MemberID      string `json:"member_id"`
@@ -168,6 +184,10 @@ func (s *Service) collectionStateForSession(ctx context.Context, session Collect
 		if _, err := s.reconcileCollectionRuns(ctx, session.ID); err != nil {
 			slog.Warn("ticket collection reconcile failed", "session_id", session.ID, "error", err)
 		}
+		if updated, err := s.store.GetCollectionSessionByID(ctx, session.ID); err == nil {
+			session = updated
+			configured = session.Status == "active"
+		}
 	}
 	items, err := s.store.ListCollectionMessages(ctx, session.ID, 200)
 	if err != nil {
@@ -297,13 +317,18 @@ func (s *Service) GetCollectionSession(ctx context.Context, p Principal, session
 
 func buildCollectionPrompt(memberName string, history []CollectionMessage, latest string) string {
 	var b strings.Builder
-	b.WriteString("你是工单系统配置的需求收集智能体。你的唯一任务是通过对话帮助提报人把需求收集完整、澄清成一张可受理的工单。\n\n")
+	b.WriteString("你是工单系统配置的需求收集智能体。你的唯一任务是通过对话帮助提报人把需求收集完整、澄清成一张可受理的工单，并在用户明确确认后由系统自动创建工单。\n\n")
 	b.WriteString("重要规则：\n")
 	b.WriteString("- 工单数据属于独立工单系统，不在当前 Multica 工作区中。不要使用 Multica CLI、工作区搜索或读取工作区文档来查找工单；你当前还没有工单编号。\n")
-	b.WriteString("- 不要调用 ticket_create、ticket_create_task、ticket_update、ticket_add_discussion_message 等工单工具；创建工单由用户在对话结束后手动确认，系统会自动把你的最终回复同步到需求收集对话中。\n")
+	b.WriteString("- 不要调用 ticket_create、ticket_create_task、ticket_update、ticket_add_discussion_message 等工单工具；工单创建由系统根据你的确认回复自动完成。\n")
 	b.WriteString("- 通过少量、聚焦的问题澄清：业务背景与痛点、具体诉求、范围边界、期望结果与验收标准、影响范围/优先级、期望上线时间、现有替代方案等；不要重复询问用户已经回答过的信息。\n")
-	b.WriteString("- 当信息足够时，在回复中给出结构化的需求摘要（标题建议、背景、目标、范围、验收标准等），并提示用户可以点击「确认创建工单」。\n")
-	b.WriteString("- 用户只是在打招呼或信息较少时，先用简短友好的回复引导其描述需求。\n")
+	b.WriteString("- 对话流程：\n")
+	b.WriteString("  1. 信息收集完整后，先输出结构化需求摘要并询问用户是否确认创建（请用户回复「确认创建」或直接提出修改）。这一步不要输出确认标记。\n")
+	b.WriteString("  2. 只有用户明确确认创建（例如回复「确认创建」「确认提交」「可以创建」等）后，才输出最终标准化工单摘要，并在摘要最后单独一行输出确认标记：[[TICKET_CONFIRMED]]。系统检测到该标记后会自动创建工单，用户不需要点击任何按钮。\n")
+	b.WriteString("- 最终标准化工单摘要请使用简洁结构，第一行给出标题，例如：\n")
+	b.WriteString("  标题：一句话概括工单（不超过 60 字）\n")
+	b.WriteString("  所属系统：...\n  核心诉求：...\n  期望达成效果：...\n  优先级：高/中/低\n  补充备注：...\n")
+	b.WriteString("- 不要在回复中提及「确认创建工单」按钮，也不要描述或引用确认标记本身；在最终确认前可以请用户回复「确认创建」。\n")
 	b.WriteString("- 默认使用简体中文，用清晰、简洁的 Markdown 输出；如果用户使用其他语言则跟随用户语言。\n\n")
 	b.WriteString("## 最近对话\n")
 	recent := make([]CollectionMessage, 0, len(history))
@@ -441,6 +466,104 @@ func (s *Service) ResetCollectionSession(ctx context.Context, p Principal, sessi
 		}
 	}
 	return s.GetOrCreateCollectionSession(ctx, p)
+}
+
+func cleanCollectionSummaryValue(value string) string {
+	value = strings.TrimSpace(value)
+	value = strings.Trim(value, "*`_ ")
+	return strings.TrimSpace(value)
+}
+
+func collectionTitleFromAgentSummary(summary string) string {
+	extract := func(prefixes []string) string {
+		for _, raw := range strings.Split(summary, "\n") {
+			line := strings.TrimSpace(raw)
+			line = strings.TrimLeft(line, "#>-*• \t`")
+			for _, prefix := range prefixes {
+				if strings.HasPrefix(strings.ToLower(line), strings.ToLower(prefix)) {
+					value := cleanCollectionSummaryValue(line[len(prefix):])
+					if value != "" {
+						return truncateText(value, 80)
+					}
+				}
+			}
+		}
+		return ""
+	}
+	if title := extract([]string{"标题：", "标题:", "title:", "title："}); title != "" {
+		return title
+	}
+	if core := extract([]string{"核心诉求：", "核心诉求:"}); core != "" {
+		return truncateText(cleanCollectionSummaryValue(core), 80)
+	}
+	return ""
+}
+
+func collectionTypeFromSummary(summary string) string {
+	lower := strings.ToLower(summary)
+	if strings.Contains(summary, "缺陷") || strings.Contains(lower, "bug") {
+		return "bug"
+	}
+	return "feature"
+}
+
+func collectionPriorityFromSummary(summary string) string {
+	for _, raw := range strings.Split(summary, "\n") {
+		line := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(raw), "#>-*• \t`"))
+		for _, prefix := range []string{"优先级：", "优先级:", "priority:", "priority："} {
+			if strings.HasPrefix(strings.ToLower(line), strings.ToLower(prefix)) {
+				value := cleanCollectionSummaryValue(line[len(prefix):])
+				switch {
+				case strings.Contains(value, "紧急") || strings.Contains(strings.ToLower(value), "urgent") || strings.Contains(strings.ToLower(value), "p0"):
+					return "p0"
+				case strings.Contains(value, "高") || strings.Contains(strings.ToLower(value), "high") || strings.Contains(strings.ToLower(value), "p1"):
+					return "p1"
+				case strings.Contains(value, "低") || strings.Contains(strings.ToLower(value), "low") || strings.Contains(strings.ToLower(value), "p3"):
+					return "p3"
+				default:
+					return "p2"
+				}
+			}
+		}
+	}
+	return "p2"
+}
+
+// autoCommitCollectionSession creates the ticket from the collector's confirmed
+// summary. It runs from reconcile after the marker-bearing final reply lands.
+func (s *Service) autoCommitCollectionSession(ctx context.Context, sessionID, summary string) error {
+	session, err := s.store.GetCollectionSessionByID(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if session.Status != "active" {
+		return nil
+	}
+	member, err := s.store.GetMemberByID(ctx, session.MemberID)
+	if err != nil {
+		return err
+	}
+	messages, err := s.store.ListCollectionMessages(ctx, sessionID, 200)
+	if err != nil {
+		return err
+	}
+	title := collectionTitleFromAgentSummary(summary)
+	if title == "" {
+		title = collectionTitleFromMessages(messages)
+	}
+	if title == "" {
+		title = "需求收集工单"
+	}
+	expectedLaunch := s.now().AddDate(0, 0, 14).Format("2006-01-02")
+	_, err = s.CommitCollectionSession(ctx, Principal{UserID: member.UserID, Member: member}, sessionID, CreateTicketInput{
+		Title:              title,
+		Description:        summary,
+		Type:               collectionTypeFromSummary(summary),
+		Priority:           collectionPriorityFromSummary(summary),
+		Source:             "business",
+		ExpectedLaunchedAt: expectedLaunch,
+	})
+	return err
 }
 
 func collectionTitleFromMessages(messages []CollectionMessage) string {
@@ -668,10 +791,12 @@ func (s *Service) reconcileCollectionRuns(ctx context.Context, sessionID string)
 			}
 		case "completed":
 			assistant, msgErr := s.queries.GetChatMessageByTaskAssistant(ctx, taskID)
-			content := ""
+			rawContent := ""
 			if msgErr == nil {
-				content = strings.TrimSpace(assistant.Content)
+				rawContent = strings.TrimSpace(assistant.Content)
 			}
+			confirmed := strings.Contains(rawContent, collectionConfirmMarker)
+			content := strings.TrimSpace(stripCollectionConfirmMarker(rawContent))
 			s.unregisterAgentStream(run.ChatTaskID)
 			if content == "" {
 				errMsg := "智能体未返回内容"
@@ -680,6 +805,13 @@ func (s *Service) reconcileCollectionRuns(ctx context.Context, sessionID string)
 			} else {
 				_ = s.store.FinishCollectionMessage(ctx, run.ReplyMessageID, content, "complete", "")
 				_ = s.store.CompleteCollectionRun(ctx, run.ID)
+				if confirmed {
+					if commitErr := s.autoCommitCollectionSession(ctx, run.SessionID, content); commitErr != nil {
+						errMsg := truncateText("自动创建工单失败："+commitErr.Error(), 500)
+						_ = s.store.FailCollectionRun(ctx, run.ID, errMsg)
+						_ = s.store.FinishCollectionMessage(ctx, run.ReplyMessageID, content, "failed", errMsg)
+					}
+				}
 			}
 			changed = true
 			notifyMessageID = run.ReplyMessageID

@@ -524,11 +524,12 @@ func (s *Service) handleAgentTaskMessage(ctx context.Context, msg protocol.TaskM
 	ticketID, collectionSessionID, replyMessageID, target := state.ticketID, state.collectionSessionID, state.replyMessageID, state.target
 	s.streamMu.Unlock()
 	if target == agentRunTargetCollection {
-		if err := s.store.UpdateCollectionMessageBody(ctx, replyMessageID, next); err != nil {
+		stored := stripCollectionConfirmMarker(next)
+		if err := s.store.UpdateCollectionMessageBody(ctx, replyMessageID, stored); err != nil {
 			slog.Warn("ticket collection stream update failed", "session_id", collectionSessionID, "error", err)
 			return
 		}
-		s.publishCollectionDelta(collectionSessionID, replyMessageID, next)
+		s.publishCollectionDelta(collectionSessionID, replyMessageID, stored)
 		return
 	}
 	if target == agentRunTargetComment {

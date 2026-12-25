@@ -984,6 +984,85 @@ func TestTicketCollectionAgentChatAndCommit(t *testing.T) {
 	})
 }
 
+func TestCollectionConfirmMarkerStripping(t *testing.T) {
+	cases := map[string]string{
+		"summary\n[[TICKET_CONFIRMED]]":     "summary",
+		"summary\n[[TICKET_CONF":            "summary",
+		"summary [[TICKET_CONFIRMED]] done": "summary  done",
+		"plain summary":                     "plain summary",
+	}
+	for input, want := range cases {
+		if got := stripCollectionConfirmMarker(input); got != want {
+			t.Errorf("stripCollectionConfirmMarker(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestTicketCollectionAgentConfirmedReplyAutoCreatesTicket(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	isolateTicketAgentSettings(t, env)
+	runtimeID := env.fx.Runtime(t, "ticket-collection-auto-runtime")
+	agentID := env.fx.Agent(t, "需求收集专员", runtimeID)
+	t.Cleanup(func() { _, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1::uuid`, agentID) })
+	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
+		WorkspaceID:                 env.workspaceID,
+		ActorUserID:                 env.userID,
+		Allowlist:                   []string{agentID},
+		RequirementCollectorAgentID: agentID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	env.svc.taskSvc = service.NewTaskService(env.svc.queries, testPool, nil, events.New())
+	state, err := env.svc.GetOrCreateCollectionSession(ctx, env.owner)
+	if err != nil || state.Session == nil {
+		t.Fatalf("get collection session: %+v err=%v", state, err)
+	}
+	sessionID := state.Session.ID
+	if _, err := env.svc.PostCollectionMessage(ctx, env.owner, sessionID, CollectionMessageInput{Body: "智能刊登列表打开报 404"}); err != nil {
+		t.Fatalf("post collection message: %v", err)
+	}
+	runs, err := env.svc.store.ListPendingCollectionRuns(ctx, sessionID)
+	if err != nil || len(runs) != 1 || runs[0].ChatTaskID == "" {
+		t.Fatalf("collection run not created: %+v err=%v", runs, err)
+	}
+	run := runs[0]
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1::uuid`, run.ChatTaskID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1::uuid`, run.ChatSessionID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1::uuid`, run.ChatSessionID)
+	})
+	summary := "标题：智能刊登列表页 404 异常修复\n\n核心诉求：打开智能刊登列表页报 404，无法查看数据\n期望达成效果：页面正常打开\n优先级：高\n[[TICKET_CONFIRMED]]"
+	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1::uuid`, run.ChatTaskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO chat_message (chat_session_id, role, content, task_id) VALUES ($1::uuid, 'assistant', $2, $3::uuid)`,
+		run.ChatSessionID, summary, run.ChatTaskID); err != nil {
+		t.Fatal(err)
+	}
+	state, err = env.svc.GetCollectionSession(ctx, env.owner, sessionID)
+	if err != nil {
+		t.Fatalf("get collection state after confirmed reply: %v", err)
+	}
+	if state.Session == nil || state.Session.Status != "committed" || state.Session.TicketID == "" {
+		t.Fatalf("expected collection session committed with ticket: %+v", state)
+	}
+	if len(state.Items) != 2 || state.Items[1].Status != "complete" || strings.Contains(state.Items[1].Body, collectionConfirmMarker) || !strings.Contains(state.Items[1].Body, "智能刊登列表页 404 异常修复") {
+		t.Fatalf("unexpected confirmed reply message: %+v", state.Items)
+	}
+	ticket, err := env.svc.GetTicket(ctx, env.owner, state.Session.TicketID)
+	if err != nil {
+		t.Fatalf("load auto-created ticket: %v", err)
+	}
+	if ticket.Title != "智能刊登列表页 404 异常修复" || ticket.Description == "" || strings.Contains(ticket.Description, collectionConfirmMarker) || ticket.Priority != "p1" || ticket.ExpectedLaunchedAt == "" {
+		t.Fatalf("unexpected auto-created ticket: %+v", ticket)
+	}
+	again, err := env.svc.GetCollectionSession(ctx, env.owner, sessionID)
+	if err != nil || again.Session == nil || again.Session.TicketID != ticket.ID {
+		t.Fatalf("auto-created ticket not persisted: %+v err=%v", again, err)
+	}
+}
+
 func TestTicketCommentMentionTriggersAgentReply(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()

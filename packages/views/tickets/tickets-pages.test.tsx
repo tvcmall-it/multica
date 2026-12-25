@@ -1049,7 +1049,7 @@ describe("ticket workbench pages", () => {
     }
   });
 
-  it("collects requirements through the configured agent and creates a ticket on confirmation", async () => {
+  it("collects requirements and creates the ticket automatically when the agent confirms", async () => {
     const sessionDto = {
       id: "collection-1",
       member_id: "m-1",
@@ -1077,8 +1077,12 @@ describe("ticket workbench pages", () => {
     const postSpy = vi
       .spyOn(ticketApi, "postCollectionMessage")
       .mockImplementation(async (_sessionId, body) => ({
-        configured: true,
-        session: sessionDto,
+        configured: false,
+        session: {
+          ...sessionDto,
+          status: "committed",
+          ticket_id: "ticket-1",
+        },
         agent: agentDto,
         items: [
           {
@@ -1097,7 +1101,7 @@ describe("ticket workbench pages", () => {
             author_type: "agent",
             author_agent_id: "agent-1",
             author_name: "需求收集专家",
-            body: "已整理：目标用户为产品经理，验收标准为可自动生成摘要。",
+            body: "标题：优化工单列表导出\n\n核心诉求：支持筛选后批量导出",
             status: "complete",
             created_at: "2026-12-25T10:02:00Z",
             updated_at: "2026-12-25T10:02:00Z",
@@ -1108,7 +1112,7 @@ describe("ticket workbench pages", () => {
       id: "ticket-1",
       ticket_number: "TKT-501",
       title: "优化工单列表导出",
-      description: "已整理：目标用户为产品经理，验收标准为可自动生成摘要。",
+      description: "标题：优化工单列表导出",
       type: "feature",
       priority: "p2",
       status: "pending",
@@ -1129,8 +1133,8 @@ describe("ticket workbench pages", () => {
       project_ids: [],
       available_transitions: ["accepted"],
     };
-    const commitSpy = vi
-      .spyOn(ticketApi, "commitCollectionSession")
+    const getTicketSpy = vi
+      .spyOn(ticketApi, "getTicket")
       .mockResolvedValue(createdDto);
     const onCreated = vi.fn();
     const onOpenChange = vi.fn();
@@ -1160,39 +1164,13 @@ describe("ticket workbench pages", () => {
         }),
       );
       expect(
-        await within(dialog).findByText(/验收标准为可自动生成摘要/),
-      ).toBeInTheDocument();
-      const confirmButton = within(dialog).getByRole("button", {
-        name: "Confirm and create ticket",
-      });
-      await waitFor(() => expect(confirmButton).toBeEnabled());
-      fireEvent.click(confirmButton);
-      expect(
-        within(dialog).getByRole("heading", { name: "Confirm ticket details" }),
-      ).toBeInTheDocument();
-      expect(
-        within(dialog).getByRole("textbox", { name: "Ticket title" }),
-      ).toHaveValue("优化工单列表导出");
-      expect(
-        (
-          within(dialog).getByRole("textbox", {
-            name: "Requirement description",
-          }) as HTMLTextAreaElement
-        ).value,
-      ).toContain("已整理：目标用户为产品经理");
-      fireEvent.click(
-        within(dialog).getByRole("button", { name: "Confirm and create ticket" }),
+        within(dialog).queryByRole("button", {
+          name: /Confirm and create ticket/i,
+        }),
+      ).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect(getTicketSpy).toHaveBeenCalledWith("ticket-1"),
       );
-      await waitFor(() => expect(commitSpy).toHaveBeenCalledTimes(1));
-      expect(commitSpy).toHaveBeenCalledWith("collection-1", {
-        title: "优化工单列表导出",
-        description: expect.stringContaining("已整理：目标用户为产品经理"),
-        type: "feature",
-        priority: "p2",
-        source: "business",
-        expected_launched_at: addDaysDateOnly(14),
-        related_ticket_id: undefined,
-      });
       await waitFor(() =>
         expect(onCreated).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -1201,10 +1179,11 @@ describe("ticket workbench pages", () => {
           }),
         ),
       );
+      expect(onOpenChange).toHaveBeenCalledWith(false);
     } finally {
       getSessionSpy.mockRestore();
       postSpy.mockRestore();
-      commitSpy.mockRestore();
+      getTicketSpy.mockRestore();
     }
   });
 });

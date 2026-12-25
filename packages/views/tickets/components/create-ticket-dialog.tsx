@@ -49,11 +49,7 @@ import { PriorityIcon, useTicketLabels } from "../labels";
 import { toast } from "sonner";
 import { ticketApi } from "../api";
 import { importCreatedTicket } from "../api-sync";
-import {
-  buildCollectionDescription,
-  collectionErrorMessage,
-  deriveCollectionTitle,
-} from "../collection";
+import { collectionErrorMessage } from "../collection";
 import {
   addTicket,
   findMockTicket,
@@ -131,11 +127,9 @@ export function CreateTicketDialog({
   } = useTicketCollectionConversation();
   const [collectionBody, setCollectionBody] = useState("");
   const [collectionEditorKey, setCollectionEditorKey] = useState(0);
-  const [collectionConfirming, setCollectionConfirming] = useState(false);
-  const [collectionTitle, setCollectionTitle] = useState("");
-  const [collectionDescription, setCollectionDescription] = useState("");
-  const [committingCollection, setCommittingCollection] = useState(false);
   const collectionEditorRef = useRef<ContentEditorRef>(null);
+  const handledCommittedTicketRef = useRef("");
+  const finishCreatedRef = useRef<(ticket: Ticket) => void>(() => {});
 
   const [titleSeed, setTitleSeed] = useState(defaults?.title ?? "");
   const titleValueRef = useRef(defaults?.title ?? "");
@@ -180,10 +174,7 @@ export function CreateTicketDialog({
     clearCollection();
     setCollectionBody("");
     setCollectionEditorKey((key) => key + 1);
-    setCollectionConfirming(false);
-    setCollectionTitle("");
-    setCollectionDescription("");
-    setCommittingCollection(false);
+    handledCommittedTicketRef.current = "";
     setTitleSeed(defaults?.title ?? "");
     titleValueRef.current = defaults?.title ?? "";
     setHasTitle(Boolean((defaults?.title ?? "").trim()));
@@ -225,22 +216,20 @@ export function CreateTicketDialog({
   const collectionHasPending = collectionState.items.some(
     (item) => item.status === "pending",
   );
-  const collectionHasMessages = collectionState.items.some(
-    (item) => item.authorType === "member" && item.status === "complete",
-  );
   const collectionReady =
     collectionState.configured &&
     collectionState.session?.status === "active";
+  const committedCollectionTicketId =
+    collectionState.session?.status === "committed"
+      ? collectionState.session.ticketId
+      : undefined;
 
   const finishCreated = (created: Ticket) => {
     onCreated?.(created);
+    handledCommittedTicketRef.current = "";
     clearCollection();
     setCollectionBody("");
     setCollectionEditorKey((key) => key + 1);
-    setCollectionConfirming(false);
-    setCollectionTitle("");
-    setCollectionDescription("");
-    setCommittingCollection(false);
     setMode("manual");
     if (keepOpen) {
       setTitleSeed("");
@@ -254,6 +243,32 @@ export function CreateTicketDialog({
     }
     onOpenChange(false);
   };
+  finishCreatedRef.current = finishCreated;
+
+  useEffect(() => {
+    if (
+      !committedCollectionTicketId ||
+      handledCommittedTicketRef.current === committedCollectionTicketId
+    ) {
+      return;
+    }
+    handledCommittedTicketRef.current = committedCollectionTicketId;
+    let cancelled = false;
+    void ticketApi
+      .getTicket(committedCollectionTicketId)
+      .then((dto) => {
+        if (cancelled) return;
+        finishCreatedRef.current(importCreatedTicket(dto));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        handledCommittedTicketRef.current = "";
+        toast.error(t(($) => $.collection.create_failed));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [committedCollectionTicketId, t]);
 
   const submitManual = (event?: FormEvent) => {
     event?.preventDefault();
@@ -317,7 +332,6 @@ export function CreateTicketDialog({
 
   const switchToManualMode = () => {
     setMode("manual");
-    setCollectionConfirming(false);
     if (expanded && !description.trim()) {
       setDescription(t(($) => $.create.description_template));
     }
@@ -344,7 +358,6 @@ export function CreateTicketDialog({
       .filter(Boolean)
       .join("\n\n");
     setMode("agent");
-    setCollectionConfirming(false);
     setCollectionBody("");
     setCollectionEditorKey((key) => key + 1);
     void startCollection(seed);
@@ -386,60 +399,8 @@ export function CreateTicketDialog({
       await resetCollection();
       setCollectionBody("");
       setCollectionEditorKey((key) => key + 1);
-      setCollectionConfirming(false);
-      setCollectionTitle("");
-      setCollectionDescription("");
     } catch {
       toast.error(t(($) => $.collection.load_failed));
-    }
-  };
-
-  const openCollectionConfirm = () => {
-    if (!collectionReady || collectionHasPending || collectionSending || !collectionHasMessages) {
-      return;
-    }
-    const manualTitle = titleValueRef.current.trim();
-    setCollectionTitle(
-      manualTitle || deriveCollectionTitle(collectionState.items),
-    );
-    setCollectionDescription(
-      buildCollectionDescription(collectionState.items),
-    );
-    setCollectionConfirming(true);
-  };
-
-  const submitCollection = async () => {
-    if (!collectionState.session || committingCollection) return;
-    const title =
-      collectionTitle.trim() ||
-      deriveCollectionTitle(collectionState.items);
-    if (!title) return;
-    setCommittingCollection(true);
-    try {
-      const createdDto = await ticketApi.commitCollectionSession(
-        collectionState.session.id,
-        {
-          title,
-          description: collectionDescription.trim(),
-          type,
-          priority,
-          source,
-          expected_launched_at: expectedLaunchedAt || undefined,
-          related_ticket_id: relatedTicketId || undefined,
-        },
-      );
-      const created = importCreatedTicket(createdDto);
-      finishCreated(created);
-    } catch (error) {
-      const { code } = collectionErrorMessage(error);
-      toast.error(
-        code === "collection_reply_pending"
-          ? t(($) => $.collection.pending)
-          : t(($) => $.collection.create_failed),
-      );
-      void reloadCollection();
-    } finally {
-      setCommittingCollection(false);
     }
   };
 
@@ -529,243 +490,83 @@ export function CreateTicketDialog({
 
         {mode === "agent" ? (
           <>
-            {collectionConfirming ? (
+            <TicketCollectionMessages
+              state={collectionState}
+              loading={collectionLoading}
+              error={collectionError}
+            />
+            <div className="shrink-0 border-t border-border/60 bg-surface-raised p-3">
               <div
-                data-mc="ticket-collection-confirm"
-                className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pb-3"
+                data-mc="ticket-collection-composer"
+                className="mx-auto w-full max-w-3xl rounded-xl border border-border/70 bg-background/70 px-3 pt-2.5 pb-2 transition-colors focus-within:border-foreground/20"
               >
-                <h3 className="text-label font-semibold">
-                  {t(($) => $.collection.confirm_title)}
-                </h3>
-                <input
-                  type="text"
-                  aria-label={t(($) => $.collection.confirm_title_placeholder)}
-                  value={collectionTitle}
-                  onChange={(event) => setCollectionTitle(event.target.value)}
-                  placeholder={t(($) => $.collection.confirm_title_placeholder)}
-                  disabled={committingCollection}
-                  className="h-9 w-full shrink-0 rounded-md border border-border bg-background px-3 text-title font-semibold outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
-                />
-                <textarea
-                  aria-label={t(($) => $.collection.confirm_description_placeholder)}
-                  value={collectionDescription}
-                  onChange={(event) =>
-                    setCollectionDescription(event.target.value)
-                  }
-                  placeholder={t(($) => $.collection.confirm_description_placeholder)}
-                  disabled={committingCollection}
-                  className="min-h-0 flex-1 resize-none rounded-md border border-border bg-background px-3 py-2 text-body leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
-                />
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                  <PropertyPill
-                    valueIcon={<TicketSourceIcon source={source} />}
-                    label={t(($) => $.common.source)}
-                    value={labels.source[source]}
-                    options={WORKBENCH_SOURCES.map((value) => ({
-                      value,
-                      label: labels.source[value],
-                      icon: <TicketSourceIcon source={value} />,
-                    }))}
-                    onChange={(value) => changeSource(value as TicketSource)}
-                  />
-                  <PropertyPill
-                    valueIcon={<TicketTypeIcon type={type} />}
-                    label={t(($) => $.common.type)}
-                    value={labels.type[type]}
-                    options={typeOptions.map((value) => ({
-                      value,
-                      label: labels.type[value],
-                      icon: <TicketTypeIcon type={value} />,
-                    }))}
-                    onChange={(value) => setType(value as TicketType)}
-                  />
-                  <PropertyPill
-                    iconPriority={priority}
-                    label={t(($) => $.common.priority)}
-                    value={labels.priority[priority]}
-                    options={(["p0", "p1", "p2", "p3"] as TicketPriority[]).map(
-                      (value) => ({
-                        value,
-                        label: labels.priority[value],
-                        icon: <PriorityIcon priority={value} />,
-                      }),
-                    )}
-                    onChange={(value) => setPriority(value as TicketPriority)}
-                  />
-                  <SharedDateOnlyPicker
-                    value={expectedLaunchedAt || null}
-                    onChange={(value) => setExpectedLaunchedAt(value ?? "")}
-                    icon={
-                      <CalendarDays className="size-3.5 text-muted-foreground" />
-                    }
-                    placeholder={t(($) => $.detail.no_expected_launch_time)}
-                    emptyLabel={t(($) => $.detail.no_expected_launch_time)}
-                    minDate={todayDateOnly()}
-                    triggerRender={<PillButton />}
-                    trigger={
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="max-w-40 truncate">
-                          <span className="text-muted-foreground">
-                            {t(($) => $.detail.expected_launch_time)}
-                          </span>
-                          <span className="text-foreground">
-                            {" · "}
-                            {expectedLaunchedAt
-                              ? formatDateOnly(
-                                  expectedLaunchedAt,
-                                  {
-                                    year: "numeric",
-                                    month: "short",
-                                    day: "numeric",
-                                  },
-                                  locale,
-                                )
-                              : t(($) => $.detail.no_expected_launch_time)}
-                          </span>
-                        </span>
-                      </span>
-                    }
-                    align="start"
-                  />
-                </div>
-                <p className="shrink-0 text-caption text-muted-foreground">
-                  {t(($) => $.collection.confirm_hint)}
-                </p>
-              </div>
-            ) : (
-              <>
-                <TicketCollectionMessages
-                  state={collectionState}
-                  loading={collectionLoading}
-                  error={collectionError}
-                />
-                <div className="shrink-0 border-t border-border/60 bg-surface-raised p-3">
-                  <div
-                    data-mc="ticket-collection-composer"
-                    className="mx-auto w-full max-w-3xl rounded-xl border border-border/70 bg-background/70 px-3 pt-2.5 pb-2 transition-colors focus-within:border-foreground/20"
-                  >
-                    <div
-                      className={cn(
-                        "max-h-[24vh] overflow-y-auto",
-                        (collectionSending ||
-                          collectionHasPending ||
-                          !collectionReady) &&
-                          "pointer-events-none opacity-60",
-                      )}
-                    >
-                      <ContentEditor
-                        key={`ticket-collection-${formResetKey}-${collectionEditorKey}`}
-                        ref={collectionEditorRef}
-                        defaultValue=""
-                        placeholder={t(($) => $.collection.placeholder)}
-                        ariaLabel={t(($) => $.collection.placeholder)}
-                        onUpdate={setCollectionBody}
-                        onSubmit={() => void handleSendCollection()}
-                        onEnter={() => void handleSendCollection()}
-                        onUploadFile={uploadTicketEditorFile}
-                        disableMentions
-                        debounceMs={100}
-                        className="min-h-14 text-body leading-relaxed text-foreground"
-                      />
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                      <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground">
-                        {collectionHasPending || collectionSending
-                          ? t(($) => $.collection.pending)
-                          : collectionState.agent?.description ?? ""}
-                      </span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => void handleSendCollection()}
-                        disabled={
-                          !collectionBody.trim() ||
-                          collectionSending ||
-                          collectionHasPending ||
-                          !collectionReady
-                        }
-                        className="shrink-0"
-                      >
-                        <Send className="size-3.5" />
-                        {collectionSending
-                          ? t(($) => $.collection.sending)
-                          : t(($) => $.collection.send)}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              </>
-            )}
-
-            <div className="grid shrink-0 grid-cols-[auto_1fr] items-center gap-x-2 gap-y-2.5 border-t px-4 py-3 sm:flex sm:flex-wrap">
-              {collectionConfirming ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setCollectionConfirming(false)}
-                    disabled={committingCollection}
-                    className="flex shrink-0 cursor-pointer items-center gap-1.5 justify-self-end rounded-sm px-2 py-1 text-caption text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground disabled:opacity-50 sm:mr-auto"
-                  >
-                    <ArrowLeftRight className="size-3.5" />
-                    {t(($) => $.collection.back_to_chat)}
-                  </button>
-                  <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-caption text-muted-foreground select-none">
-                    <Switch
-                      size="sm"
-                      checked={keepOpen}
-                      onCheckedChange={setKeepOpen}
-                    />
-                    {t(($) => $.create.create_another)}
-                  </label>
-                  <Button
-                    size="sm"
-                    onClick={() => void submitCollection()}
-                    disabled={
-                      committingCollection ||
-                      !collectionTitle.trim() ||
-                      collectionHasPending
-                    }
-                    className="justify-self-end"
-                  >
-                    {t(($) => $.collection.confirm_create)}
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <div className="flex min-h-7 items-center gap-2 sm:mr-auto">
-                    <button
-                      type="button"
-                      onClick={switchToManualMode}
-                      className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-sm px-2 py-1 text-caption text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-                    >
-                      <ArrowLeftRight className="size-3.5" />
-                      {t(($) => $.create.switch_to_manual)}
-                    </button>
-                  </div>
-                  <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-caption text-muted-foreground select-none">
-                    <Switch
-                      size="sm"
-                      checked={keepOpen}
-                      onCheckedChange={setKeepOpen}
-                    />
-                    {t(($) => $.create.create_another)}
-                  </label>
-                  <Button
-                    size="sm"
-                    onClick={openCollectionConfirm}
-                    disabled={
-                      !collectionReady ||
+                <div
+                  className={cn(
+                    "max-h-[24vh] overflow-y-auto",
+                    (collectionSending ||
                       collectionHasPending ||
+                      !collectionReady) &&
+                      "pointer-events-none opacity-60",
+                  )}
+                >
+                  <ContentEditor
+                    key={`ticket-collection-${formResetKey}-${collectionEditorKey}`}
+                    ref={collectionEditorRef}
+                    defaultValue=""
+                    placeholder={t(($) => $.collection.placeholder)}
+                    ariaLabel={t(($) => $.collection.placeholder)}
+                    onUpdate={setCollectionBody}
+                    onSubmit={() => void handleSendCollection()}
+                    onEnter={() => void handleSendCollection()}
+                    onUploadFile={uploadTicketEditorFile}
+                    disableMentions
+                    debounceMs={100}
+                    className="min-h-14 text-body leading-relaxed text-foreground"
+                  />
+                </div>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground">
+                    {collectionHasPending || collectionSending
+                      ? t(($) => $.collection.pending)
+                      : collectionState.agent?.description ?? ""}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => void handleSendCollection()}
+                    disabled={
+                      !collectionBody.trim() ||
                       collectionSending ||
-                      !collectionHasMessages
+                      collectionHasPending ||
+                      !collectionReady
                     }
-                    className="justify-self-end"
+                    className="shrink-0"
                   >
-                    {t(($) => $.collection.confirm_create)}
+                    <Send className="size-3.5" />
+                    {collectionSending
+                      ? t(($) => $.collection.sending)
+                      : t(($) => $.collection.send)}
                   </Button>
-                </>
-              )}
+                </div>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t px-4 py-3">
+              <button
+                type="button"
+                onClick={switchToManualMode}
+                className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-sm px-2 py-1 text-caption text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+              >
+                <ArrowLeftRight className="size-3.5" />
+                {t(($) => $.create.switch_to_manual)}
+              </button>
+              <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-caption text-muted-foreground select-none">
+                <Switch
+                  size="sm"
+                  checked={keepOpen}
+                  onCheckedChange={setKeepOpen}
+                />
+                {t(($) => $.create.create_another)}
+              </label>
             </div>
           </>
         ) : (
