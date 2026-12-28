@@ -1,4 +1,5 @@
 export { TicketsWorkbenchPage } from "./tickets-workbench-page";
+export { TicketsInboxPage } from "./tickets-inbox-page";
 export { TicketsTasksPage } from "./tickets-tasks-page";
 export { TicketDetailPage } from "./ticket-detail-page";
 export { TicketsVersionsPage } from "./tickets-versions-page";

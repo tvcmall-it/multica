@@ -6,6 +6,7 @@ const encode = (value: string) => encodeURIComponent(value);
  */
 export const ticketPaths = {
   tickets: () => "/tickets",
+  ticketsInbox: () => "/tickets/inbox",
   ticketsTasks: () => "/tickets/tasks",
   ticketTaskDetail: (id: string) => `/tickets/tasks/${encode(id)}`,
   ticketDetail: (id: string) => `/tickets/${encode(id)}`,

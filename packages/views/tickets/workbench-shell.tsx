@@ -10,6 +10,7 @@ import {
   CircleAlert,
   CircleUser,
   FolderKanban,
+  Inbox,
   Layers,
   ListTodo,
   Milestone,
@@ -85,6 +86,7 @@ export function TicketWorkbenchShell({
   active: WorkbenchSection;
 }) {
   const { t } = useT("tickets");
+  const { t: tInbox } = useT("inbox");
   const user = useAuthStore((state) => state.user);
   const navigation = useOptionalNavigation();
   const projectParam = navigation?.searchParams.get("project") ?? "";
@@ -95,6 +97,7 @@ export function TicketWorkbenchShell({
   const onTasksPage =
     pathname === ticketPaths.ticketsTasks() ||
     pathname.startsWith(`${ticketPaths.ticketsTasks()}/`);
+  const onInboxPage = pathname === ticketPaths.ticketsInbox();
   const tasksHref = (view?: "my_work" | "working" | "subscribed") =>
     view ? `${ticketPaths.ticketsTasks()}?view=${view}` : ticketPaths.ticketsTasks();
   const userName = user?.name || user?.email || "";
@@ -371,22 +374,28 @@ export function TicketWorkbenchShell({
                   <PanelSection label={t(($) => $.nav.section_views)}>
                     <PanelList>
                       <PanelLink
+                        href={ticketPaths.ticketsInbox()}
+                        label={tInbox(($) => $.page.title)}
+                        active={onInboxPage}
+                        icon={<Inbox />}
+                      />
+                      <PanelLink
                         href={ticketPaths.tickets()}
                         label={t(($) => $.nav.all_tickets)}
-                        active={!onTasksPage && !scopeParam && !projectParam}
+                        active={!onInboxPage && !onTasksPage && !scopeParam && !projectParam}
                         icon={<ListTodo />}
                         trailing={<PanelCount value={allTicketCount} />}
                       />
                       <PanelLink
                         href={`${ticketPaths.tickets()}?scope=mine`}
                         label={t(($) => $.nav.mine)}
-                        active={!onTasksPage && scopeParam === "mine"}
+                        active={!onInboxPage && !onTasksPage && scopeParam === "mine"}
                         icon={<CircleUser />}
                       />
                       <PanelLink
                         href={`${ticketPaths.tickets()}?scope=submitted`}
                         label={t(($) => $.nav.submitted)}
-                        active={!onTasksPage && scopeParam === "submitted"}
+                        active={!onInboxPage && !onTasksPage && scopeParam === "submitted"}
                         icon={<Send />}
                       />
                     </PanelList>
