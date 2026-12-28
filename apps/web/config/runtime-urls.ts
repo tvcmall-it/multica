@@ -114,6 +114,15 @@ function isLoopbackHostname(hostname: string): boolean {
   return LOOPBACK_HOSTNAMES.has(normalized) || normalized.startsWith("127.");
 }
 
+function isLoopbackUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false;
+  try {
+    return isLoopbackHostname(new URL(rawUrl).hostname);
+  } catch {
+    return false;
+  }
+}
+
 function requestHostname(hostHeader: string | undefined): string | undefined {
   const raw = hostHeader?.split(",")[0]?.trim();
   if (!raw) return undefined;
@@ -151,6 +160,14 @@ export function resolveBrowserRuntimeUrlsForRequest(
   const wsUrl = resolveBrowserWsUrl(env);
   const hostname = requestHostname(hostHeader);
   if (!hostname || isLoopbackHostname(hostname)) {
+    // A loopback page can be opened as either localhost or 127.0.0.1. Using
+    // the other spelling for the API makes the browser perform a credentialed
+    // cross-origin request, and local server processes often allow only the
+    // configured spelling. Keep local browser traffic same-origin so Next's
+    // /api and /ws proxy handles it without a CORS preflight.
+    if (hostname !== undefined && isLoopbackHostname(hostname) && isLoopbackUrl(apiBaseUrl)) {
+      return { apiBaseUrl: undefined, wsUrl: undefined };
+    }
     return { apiBaseUrl, wsUrl };
   }
   return {

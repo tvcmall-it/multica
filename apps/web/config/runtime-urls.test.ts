@@ -408,10 +408,14 @@ describe("resolveBrowserRuntimeUrlsForRequest", () => {
     NEXT_PUBLIC_WS_URL: "ws://localhost:18211/ws",
   };
 
-  it("keeps loopback URLs unchanged for localhost requests", () => {
+  it("uses the same-origin proxy for loopback requests", () => {
     expect(resolveBrowserRuntimeUrlsForRequest(env, "localhost:13131")).toEqual({
-      apiBaseUrl: "http://localhost:18211",
-      wsUrl: "ws://localhost:18211/ws",
+      apiBaseUrl: undefined,
+      wsUrl: undefined,
+    });
+    expect(resolveBrowserRuntimeUrlsForRequest(env, "127.0.0.1:13131")).toEqual({
+      apiBaseUrl: undefined,
+      wsUrl: undefined,
     });
   });
 
