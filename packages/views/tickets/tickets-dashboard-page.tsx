@@ -16,8 +16,6 @@ import {
   BarChart3,
   Check,
   ChevronDown,
-  CircleAlert,
-  Clock,
   Flag,
   FolderKanban,
   Layers,
@@ -56,7 +54,7 @@ import {
   isTicketOverdue,
 } from "./progress";
 import { TicketWorkbenchShell } from "./workbench-shell";
-import type { TicketSource } from "./types";
+import type { TicketSource, TicketStatus } from "./types";
 
 const SOURCE_ORDER: TicketSource[] = ["business", "product", "developer", "customer", "system"];
 
@@ -173,33 +171,54 @@ export function TicketsDashboardPage() {
         </PageHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-6xl p-6">
+          <div className="mx-auto w-full max-w-7xl px-4 py-5 sm:px-6 lg:px-8 lg:py-6">
             <TabsContent value="overview" className="space-y-5">
-              <div className="grid grid-cols-1 divide-y rounded-lg border bg-card sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
-                <KpiCard
-                  label={t(($) => $.dashboard.kpi_pending)}
-                  value={pendingReview.length}
-                  hint={t(($) => $.dashboard.kpi_pending_hint)}
-                  accent="brand"
-                />
-                <KpiCard
-                  label={t(($) => $.dashboard.kpi_accepted)}
-                  value={acceptedTickets.length}
-                  hint={t(($) => $.dashboard.kpi_accepted_hint)}
-                />
-                <KpiCard
-                  label={t(($) => $.dashboard.kpi_in_progress)}
-                  value={inProgress.length}
-                  hint={t(($) => $.dashboard.kpi_in_progress_hint, {
-                    running: issueRunCount,
-                  })}
-                />
-                <KpiCard
-                  label={t(($) => $.dashboard.kpi_launched)}
-                  value={launched.length}
-                  hint={t(($) => $.dashboard.kpi_launched_hint, { total: tickets.length })}
-                  accent="success"
-                />
+              <div data-testid="dashboard-priority-kpis" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <div className="rounded-lg border bg-card">
+                  <KpiCard
+                    label={t(($) => $.dashboard.kpi_pending)}
+                    value={pendingReview.length}
+                    hint={t(($) => $.dashboard.kpi_pending_hint)}
+                    accent="brand"
+                  />
+                </div>
+                <AppLink
+                  href={`${paths.tickets()}?scope=all`}
+                  className="rounded-lg border bg-card transition-colors hover:border-ring/50 hover:bg-surface-hover/30"
+                >
+                  <KpiCard
+                    label={t(($) => $.dashboard.overdue)}
+                    value={
+                      <span className={overdue.length > 0 ? "text-destructive" : "text-success"}>
+                        {overdue.length}
+                      </span>
+                    }
+                    hint={t(($) => $.dashboard.overdue_hint)}
+                  />
+                </AppLink>
+                <AppLink
+                  href={paths.tickets()}
+                  className="rounded-lg border bg-card transition-colors hover:border-ring/50 hover:bg-surface-hover/30"
+                >
+                  <KpiCard
+                    label={t(($) => $.dashboard.agent_failed)}
+                    value={
+                      <span className={failedIssues.length > 0 ? "text-destructive" : "text-success"}>
+                        {failedIssues.length}
+                      </span>
+                    }
+                    hint={t(($) => $.dashboard.agent_failed_hint)}
+                  />
+                </AppLink>
+                <div className="rounded-lg border bg-card">
+                  <KpiCard
+                    label={t(($) => $.dashboard.kpi_in_progress)}
+                    value={inProgress.length}
+                    hint={t(($) => $.dashboard.kpi_in_progress_hint, {
+                      running: issueRunCount,
+                    })}
+                  />
+                </div>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -215,6 +234,13 @@ export function TicketsDashboardPage() {
                   href={paths.ticketVersions()}
                 />
                 <SummaryCard
+                  icon={Check}
+                  label={t(($) => $.dashboard.kpi_accepted)}
+                  value={acceptedTickets.length}
+                  hint={t(($) => $.dashboard.kpi_accepted_hint)}
+                  href={paths.tickets()}
+                />
+                <SummaryCard
                   icon={Flag}
                   label={t(($) => $.dashboard.scheduled_count)}
                   value={scheduledTickets.length}
@@ -222,83 +248,15 @@ export function TicketsDashboardPage() {
                   href={paths.tickets()}
                 />
                 <SummaryCard
-                  icon={Clock}
-                  label={t(($) => $.dashboard.overdue)}
-                  value={overdue.length}
-                  tone={overdue.length > 0 ? "danger" : "default"}
-                  hint={t(($) => $.dashboard.overdue_hint)}
-                  href={`${paths.tickets()}?scope=all`}
-                />
-                <SummaryCard
-                  icon={CircleAlert}
-                  label={t(($) => $.dashboard.agent_failed)}
-                  value={failedIssues.length}
-                  tone={failedIssues.length > 0 ? "danger" : "default"}
-                  hint={t(($) => $.dashboard.agent_failed_hint)}
+                  icon={Check}
+                  label={t(($) => $.dashboard.kpi_launched)}
+                  value={launched.length}
+                  hint={t(($) => $.dashboard.kpi_launched_hint, { total: tickets.length })}
                   href={paths.tickets()}
                 />
               </div>
 
-              <section className="rounded-lg border bg-card p-5">
-                <h2 className="text-caption font-medium uppercase tracking-wider text-muted-foreground">
-                  {t(($) => $.dashboard.pipeline_title)}
-                </h2>
-                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-                  <PipelineStage
-                    label={t(($) => $.dashboard.stage_pending)}
-                    count={pendingReview.length}
-                    hint={t(($) => $.dashboard.stage_pending_hint)}
-                  />
-                  <PipelineStage
-                    label={t(($) => $.dashboard.stage_accepted)}
-                    count={acceptedTickets.length}
-                    hint={t(($) => $.dashboard.stage_accepted_hint)}
-                  />
-                  <PipelineStage
-                    label={t(($) => $.dashboard.stage_scheduled)}
-                    count={scheduledTickets.length}
-                    hint={t(($) => $.dashboard.stage_scheduled_hint)}
-                  />
-                  <PipelineStage
-                    label={t(($) => $.dashboard.stage_in_progress)}
-                    count={inProgress.length}
-                    hint={t(($) => $.dashboard.stage_in_progress_hint, { running: issueRunCount })}
-                  />
-                  <PipelineStage
-                    label={t(($) => $.dashboard.stage_launched)}
-                    count={launched.length}
-                    hint={t(($) => $.dashboard.stage_launched_hint)}
-                  />
-                  <PipelineStage
-                    label={t(($) => $.dashboard.stage_deferred)}
-                    count={deferred.length}
-                    hint={t(($) => $.dashboard.stage_deferred_hint)}
-                  />
-                </div>
-              </section>
-
-              <section className="rounded-lg border bg-card p-5">
-                <h2 className="text-caption font-medium uppercase tracking-wider text-muted-foreground">
-                  {t(($) => $.dashboard.source_title)}
-                </h2>
-                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
-                  {SOURCE_ORDER.map((source) => (
-                    <div
-                      key={source}
-                      className="rounded-lg border border-border bg-background px-3 py-2"
-                    >
-                      <p className="truncate text-caption text-muted-foreground">
-                        {labels.source[source]}
-                      </p>
-                      <p className="mt-0.5 text-title-sm font-semibold tabular-nums text-foreground">
-                        {tickets.filter((ticket) => ticket.source === source).length}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </section>
-
-              <div>
+              <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(300px,0.6fr)]">
                 <section className="rounded-lg border bg-card p-5">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="flex items-center gap-2 text-title-sm font-semibold">
@@ -349,34 +307,14 @@ export function TicketsDashboardPage() {
                       </div>
                     </>
                   ) : (
-                    <p className="mt-4 text-body text-muted-foreground">
-                      {t(($) => $.dashboard.no_plan)}
-                    </p>
+                    <div className="mt-4 flex min-h-24 flex-col items-center justify-center rounded-md border border-dashed bg-background px-4 py-5 text-center">
+                      <Target className="mb-2 size-4 text-faint-foreground" aria-hidden="true" />
+                      <p className="text-body text-muted-foreground">
+                        {t(($) => $.dashboard.no_plan)}
+                      </p>
+                    </div>
                   )}
                 </section>
-              </div>
-
-              <div className="grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-                <section className="overflow-hidden rounded-lg border bg-card">
-                  <div className="flex items-center justify-between px-4 py-3">
-                    <h2 className="text-title-sm font-semibold">
-                      {t(($) => $.dashboard.recent_tickets)}
-                    </h2>
-                    <Button variant="ghost" size="xs" nativeButton={false} render={<AppLink href={paths.tickets()} />}>
-                      {t(($) => $.nav.all_tickets)}
-                    </Button>
-                  </div>
-                  <div className="border-t border-border">
-                    {tickets.slice(0, 6).map((ticket, index) => (
-                      <TicketRow
-                        key={ticket.id}
-                        ticket={ticket}
-                        parity={index % 2 === 0 ? "even" : "odd"}
-                      />
-                    ))}
-                  </div>
-                </section>
-
                 <section className="rounded-lg border bg-card p-5">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-title-sm font-semibold">
@@ -410,12 +348,117 @@ export function TicketsDashboardPage() {
                       )}
                     </div>
                   ) : (
-                    <p className="mt-3 text-body text-muted-foreground">
-                      {t(($) => $.dashboard.no_release)}
-                    </p>
+                    <div className="mt-3 rounded-md border border-dashed bg-background px-4 py-5 text-center">
+                      <p className="text-body text-muted-foreground">
+                        {t(($) => $.dashboard.no_release)}
+                      </p>
+                    </div>
                   )}
                 </section>
               </div>
+
+              <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(280px,0.6fr)]">
+                <section className="rounded-lg border bg-card p-5">
+                  <h2 className="text-caption font-medium uppercase tracking-wider text-muted-foreground">
+                    {t(($) => $.dashboard.pipeline_title)}
+                  </h2>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    <PipelineStage
+                      status="pending"
+                      label={t(($) => $.dashboard.stage_pending)}
+                      count={pendingReview.length}
+                      hint={t(($) => $.dashboard.stage_pending_hint)}
+                    />
+                    <PipelineStage
+                      status="accepted"
+                      label={t(($) => $.dashboard.stage_accepted)}
+                      count={acceptedTickets.length}
+                      hint={t(($) => $.dashboard.stage_accepted_hint)}
+                    />
+                    <PipelineStage
+                      status="scheduled"
+                      label={t(($) => $.dashboard.stage_scheduled)}
+                      count={scheduledTickets.length}
+                      hint={t(($) => $.dashboard.stage_scheduled_hint)}
+                    />
+                    <PipelineStage
+                      status="in_progress"
+                      label={t(($) => $.dashboard.stage_in_progress)}
+                      count={inProgress.length}
+                      hint={t(($) => $.dashboard.stage_in_progress_hint, { running: issueRunCount })}
+                    />
+                    <PipelineStage
+                      status="launched"
+                      label={t(($) => $.dashboard.stage_launched)}
+                      count={launched.length}
+                      hint={t(($) => $.dashboard.stage_launched_hint)}
+                    />
+                    <PipelineStage
+                      status="deferred"
+                      label={t(($) => $.dashboard.stage_deferred)}
+                      count={deferred.length}
+                      hint={t(($) => $.dashboard.stage_deferred_hint)}
+                    />
+                  </div>
+                </section>
+
+                <section className="rounded-lg border bg-card p-5">
+                  <h2 className="text-caption font-medium uppercase tracking-wider text-muted-foreground">
+                    {t(($) => $.dashboard.source_title)}
+                  </h2>
+                  <div className="mt-3 grid grid-cols-2 gap-3">
+                    {SOURCE_ORDER.map((source) => {
+                      const count = tickets.filter((ticket) => ticket.source === source).length;
+                      const percentage = tickets.length > 0 ? (count / tickets.length) * 100 : 0;
+                      return (
+                        <div
+                          key={source}
+                          className="rounded-lg border border-border bg-background px-3 py-2"
+                        >
+                          <p className="truncate text-caption text-muted-foreground">
+                            {labels.source[source]}
+                          </p>
+                          <p className="mt-0.5 text-title-sm font-semibold tabular-nums text-foreground">
+                            {count}
+                          </p>
+                          <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                            <div
+                              className="h-full rounded-full bg-brand/70 transition-[width] duration-200 ease-ui-out motion-reduce:transition-none"
+                              style={{ width: `${percentage}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              </div>
+
+              <section className="overflow-hidden rounded-lg border bg-card">
+                <div className="flex items-center justify-between px-4 py-3">
+                  <h2 className="text-title-sm font-semibold">
+                    {t(($) => $.dashboard.recent_tickets)}
+                  </h2>
+                  <Button variant="ghost" size="xs" nativeButton={false} render={<AppLink href={paths.tickets()} />}>
+                    {t(($) => $.nav.all_tickets)}
+                  </Button>
+                </div>
+                <div className="border-t border-border">
+                  {tickets.length === 0 ? (
+                    <p className="px-4 py-8 text-center text-body text-muted-foreground">
+                      {t(($) => $.workbench.empty)}
+                    </p>
+                  ) : (
+                    tickets.slice(0, 6).map((ticket, index) => (
+                      <TicketRow
+                        key={ticket.id}
+                        ticket={ticket}
+                        parity={index % 2 === 0 ? "even" : "odd"}
+                      />
+                    ))
+                  )}
+                </div>
+              </section>
             </TabsContent>
 
             <TabsContent value="risks" className="space-y-5">
@@ -520,17 +563,22 @@ function SummaryCard({
 }
 
 function PipelineStage({
+  status,
   label,
   count,
   hint,
 }: {
+  status: TicketStatus;
   label: string;
   count: number;
   hint: string;
 }) {
   return (
     <div className="rounded-lg border border-border bg-background px-3 py-3">
-      <p className="text-caption text-muted-foreground">{label}</p>
+      <p className="flex items-center gap-1.5 text-caption text-muted-foreground">
+        <TicketStatusIcon status={status} />
+        {label}
+      </p>
       <p className="mt-1 text-title font-semibold tabular-nums text-foreground">{count}</p>
       <p className="mt-0.5 truncate text-caption text-muted-foreground">{hint}</p>
     </div>
