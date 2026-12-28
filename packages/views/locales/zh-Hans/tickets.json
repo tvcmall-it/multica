@@ -931,7 +931,8 @@
     "accessible_projects_label": "可访问项目",
     "all_access_note": "所有者、管理员与产品经理默认可访问全部项目，成员项目绑定不限制数据范围。",
     "selected_projects": "已选择 {{count}} 个项目",
-    "subordinates_count": "{{count}} 位成员"
+    "subordinates_count": "{{count}} 位成员",
+    "drag_project": "拖动以调整项目顺序"
   },
   "actions": {
     "rename_ticket": "重命名工单",

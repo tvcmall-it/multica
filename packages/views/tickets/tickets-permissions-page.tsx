@@ -1,6 +1,24 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -42,6 +60,7 @@ import {
   Crown,
   Eye,
   FolderKanban,
+  GripVertical,
   MoreHorizontal,
   Search,
   Shield,
@@ -794,10 +813,16 @@ function MemberProjectsDialog({
 }) {
   const { t } = useT("tickets");
   const [projectIds, setProjectIds] = useState<string[]>([]);
+  const [allProjectOrder, setAllProjectOrder] = useState<string[]>(() => getProjectIds());
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   useEffect(() => {
     if (!member) return;
     setProjectIds(member.projectIds);
+    setAllProjectOrder(getProjectIds());
   }, [member]);
 
   if (!member) return null;
@@ -814,6 +839,24 @@ function MemberProjectsDialog({
         ? current.filter((id) => id !== projectId)
         : [...current, projectId],
     );
+  };
+
+  const handleProjectDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    setProjectIds((current) => {
+      const from = current.indexOf(String(active.id));
+      const to = current.indexOf(String(over.id));
+      return from < 0 || to < 0 ? current : arrayMove(current, from, to);
+    });
+  };
+
+  const handleAllProjectDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    setAllProjectOrder((current) => {
+      const from = current.indexOf(String(active.id));
+      const to = current.indexOf(String(over.id));
+      return from < 0 || to < 0 ? current : arrayMove(current, from, to);
+    });
   };
 
   return (
@@ -925,31 +968,35 @@ function MemberProjectsDialog({
               </div>
             ) : null
           ) : allProjects ? (
-            <div className="space-y-1.5">
-              {getProjectIds().map((projectId) => {
-                const project = findProject(projectId);
-                if (!project) return null;
-                return (
-                  <div
-                    key={projectId}
-                    className="flex items-center gap-3 rounded-lg border border-border bg-background/60 p-3"
-                  >
-                    <Checkbox checked disabled aria-hidden="true" />
-                    <FolderKanban className="size-4 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-caption font-medium text-foreground">
-                        {project.name}
-                      </p>
-                      <p className="truncate text-micro text-muted-foreground">
-                        {project.description}
-                      </p>
-                    </div>
-                    <span className="rounded-xs bg-muted px-1.5 py-0.5 font-mono text-micro text-muted-foreground">
-                      {project.key}
-                    </span>
-                  </div>
-                );
-              })}
+            <div className="space-y-2">
+              <p className="px-1 text-micro font-medium text-muted-foreground">
+                {t(($) => $.permissions.drag_project)}
+              </p>
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+                onDragEnd={handleAllProjectDragEnd}
+              >
+                <SortableContext
+                  items={allProjectOrder}
+                  strategy={verticalListSortingStrategy}
+                >
+                  {allProjectOrder.map((projectId) => {
+                    const project = findProject(projectId);
+                    if (!project) return null;
+                    return (
+                      <SortableProjectRow
+                        key={projectId}
+                        projectId={projectId}
+                        project={project}
+                        checked
+                        toggleDisabled
+                      />
+                    );
+                  })}
+                </SortableContext>
+              </DndContext>
             </div>
           ) : (
             <div className="space-y-2">
@@ -964,45 +1011,71 @@ function MemberProjectsDialog({
                 </span>
               </div>
               <div className="space-y-1.5">
-                {getProjectIds().map((projectId) => {
-                  const project = findProject(projectId);
-                  if (!project) return null;
-                  const selected = projectIds.includes(projectId);
-                  return (
-                    <label
-                      key={projectId}
-                      className={cn(
-                        "flex cursor-pointer items-center gap-3 rounded-lg border p-3 transition-colors",
-                        selected
-                          ? "border-brand/30 bg-brand/5"
-                          : "border-border bg-background/60 hover:bg-accent/40",
-                      )}
+                {projectIds.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="px-1 text-micro font-medium text-muted-foreground">
+                      {t(($) => $.permissions.selected_projects, {
+                        count: projectIds.length,
+                      })}
+                    </p>
+                    <DndContext
+                      sensors={sensors}
+                      collisionDetection={closestCenter}
+                      modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+                      onDragEnd={handleProjectDragEnd}
                     >
-                      <Checkbox
-                        checked={selected}
-                        onCheckedChange={() => toggleProject(projectId)}
-                        aria-label={project.name}
-                      />
-                      <FolderKanban
-                        className={cn(
-                          "size-4 shrink-0",
-                          selected ? "text-brand" : "text-muted-foreground",
-                        )}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-caption font-medium text-foreground">
-                          {project.name}
-                        </p>
-                        <p className="truncate text-micro text-muted-foreground">
-                          {project.description}
-                        </p>
-                      </div>
-                      <span className="rounded-xs bg-muted px-1.5 py-0.5 font-mono text-micro text-muted-foreground">
-                        {project.key}
-                      </span>
-                    </label>
-                  );
-                })}
+                      <SortableContext
+                        items={projectIds}
+                        strategy={verticalListSortingStrategy}
+                      >
+                        {projectIds.map((projectId) => {
+                          const project = findProject(projectId);
+                          if (!project) return null;
+                          return (
+                            <SortableProjectRow
+                              key={projectId}
+                              projectId={projectId}
+                              project={project}
+                              onToggle={() => toggleProject(projectId)}
+                            />
+                          );
+                        })}
+                      </SortableContext>
+                    </DndContext>
+                  </div>
+                )}
+                {getProjectIds()
+                  .filter((projectId) => !projectIds.includes(projectId))
+                  .map((projectId) => {
+                    const project = findProject(projectId);
+                    if (!project) return null;
+                    return (
+                      <label
+                        key={projectId}
+                        className="flex cursor-pointer items-center gap-3 rounded-lg border border-border bg-background/60 p-3 transition-colors hover:bg-accent/40"
+                      >
+                        <Checkbox
+                          checked={false}
+                          onCheckedChange={() => toggleProject(projectId)}
+                          aria-label={project.name}
+                        />
+                        <FolderKanban
+                          className="size-4 shrink-0 text-muted-foreground"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-caption font-medium text-foreground">
+                            {project.name}
+                          </p>
+                          <p className="truncate text-micro text-muted-foreground">
+                            {project.description}
+                          </p>
+                        </div>
+                        <span className="rounded-xs bg-muted px-1.5 py-0.5 font-mono text-micro text-muted-foreground">
+                          {project.key}
+                        </span>
+                      </label>
+                    );
+                  })}
               </div>
               <p className="flex items-start gap-1.5 pt-1 text-caption text-muted-foreground">
                 <Check className="mt-0.5 size-3.5 shrink-0 text-faint-foreground" />
@@ -1043,5 +1116,74 @@ function MemberProjectsDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function SortableProjectRow({
+  projectId,
+  project,
+  onToggle,
+  checked = true,
+  toggleDisabled = false,
+}: {
+  projectId: string;
+  project: NonNullable<ReturnType<typeof findProject>>;
+  checked?: boolean;
+  onToggle?: () => void;
+  toggleDisabled?: boolean;
+}) {
+  const { t } = useT("tickets");
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } =
+    useSortable({ id: projectId });
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+      }}
+      className={cn(
+        "flex items-center gap-2 rounded-lg border border-brand/30 bg-brand/5 p-3",
+        isDragging && "relative z-10 shadow-menu",
+      )}
+    >
+      <button
+        ref={setActivatorNodeRef}
+        type="button"
+        className="touch-none cursor-grab rounded p-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground active:cursor-grabbing"
+        aria-label={t(($) => $.permissions.drag_project)}
+        {...attributes}
+        {...listeners}
+      >
+        <GripVertical className="size-4" />
+      </button>
+      <Checkbox
+        checked={checked}
+        disabled={toggleDisabled}
+        onCheckedChange={() => onToggle?.()}
+        aria-label={project.name}
+      />
+      <FolderKanban className="size-4 shrink-0 text-brand" />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-caption font-medium text-foreground">
+          {project.name}
+        </p>
+        <p className="truncate text-micro text-muted-foreground">
+          {project.description}
+        </p>
+      </div>
+      <span className="rounded-xs bg-muted px-1.5 py-0.5 font-mono text-micro text-muted-foreground">
+        {project.key}
+      </span>
+    </div>
   );
 }

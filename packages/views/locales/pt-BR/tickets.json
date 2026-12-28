@@ -934,7 +934,8 @@
     "accessible_projects_label": "Accessible projects",
     "all_access_note": "Owners, admins and product managers can access all projects by default; project bindings do not restrict their data scope.",
     "selected_projects": "{{count}} projects selected",
-    "subordinates_count": "{{count}} members"
+    "subordinates_count": "{{count}} members",
+    "drag_project": "Arraste para reordenar o projeto"
   },
   "actions": {
     "rename_ticket": "Renomear ticket",

@@ -71,7 +71,7 @@ SELECT row_to_json(t) FROM (
            to_char(m.joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS joined_at,
            m.revision,
            COALESCE((
-               SELECT json_agg(pm.project_id::text ORDER BY pm.project_id)
+               SELECT json_agg(pm.project_id::text ORDER BY pm.position ASC, pm.created_at ASC, pm.project_id ASC)
                FROM tk.ticket_member_project pm WHERE pm.member_id = m.id
            ), '[]'::json) AS project_ids
     FROM tk.ticket_member m
@@ -149,13 +149,13 @@ func (s *Store) ReplaceMemberProjects(ctx context.Context, memberID, actorMember
 		return err
 	}
 	seen := map[string]bool{}
-	for _, pid := range projectIDs {
+	for position, pid := range projectIDs {
 		if pid == "" || seen[pid] {
 			continue
 		}
 		seen[pid] = true
-		if _, err := s.q.Exec(ctx, `INSERT INTO tk.ticket_member_project (member_id, project_id, created_by_member_id)
-			VALUES ($1::uuid, $2::uuid, NULLIF($3, '')::uuid)`, memberID, pid, actorMemberID); err != nil {
+		if _, err := s.q.Exec(ctx, `INSERT INTO tk.ticket_member_project (member_id, project_id, created_by_member_id, position)
+			VALUES ($1::uuid, $2::uuid, NULLIF($3, '')::uuid, $4)`, memberID, pid, actorMemberID, position); err != nil {
 			return err
 		}
 	}
@@ -490,7 +490,7 @@ func (s *Store) UserHasWorkspaceAccess(ctx context.Context, userID, workspaceID 
 }
 
 func (s *Store) ListMemberProjectIDs(ctx context.Context, memberID string) ([]string, error) {
-	rows, err := s.q.Query(ctx, `SELECT project_id::text FROM tk.ticket_member_project WHERE member_id = $1::uuid`, memberID)
+	rows, err := s.q.Query(ctx, `SELECT project_id::text FROM tk.ticket_member_project WHERE member_id = $1::uuid ORDER BY position ASC, created_at ASC, project_id ASC`, memberID)
 	if err != nil {
 		return nil, err
 	}

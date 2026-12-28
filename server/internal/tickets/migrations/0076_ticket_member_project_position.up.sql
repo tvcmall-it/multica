@@ -1,0 +1,2 @@
+ALTER TABLE tk.ticket_member_project
+    ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 0;

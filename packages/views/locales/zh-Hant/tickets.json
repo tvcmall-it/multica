@@ -931,7 +931,8 @@
     "accessible_projects_label": "Accessible projects",
     "all_access_note": "Owners, admins and product managers can access all projects by default; project bindings do not restrict their data scope.",
     "selected_projects": "{{count}} projects selected",
-    "subordinates_count": "{{count}} members"
+    "subordinates_count": "{{count}} members",
+    "drag_project": "拖曳以調整專案順序"
   },
   "actions": {
     "rename_ticket": "重新命名工單",
