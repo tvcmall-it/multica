@@ -129,6 +129,33 @@ function getProjectIds(): string[] {
   return listProjects().map((project) => project.id);
 }
 
+const PROJECT_ORDER_STORAGE_KEY = "tickets.permissions.project_order";
+
+function getStoredProjectIds(): string[] {
+  const projectIds = getProjectIds();
+  if (typeof window === "undefined") return projectIds;
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(PROJECT_ORDER_STORAGE_KEY) ?? "null");
+    if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === "string")) {
+      return projectIds;
+    }
+    const stored = parsed.filter(
+      (id, index) => projectIds.includes(id) && parsed.indexOf(id) === index,
+    );
+    return [...stored, ...projectIds.filter((id) => !stored.includes(id))];
+  } catch {
+    return projectIds;
+  }
+}
+
+function storeProjectIds(projectIds: string[]): void {
+  try {
+    window.localStorage.setItem(PROJECT_ORDER_STORAGE_KEY, JSON.stringify(projectIds));
+  } catch {
+    // The in-memory order still applies when browser storage is unavailable.
+  }
+}
+
 export function TicketsPermissionsPage() {
   const { t } = useT("tickets");
   const { searchParams, replace } = useNavigation();
@@ -822,7 +849,7 @@ function MemberProjectsDialog({
   useEffect(() => {
     if (!member) return;
     setProjectIds(member.projectIds);
-    setAllProjectOrder(getProjectIds());
+    setAllProjectOrder(getStoredProjectIds());
   }, [member]);
 
   if (!member) return null;
@@ -852,11 +879,12 @@ function MemberProjectsDialog({
 
   const handleAllProjectDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
-    setAllProjectOrder((current) => {
-      const from = current.indexOf(String(active.id));
-      const to = current.indexOf(String(over.id));
-      return from < 0 || to < 0 ? current : arrayMove(current, from, to);
-    });
+    const from = allProjectOrder.indexOf(String(active.id));
+    const to = allProjectOrder.indexOf(String(over.id));
+    if (from < 0 || to < 0) return;
+    const next = arrayMove(allProjectOrder, from, to);
+    setAllProjectOrder(next);
+    storeProjectIds(next);
   };
 
   return (
