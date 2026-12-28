@@ -1945,6 +1945,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// same service can also expose its dedicated ticket MCP endpoint.
 	ticketsHandler := tickets.NewHandler(tickets.Deps{Pool: pool, IssueService: h.IssueService, TaskService: h.TaskService})
 	tickets.RegisterEventListeners(h.Bus, ticketsHandler)
+	// Survey links use their own token authentication and must be reachable
+	// before the browser-session middleware below.
+	tickets.RegisterPublicSurveyRoutes(r, ticketsHandler)
 
 	// Public Multica MCP Gateway (Streamable HTTP JSON-RPC 2.0, MUL-10911)
 	// and OAuth 2.1 Authorization Server (MUL-10948).
@@ -2056,7 +2059,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/me", h.GetMe)
 		// Ticket module: self-contained backend mounted inside the authenticated
 		// user-scoped group, outside workspace-scoped routes (ticket data is global).
-		tickets.RegisterRoutes(r, ticketsHandler)
+		tickets.RegisterAuthenticatedRoutes(r, ticketsHandler)
 		// A task token authenticates as its runtime owner whoever triggered
 		// the run. The profile is who the person is, so changing it needs that
 		// owner behind the run (RequireSelf) or a human credential; the other

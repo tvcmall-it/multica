@@ -78,10 +78,21 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 }
 
 func RegisterRoutes(r chi.Router, h *Handler) {
+	RegisterPublicSurveyRoutes(r, h)
+	RegisterAuthenticatedRoutes(r, h)
+}
+
+// RegisterPublicSurveyRoutes mounts token-authenticated survey endpoints
+// outside the browser session middleware. The token itself authenticates the
+// reporter's link, so a DingTalk recipient can open it without logging in.
+func RegisterPublicSurveyRoutes(r chi.Router, h *Handler) {
 	// Survey links are token-authenticated and intentionally public so the
 	// reporter can answer without opening the ticket workbench first.
 	r.Get("/api/tickets/v1/surveys/{token}", h.handleSurvey)
 	r.Post("/api/tickets/v1/surveys/{token}/responses", h.handleSurveyResponse)
+}
+
+func RegisterAuthenticatedRoutes(r chi.Router, h *Handler) {
 	r.Route("/api/tickets/v1", func(r chi.Router) {
 		r.Use(h.authMiddleware)
 		r.Get("/me", h.handleMe)
@@ -105,6 +116,8 @@ func RegisterRoutes(r chi.Router, h *Handler) {
 		r.Get("/settings/agent", h.handleGetAgentSettings)
 		r.Put("/settings/agent", h.handleUpdateAgentSettings)
 		r.Get("/settings/agent/options", h.handleGetAgentSettingOptions)
+		r.Get("/view-preferences", h.handleGetTicketViewPreference)
+		r.Put("/view-preferences", h.handlePutTicketViewPreference)
 
 		r.Post("/attachments", h.handleUploadAttachment)
 		r.Get("/attachments/{id}/content", h.handleGetAttachmentContent)
@@ -403,6 +416,32 @@ func (h *Handler) handleGetAgentSettingOptions(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, http.StatusOK, options)
+}
+
+func (h *Handler) handleGetTicketViewPreference(w http.ResponseWriter, r *http.Request) {
+	pref, err := h.svc.GetTicketViewPreference(r.Context(), principalFrom(r.Context()), r.URL.Query().Get("context"))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, pref)
+}
+
+func (h *Handler) handlePutTicketViewPreference(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Context string         `json:"context"`
+		Prefs   map[string]any `json:"prefs"`
+	}
+	if err := decodeBody(r, &in); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	pref, err := h.svc.PutTicketViewPreference(r.Context(), principalFrom(r.Context()), in.Context, in.Prefs)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, pref)
 }
 
 func (h *Handler) handleListTickets(w http.ResponseWriter, r *http.Request) {
