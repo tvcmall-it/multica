@@ -50,7 +50,11 @@ import { PriorityIcon, useTicketLabels } from "../labels";
 import { toast } from "sonner";
 import { ticketApi } from "../api";
 import { importCreatedTicket } from "../api-sync";
-import { collectionErrorMessage } from "../collection";
+import {
+  buildCollectionDescription,
+  collectionErrorMessage,
+  deriveCollectionTitle,
+} from "../collection";
 import {
   addTicket,
   findMockTicket,
@@ -96,12 +100,51 @@ const WORKBENCH_SOURCES: TicketSource[] = ["business", "product", "developer"];
 
 const SEND_SHORTCUT = createShortcutChord("Enter", { primary: true });
 
-const COLLECTION_QUICK_REPLIES = [
-  "确认创建",
-  "确认",
-  "跳过",
-  "修改之前信息",
+type CollectionQuickReply = {
+  label: string;
+  action: "send" | "form";
+};
+
+const COLLECTION_QUICK_REPLIES: CollectionQuickReply[] = [
+  { label: "确认创建", action: "form" },
+  { label: "确认", action: "send" },
+  { label: "跳过", action: "send" },
+  { label: "修改之前信息", action: "form" },
 ];
+
+function collectionSummaryLine(summary: string, prefixes: string[]): string {
+  for (const raw of summary.split("\n")) {
+    const line = raw
+      .trim()
+      .replace(/^[#>*\-•\d.、)\s`]+/u, "")
+      .trim();
+    for (const prefix of prefixes) {
+      if (line.toLowerCase().startsWith(prefix.toLowerCase())) {
+        return line
+          .slice(prefix.length)
+          .replace(/[*`_]/g, "")
+          .trim();
+      }
+    }
+  }
+  return "";
+}
+
+function collectionFormPriority(summary: string): TicketPriority | undefined {
+  const value = collectionSummaryLine(summary, ["优先级：", "优先级:", "priority:", "priority："]);
+  if (!value) return undefined;
+  const lower = value.toLowerCase();
+  if (value.includes("紧急") || lower.includes("urgent") || lower.includes("p0")) return "p0";
+  if (value.includes("高") || lower.includes("high") || lower.includes("p1")) return "p1";
+  if (value.includes("低") || lower.includes("low") || lower.includes("p3")) return "p3";
+  return "p2";
+}
+
+function parseCollectionFormType(summary: string): TicketType | undefined {
+  if (!summary) return undefined;
+  if (summary.includes("缺陷") || summary.toLowerCase().includes("bug")) return "bug";
+  return "feature";
+}
 
 export function CreateTicketDialog({
   open,
@@ -140,6 +183,18 @@ export function CreateTicketDialog({
     id: string;
     ticketNumber: string;
   } | null>(null);
+  const [collectionFormOpen, setCollectionFormOpen] = useState(false);
+  const [collectionFormSubmitting, setCollectionFormSubmitting] = useState(false);
+  const [collectionFormTitle, setCollectionFormTitle] = useState("");
+  const [collectionFormDescription, setCollectionFormDescription] = useState("");
+  const [collectionFormSource, setCollectionFormSource] =
+    useState<TicketSource>("business");
+  const [collectionFormType, setCollectionFormType] =
+    useState<TicketType>("feature");
+  const [collectionFormPriorityValue, setCollectionFormPriorityValue] =
+    useState<TicketPriority>("p2");
+  const [collectionFormExpectedLaunchedAt, setCollectionFormExpectedLaunchedAt] =
+    useState(() => addDaysDateOnly(14));
   const collectionEditorRef = useRef<ContentEditorRef>(null);
   const handledCommittedTicketRef = useRef("");
 
@@ -187,6 +242,8 @@ export function CreateTicketDialog({
     setCollectionBody("");
     setCollectionEditorKey((key) => key + 1);
     setCollectionCreatedTicket(null);
+    setCollectionFormOpen(false);
+    setCollectionFormSubmitting(false);
     handledCommittedTicketRef.current = "";
     setTitleSeed(defaults?.title ?? "");
     titleValueRef.current = defaults?.title ?? "";
@@ -224,6 +281,7 @@ export function CreateTicketDialog({
   ]);
 
   const typeOptions = ticketTypesForSource(source);
+  const collectionFormTypeOptions = ticketTypesForSource(collectionFormSource);
   const relatedTicket = relatedTicketId ? findMockTicket(relatedTicketId) : undefined;
   const actorName = user?.name || user?.email || MOCK_CURRENT_USER;
   const collectionHasPending = collectionState.items.some(
@@ -244,6 +302,8 @@ export function CreateTicketDialog({
     setCollectionBody("");
     setCollectionEditorKey((key) => key + 1);
     setCollectionCreatedTicket(null);
+    setCollectionFormOpen(false);
+    setCollectionFormSubmitting(false);
     setMode("manual");
     if (keepOpen) {
       setTitleSeed("");
@@ -419,6 +479,98 @@ export function CreateTicketDialog({
     await sendCollectionText(reply);
   };
 
+  const openCollectionForm = () => {
+    if (
+      !collectionState.session ||
+      collectionSending ||
+      collectionHasPending ||
+      !collectionReady
+    ) {
+      return;
+    }
+    const items = collectionState.items;
+    const latestAgent = [...items]
+      .reverse()
+      .find(
+        (item) =>
+          item.authorType === "agent" &&
+          item.status === "complete" &&
+          item.body.trim(),
+      )
+      ?.body.trim() ?? "";
+    const summaryTitle =
+      collectionSummaryLine(latestAgent, ["标题：", "标题:", "title:", "title："]) ||
+      collectionSummaryLine(latestAgent, ["核心诉求：", "核心诉求:"]);
+    const parsedType = parseCollectionFormType(latestAgent) ?? type;
+    const nextSource = source;
+    const nextType = isTicketTypeAllowedForSource(nextSource, parsedType)
+      ? parsedType
+      : defaultTicketTypeForSource(nextSource);
+    setCollectionFormTitle(
+      summaryTitle ||
+        deriveCollectionTitle(items) ||
+        titleValueRef.current.trim(),
+    );
+    setCollectionFormDescription(
+      latestAgent || buildCollectionDescription(items),
+    );
+    setCollectionFormSource(nextSource);
+    setCollectionFormType(nextType);
+    setCollectionFormPriorityValue(
+      collectionFormPriority(latestAgent) ?? priority,
+    );
+    setCollectionFormExpectedLaunchedAt(
+      expectedLaunchedAt || addDaysDateOnly(14),
+    );
+    setCollectionFormSubmitting(false);
+    setCollectionFormOpen(true);
+  };
+
+  const submitCollectionForm = async () => {
+    const sessionId = collectionState.session?.id;
+    const title = collectionFormTitle.trim();
+    if (
+      !sessionId ||
+      !title ||
+      collectionFormSubmitting ||
+      collectionHasPending ||
+      collectionSending
+    ) {
+      return;
+    }
+    setCollectionFormSubmitting(true);
+    try {
+      const createdDto = await ticketApi.commitCollectionSession(sessionId, {
+        title,
+        description: collectionFormDescription.trim(),
+        type: collectionFormType,
+        priority: collectionFormPriorityValue,
+        source: collectionFormSource,
+        expected_launched_at: collectionFormExpectedLaunchedAt || undefined,
+        related_ticket_id: relatedTicketId || undefined,
+      });
+      const created = importCreatedTicket(createdDto);
+      handledCommittedTicketRef.current = created.id;
+      setCollectionFormOpen(false);
+      setCollectionFormSubmitting(false);
+      setCollectionCreatedTicket({
+        id: created.id,
+        ticketNumber: created.ticketNumber,
+      });
+      onCreated?.(created);
+      void reloadCollection();
+    } catch (error) {
+      const { code } = collectionErrorMessage(error);
+      toast.error(
+        code === "collection_reply_pending"
+          ? t(($) => $.collection.pending)
+          : t(($) => $.collection.create_failed),
+      );
+      setCollectionFormSubmitting(false);
+      void reloadCollection();
+    }
+  };
+
   const handleResetCollection = async () => {
     if (!collectionState.session || collectionSending) return;
     try {
@@ -545,10 +697,14 @@ export function CreateTicketDialog({
                 >
                   {COLLECTION_QUICK_REPLIES.map((reply, index) => (
                     <button
-                      key={reply}
+                      key={reply.label}
                       type="button"
                       data-mc="ticket-collection-quick-reply"
-                      onClick={() => void handleQuickReply(reply)}
+                      onClick={() =>
+                        reply.action === "form"
+                          ? openCollectionForm()
+                          : void handleQuickReply(reply.label)
+                      }
                       disabled={
                         collectionSending ||
                         collectionHasPending ||
@@ -561,7 +717,7 @@ export function CreateTicketDialog({
                           : "border-border/70 bg-surface text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                       )}
                     >
-                      {reply}
+                      {reply.label}
                     </button>
                   ))}
                 </div>
@@ -835,6 +991,170 @@ export function CreateTicketDialog({
               </Button>
             </div>
           </form>
+        )}
+        {collectionFormOpen && (
+          <div
+            data-mc="ticket-collection-form"
+            className="absolute inset-0 z-30 flex flex-col bg-background"
+          >
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b px-5 py-3">
+              <div className="min-w-0">
+                <div className="text-title font-semibold">
+                  {t(($) => $.collection.confirm_title)}
+                </div>
+                <p className="mt-0.5 text-caption text-muted-foreground">
+                  {t(($) => $.collection.confirm_hint)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCollectionFormOpen(false)}
+                disabled={collectionFormSubmitting}
+                aria-label={t(($) => $.common.close)}
+                className="cursor-pointer rounded-sm p-1.5 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">
+              <label className="flex flex-col gap-1 text-caption font-medium text-muted-foreground">
+                {t(($) => $.collection.confirm_title_placeholder)}
+                <input
+                  type="text"
+                  aria-label={t(($) => $.collection.confirm_title_placeholder)}
+                  value={collectionFormTitle}
+                  onChange={(event) => setCollectionFormTitle(event.target.value)}
+                  placeholder={t(($) => $.collection.confirm_title_placeholder)}
+                  disabled={collectionFormSubmitting}
+                  className="h-9 w-full rounded-md border border-border bg-background px-3 text-title font-semibold text-foreground outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
+                />
+              </label>
+              <label className="flex min-h-0 flex-1 flex-col gap-1 text-caption font-medium text-muted-foreground">
+                {t(($) => $.collection.confirm_description_placeholder)}
+                <textarea
+                  aria-label={t(($) => $.collection.confirm_description_placeholder)}
+                  value={collectionFormDescription}
+                  onChange={(event) =>
+                    setCollectionFormDescription(event.target.value)
+                  }
+                  placeholder={t(($) => $.collection.confirm_description_placeholder)}
+                  disabled={collectionFormSubmitting}
+                  className="min-h-28 flex-1 resize-none rounded-md border border-border bg-background px-3 py-2 text-body leading-relaxed text-foreground outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
+                />
+              </label>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <PropertyPill
+                  valueIcon={<TicketSourceIcon source={collectionFormSource} />}
+                  label={t(($) => $.common.source)}
+                  value={labels.source[collectionFormSource]}
+                  options={WORKBENCH_SOURCES.map((value) => ({
+                    value,
+                    label: labels.source[value],
+                    icon: <TicketSourceIcon source={value} />,
+                  }))}
+                  onChange={(value) => {
+                    const next = value as TicketSource;
+                    setCollectionFormSource(next);
+                    if (
+                      !isTicketTypeAllowedForSource(next, collectionFormType)
+                    ) {
+                      setCollectionFormType(defaultTicketTypeForSource(next));
+                    }
+                  }}
+                />
+                <PropertyPill
+                  valueIcon={<TicketTypeIcon type={collectionFormType} />}
+                  label={t(($) => $.common.type)}
+                  value={labels.type[collectionFormType]}
+                  options={collectionFormTypeOptions.map((value) => ({
+                    value,
+                    label: labels.type[value],
+                    icon: <TicketTypeIcon type={value} />,
+                  }))}
+                  onChange={(value) =>
+                    setCollectionFormType(value as TicketType)
+                  }
+                />
+                <PropertyPill
+                  iconPriority={collectionFormPriorityValue}
+                  label={t(($) => $.common.priority)}
+                  value={labels.priority[collectionFormPriorityValue]}
+                  options={(["p0", "p1", "p2", "p3"] as TicketPriority[]).map(
+                    (value) => ({
+                      value,
+                      label: labels.priority[value],
+                      icon: <PriorityIcon priority={value} />,
+                    }),
+                  )}
+                  onChange={(value) =>
+                    setCollectionFormPriorityValue(value as TicketPriority)
+                  }
+                />
+                <SharedDateOnlyPicker
+                  value={collectionFormExpectedLaunchedAt || null}
+                  onChange={(value) =>
+                    setCollectionFormExpectedLaunchedAt(value ?? "")
+                  }
+                  icon={
+                    <CalendarDays className="size-3.5 text-muted-foreground" />
+                  }
+                  placeholder={t(($) => $.detail.no_expected_launch_time)}
+                  emptyLabel={t(($) => $.detail.no_expected_launch_time)}
+                  minDate={todayDateOnly()}
+                  triggerRender={<PillButton />}
+                  trigger={
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="max-w-48 truncate">
+                        <span className="text-muted-foreground">
+                          {t(($) => $.detail.expected_launch_time)}
+                        </span>
+                        <span className="text-foreground">
+                          {" · "}
+                          {collectionFormExpectedLaunchedAt
+                            ? formatDateOnly(
+                                collectionFormExpectedLaunchedAt,
+                                {
+                                  year: "numeric",
+                                  month: "short",
+                                  day: "numeric",
+                                },
+                                locale,
+                              )
+                            : t(($) => $.detail.no_expected_launch_time)}
+                        </span>
+                      </span>
+                    </span>
+                  }
+                  align="start"
+                />
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center justify-end gap-2 border-t px-4 py-3">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setCollectionFormOpen(false)}
+                disabled={collectionFormSubmitting}
+              >
+                {t(($) => $.common.cancel)}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void submitCollectionForm()}
+                disabled={
+                  collectionFormSubmitting ||
+                  !collectionFormTitle.trim() ||
+                  collectionHasPending ||
+                  collectionSending
+                }
+              >
+                {t(($) => $.collection.confirm_create)}
+              </Button>
+            </div>
+          </div>
         )}
       </DialogContent>
     </Dialog>

@@ -1193,6 +1193,131 @@ describe("ticket workbench pages", () => {
     }
   });
 
+  it("opens a fillable ticket field form from the collection quick replies", async () => {
+    const sessionDto = {
+      id: "collection-1",
+      member_id: "m-1",
+      agent_id: "agent-1",
+      workspace_id: "ws-1",
+      actor_user_id: "user-1",
+      chat_session_id: "chat-1",
+      status: "active",
+      created_at: "2026-12-25T10:00:00Z",
+      updated_at: "2026-12-25T10:00:00Z",
+    };
+    const agentDto = { id: "agent-1", name: "需求收集专家" };
+    const summary = "标题：智能刊登列表页 404 修复\n\n核心诉求：打开智能刊登列表页报 404，无法查看数据\n优先级：高";
+    const activeState = {
+      configured: true,
+      session: sessionDto,
+      agent: agentDto,
+      items: [
+        {
+          id: "cm-1",
+          session_id: "collection-1",
+          author_type: "agent",
+          author_agent_id: "agent-1",
+          author_name: "需求收集专家",
+          body: summary,
+          status: "complete",
+          created_at: "2026-12-25T10:00:00Z",
+          updated_at: "2026-12-25T10:00:00Z",
+        },
+      ],
+    };
+    const createdDto = {
+      id: "ticket-1",
+      ticket_number: "TKT-501",
+      title: "智能刊登列表页 404 修复",
+      description: summary,
+      type: "feature",
+      priority: "p1",
+      status: "pending",
+      source: "business",
+      business_impact: "",
+      expected_outcome: "",
+      is_core: false,
+      acceptance_feedback: "",
+      assignee_type: "none",
+      assignee_name: "",
+      reporter_name: "林可",
+      estimated_points: 0,
+      created_by_member_id: "m-1",
+      updated_by_member_id: "m-1",
+      revision: 1,
+      created_at: "2026-12-25T10:03:00Z",
+      updated_at: "2026-12-25T10:03:00Z",
+      project_ids: [],
+      available_transitions: ["accepted"],
+    };
+    const getSessionSpy = vi
+      .spyOn(ticketApi, "getOrCreateCollectionSession")
+      .mockResolvedValue(activeState);
+    const commitSpy = vi
+      .spyOn(ticketApi, "commitCollectionSession")
+      .mockResolvedValue(createdDto);
+    const getStateSpy = vi
+      .spyOn(ticketApi, "getCollectionSession")
+      .mockResolvedValue({
+        ...activeState,
+        configured: false,
+        session: { ...sessionDto, status: "committed", ticket_id: "ticket-1" },
+      });
+    const onCreated = vi.fn();
+    try {
+      renderPage(
+        <CreateTicketDialog open onOpenChange={vi.fn()} onCreated={onCreated} />,
+        "/tickets",
+      );
+      const dialog = screen.getByRole("dialog");
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: /Switch to Agent/i }),
+      );
+      fireEvent.click(
+        await within(dialog).findByRole("button", { name: "确认创建" }),
+      );
+      const form = dialog.querySelector(
+        '[data-mc="ticket-collection-form"]',
+      ) as HTMLElement;
+      expect(form).toBeTruthy();
+      expect(
+        within(form).getByRole("textbox", { name: "Ticket title" }),
+      ).toHaveValue("智能刊登列表页 404 修复");
+      expect(
+        (within(form).getByRole("textbox", {
+          name: "Requirement description",
+        }) as HTMLTextAreaElement).value,
+      ).toContain("打开智能刊登列表页报 404");
+      fireEvent.click(
+        within(form).getByRole("button", { name: "Confirm and create ticket" }),
+      );
+      await waitFor(() =>
+        expect(commitSpy).toHaveBeenCalledWith("collection-1", {
+          title: "智能刊登列表页 404 修复",
+          description: summary,
+          type: "feature",
+          priority: "p1",
+          source: "business",
+          expected_launched_at: addDaysDateOnly(14),
+          related_ticket_id: undefined,
+        }),
+      );
+      await waitFor(() =>
+        expect(onCreated).toHaveBeenCalledWith(
+          expect.objectContaining({ id: "ticket-1", ticketNumber: "TKT-501" }),
+        ),
+      );
+      expect(
+        await within(dialog).findByText("TKT-501 created"),
+      ).toBeInTheDocument();
+      expect(form).not.toBeInTheDocument();
+    } finally {
+      getSessionSpy.mockRestore();
+      commitSpy.mockRestore();
+      getStateSpy.mockRestore();
+    }
+  });
+
   it("sends quick reply tags directly from the collection composer", async () => {
     const sessionDto = {
       id: "collection-1",
@@ -1237,10 +1362,10 @@ describe("ticket workbench pages", () => {
         within(dialog).getByRole("button", { name: /Switch to Agent/i }),
       );
       const quickReply = await within(dialog).findByRole("button", {
-        name: "确认创建",
+        name: "跳过",
       });
       expect(
-        within(dialog).getByRole("button", { name: "跳过" }),
+        within(dialog).getByRole("button", { name: "确认创建" }),
       ).toBeInTheDocument();
       expect(
         within(dialog).getByRole("button", { name: "修改之前信息" }),
@@ -1248,7 +1373,7 @@ describe("ticket workbench pages", () => {
       fireEvent.click(quickReply);
       await waitFor(() =>
         expect(postSpy).toHaveBeenCalledWith("collection-1", {
-          body: "确认创建",
+          body: "跳过",
         }),
       );
     } finally {
