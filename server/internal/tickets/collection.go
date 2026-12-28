@@ -696,6 +696,9 @@ func (s *Service) CommitCollectionSession(ctx context.Context, p Principal, sess
 	} else {
 		in.Description = collectionDescriptionFromSummary(in.Description)
 	}
+	if attachmentMarkup := collectionAttachmentMarkup(messages); attachmentMarkup != "" {
+		in.Description = strings.TrimSpace(in.Description + "\n\n" + attachmentMarkup)
+	}
 	if in.Type == "" {
 		in.Type = "feature"
 	}
@@ -708,6 +711,11 @@ func (s *Service) CommitCollectionSession(ctx context.Context, p Principal, sess
 	ticket, err := s.CreateTicket(ctx, p, in)
 	if err != nil {
 		return Ticket{}, err
+	}
+	for _, attachmentID := range collectionAttachmentIDs(messages) {
+		if attachErr := s.store.AttachTicketAttachment(ctx, attachmentID, ticket.ID); attachErr != nil {
+			slog.Warn("ticket collection attachment link failed", "ticket_id", ticket.ID, "attachment_id", attachmentID, "error", attachErr)
+		}
 	}
 	if err := s.store.CommitCollectionSession(ctx, session.ID, ticket.ID); err != nil {
 		slog.Warn("ticket collection session commit state failed", "session_id", session.ID, "ticket_id", ticket.ID, "error", err)

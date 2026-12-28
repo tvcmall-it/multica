@@ -65,3 +65,16 @@ func TestCollectionSummaryTypeInference(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectionAttachmentMarkupDeduplicatesImageURLs(t *testing.T) {
+	messages := []CollectionMessage{
+		{Body: "<img src=\"/api/tickets/v1/attachments/7ab7a28e-10e9-4037-90e3-ae852f641869/content\" alt=\"image.png\" />"},
+		{Body: "![image](/api/tickets/v1/attachments/7ab7a28e-10e9-4037-90e3-ae852f641869/content)"},
+	}
+	if got := collectionAttachmentIDs(messages); len(got) != 1 || got[0] != "7ab7a28e-10e9-4037-90e3-ae852f641869" {
+		t.Fatalf("attachment IDs = %#v", got)
+	}
+	if got := collectionAttachmentMarkup(messages); !strings.Contains(got, "7ab7a28e-10e9-4037-90e3-ae852f641869") {
+		t.Fatalf("attachment markup = %q", got)
+	}
+}

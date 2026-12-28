@@ -47,3 +47,10 @@ func (s *Store) GetTicketAttachmentContent(ctx context.Context, id string) (stri
 	}
 	return filename, contentType, data, err
 }
+
+func (s *Store) AttachTicketAttachment(ctx context.Context, attachmentID, ticketID string) error {
+	_, err := s.q.Exec(ctx, `UPDATE tk.ticket_attachment
+		SET ticket_id = $2::uuid
+		WHERE id = $1::uuid AND ticket_id IS NULL`, attachmentID, ticketID)
+	return err
+}

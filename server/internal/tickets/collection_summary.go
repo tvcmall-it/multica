@@ -8,9 +8,10 @@ import (
 )
 
 var (
-	collectionISODatePattern      = regexp.MustCompile("(20\\d{2})-(\\d{1,2})-(\\d{1,2})")
-	collectionChineseDatePattern  = regexp.MustCompile("(20\\d{2})\u5e74(\\d{1,2})\u6708(\\d{1,2})\u65e5")
-	collectionRelativeDaysPattern = regexp.MustCompile("(\\d+)\\s*\u5929\u5185")
+	collectionISODatePattern       = regexp.MustCompile("(20\\d{2})-(\\d{1,2})-(\\d{1,2})")
+	collectionChineseDatePattern   = regexp.MustCompile("(20\\d{2})\u5e74(\\d{1,2})\u6708(\\d{1,2})\u65e5")
+	collectionRelativeDaysPattern  = regexp.MustCompile("(\\d+)\\s*\u5929\u5185")
+	collectionAttachmentURLPattern = regexp.MustCompile("/api/tickets/v1/attachments/([0-9a-fA-F-]{36})/content")
 )
 
 func collectionNormalizeDate(year, month, day int) (string, bool) {
@@ -183,4 +184,32 @@ func collectionSourceForType(ticketType string) string {
 	default:
 		return "business"
 	}
+}
+
+func collectionAttachmentIDs(messages []CollectionMessage) []string {
+	seen := map[string]struct{}{}
+	ids := make([]string, 0)
+	for _, message := range messages {
+		for _, match := range collectionAttachmentURLPattern.FindAllStringSubmatch(message.Body, -1) {
+			id := strings.ToLower(match[1])
+			if _, exists := seen[id]; exists {
+				continue
+			}
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func collectionAttachmentMarkup(messages []CollectionMessage) string {
+	ids := collectionAttachmentIDs(messages)
+	if len(ids) == 0 {
+		return ""
+	}
+	markup := make([]string, 0, len(ids))
+	for _, id := range ids {
+		markup = append(markup, "<img src=\"/api/tickets/v1/attachments/"+id+"/content\" alt=\"ticket attachment\" />")
+	}
+	return strings.Join(markup, "\n")
 }
