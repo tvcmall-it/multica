@@ -147,6 +147,11 @@ export interface CollectionMessageDTO {
   author_name: string;
   author_avatar_url?: string;
   body: string;
+  quick_actions?: Array<{
+    label: string;
+    prompt: string;
+    primary?: boolean;
+  }>;
   status: string;
   error?: string;
   created_at: string;

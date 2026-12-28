@@ -82,15 +82,25 @@ func (s *Store) ListCollectionMessages(ctx context.Context, sessionID string, li
 	}
 	var out []CollectionMessage
 	err := s.listJSON(ctx, &out, `SELECT row_to_json(t) FROM (
-		SELECT id::text AS id, session_id::text AS session_id, author_type,
-		       COALESCE(author_member_id::text, '') AS author_member_id,
-		       COALESCE(author_agent_id::text, '') AS author_agent_id,
-		       author_name, author_avatar_url, body, status, error,
-		       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
-		       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at
-		FROM tk.ticket_collection_message
-		WHERE session_id = $1::uuid
-		ORDER BY seq ASC, id ASC
+		SELECT m.id::text AS id, m.session_id::text AS session_id, m.author_type,
+		       COALESCE(m.author_member_id::text, '') AS author_member_id,
+		       COALESCE(m.author_agent_id::text, '') AS author_agent_id,
+		       m.author_name, m.author_avatar_url, m.body,
+		       COALESCE(chat.quick_actions, '[]'::jsonb) AS quick_actions,
+		       m.status, m.error,
+		       to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+		       to_char(m.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at
+		FROM tk.ticket_collection_message AS m
+		LEFT JOIN tk.ticket_collection_run AS r ON r.reply_message_id = m.id
+		LEFT JOIN LATERAL (
+			SELECT quick_actions
+			FROM public.chat_message
+			WHERE task_id = r.chat_task_id AND role = 'assistant'
+			ORDER BY created_at DESC, id DESC
+			LIMIT 1
+		) AS chat ON TRUE
+		WHERE m.session_id = $1::uuid
+		ORDER BY m.seq ASC, m.id ASC
 		LIMIT $2
 	) t`, sessionID, limit)
 	if out == nil {
@@ -145,6 +155,26 @@ func (s *Store) GetCollectionRun(ctx context.Context, id string) (CollectionRun,
 		FROM tk.ticket_collection_run
 		WHERE id = $1::uuid
 	) t`, id)
+	return row, err
+}
+
+func (s *Store) GetCollectionRunByTask(ctx context.Context, taskID string) (CollectionRun, error) {
+	var row CollectionRun
+	err := s.rowJSON(ctx, &row, `SELECT row_to_json(t) FROM (
+		SELECT id::text AS id, session_id::text AS session_id, agent_id::text AS agent_id,
+		       workspace_id::text AS workspace_id, actor_user_id::text AS actor_user_id,
+		       chat_session_id::text AS chat_session_id,
+		       COALESCE(chat_task_id::text, '') AS chat_task_id,
+		       COALESCE(trigger_message_id::text, '') AS trigger_message_id,
+		       COALESCE(reply_message_id::text, '') AS reply_message_id,
+		       status, error,
+		       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+		       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at
+		FROM tk.ticket_collection_run
+		WHERE chat_task_id = $1::uuid
+		ORDER BY created_at DESC, id DESC
+		LIMIT 1
+	) t`, taskID)
 	return row, err
 }
 

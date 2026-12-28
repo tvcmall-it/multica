@@ -934,8 +934,8 @@ func TestTicketCollectionAgentChatAndCommit(t *testing.T) {
 	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1::uuid`, runs[0].ChatTaskID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := testPool.Exec(ctx, `INSERT INTO chat_message (chat_session_id, role, content, task_id) VALUES ($1::uuid, 'assistant', $2, $3::uuid)`,
-		runs[0].ChatSessionID, "请补充目标用户和验收标准。", runs[0].ChatTaskID); err != nil {
+	if _, err := testPool.Exec(ctx, `INSERT INTO chat_message (chat_session_id, role, content, task_id, quick_actions) VALUES ($1::uuid, 'assistant', $2, $3::uuid, $4::jsonb)`,
+		runs[0].ChatSessionID, "请补充目标用户和验收标准。", runs[0].ChatTaskID, `[{"label":"Follow up","prompt":"Follow up","primary":true}]`); err != nil {
 		t.Fatal(err)
 	}
 	state, err = env.svc.GetCollectionSession(ctx, env.owner, sessionID)
@@ -944,6 +944,9 @@ func TestTicketCollectionAgentChatAndCommit(t *testing.T) {
 	}
 	if state.Items[1].Status != "complete" || state.Items[1].Body != "请补充目标用户和验收标准。" {
 		t.Fatalf("collection reply not reconciled: %+v", state.Items[1])
+	}
+	if len(state.Items[1].QuickActions) != 1 || state.Items[1].QuickActions[0].Label != "Follow up" {
+		t.Fatalf("collection quick actions not reconciled: %+v", state.Items[1].QuickActions)
 	}
 	if env.svc.isAgentStreamTracked(runs[0].ChatTaskID) {
 		t.Fatal("expected completed collection stream to be untracked")

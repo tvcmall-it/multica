@@ -17,6 +17,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const agentRunTargetCollection = "collection"
@@ -51,18 +52,19 @@ type CollectionSession struct {
 }
 
 type CollectionMessage struct {
-	ID              string `json:"id"`
-	SessionID       string `json:"session_id"`
-	AuthorType      string `json:"author_type"`
-	AuthorMemberID  string `json:"author_member_id,omitempty"`
-	AuthorAgentID   string `json:"author_agent_id,omitempty"`
-	AuthorName      string `json:"author_name"`
-	AuthorAvatarURL string `json:"author_avatar_url,omitempty"`
-	Body            string `json:"body"`
-	Status          string `json:"status"`
-	Error           string `json:"error,omitempty"`
-	CreatedAt       string `json:"created_at"`
-	UpdatedAt       string `json:"updated_at"`
+	ID              string                     `json:"id"`
+	SessionID       string                     `json:"session_id"`
+	AuthorType      string                     `json:"author_type"`
+	AuthorMemberID  string                     `json:"author_member_id,omitempty"`
+	AuthorAgentID   string                     `json:"author_agent_id,omitempty"`
+	AuthorName      string                     `json:"author_name"`
+	AuthorAvatarURL string                     `json:"author_avatar_url,omitempty"`
+	Body            string                     `json:"body"`
+	QuickActions    []protocol.ChatQuickAction `json:"quick_actions,omitempty"`
+	Status          string                     `json:"status"`
+	Error           string                     `json:"error,omitempty"`
+	CreatedAt       string                     `json:"created_at"`
+	UpdatedAt       string                     `json:"updated_at"`
 }
 
 type CollectionRun struct {
@@ -716,6 +718,16 @@ func (s *Service) publishCollectionDelta(sessionID, messageID, body string) {
 		return
 	}
 	s.hub.publish(sseMessage{Event: "ticket_collection:delta", CollectionSessionID: sessionID, Data: payload})
+}
+
+func (s *Service) handleCollectionQuickActions(payload protocol.ChatQuickActionsPayload) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	run, err := s.store.GetCollectionRunByTask(ctx, payload.TaskID)
+	if err != nil || run.SessionID == "" || run.ReplyMessageID == "" {
+		return
+	}
+	s.publishCollectionUpdated(run.SessionID, run.ReplyMessageID)
 }
 
 func (s *Service) registerCollectionAgentStream(taskID, runID, sessionID, replyMessageID string) {

@@ -41,6 +41,7 @@ describe("ticket collection conversation helpers", () => {
           author_type: "agent",
           author_name: "需求收集专家",
           body: "请补充",
+          quick_actions: [{ label: "Follow up", prompt: "Follow up", primary: true }],
           status: "pending",
           created_at: "2026-12-25T10:01:00Z",
           updated_at: "2026-12-25T10:01:00Z",
@@ -50,6 +51,9 @@ describe("ticket collection conversation helpers", () => {
     expect(state.configured).toBe(true);
     expect(state.session?.status).toBe("active");
     expect(state.agent?.name).toBe("需求收集专家");
+    expect(state.items[1]?.quickActions).toEqual([
+      { label: "Follow up", prompt: "Follow up", primary: true },
+    ]);
     const streamed = applyCollectionDelta(
       state,
       "cm-2",

@@ -142,6 +142,16 @@ func RegisterEventListeners(bus *events.Bus, h *Handler) {
 		}
 		h.enqueueAgentStream(payload)
 	})
+	// Quick actions are generated asynchronously after an assistant reply. The
+	// collection message reads them from the core chat row, so refresh the
+	// ticket SSE client when the supplement lands.
+	bus.Subscribe(protocol.EventChatQuickActions, func(e events.Event) {
+		payload, ok := e.Payload.(protocol.ChatQuickActionsPayload)
+		if !ok || payload.TaskID == "" {
+			return
+		}
+		go h.svc.handleCollectionQuickActions(payload)
+	})
 	h.startSync()
 }
 

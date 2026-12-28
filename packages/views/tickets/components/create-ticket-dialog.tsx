@@ -86,6 +86,7 @@ import {
 import { MemoTitleEditor } from "./stable-editors";
 import { uploadTicketEditorFile } from "./ticket-editor-upload";
 import { ChatAddMenu } from "../../chat/components/chat-add-menu";
+import type { ChatQuickAction } from "@multica/core/types/chat";
 
 export interface CreateTicketDialogDefaults {
   title?: string;
@@ -479,6 +480,14 @@ export function CreateTicketDialog({
     await sendCollectionText(reply);
   };
 
+  const handleCollectionQuickAction = async (action: ChatQuickAction) => {
+    const sent = await sendCollectionText(action.prompt || action.label);
+    if (sent) {
+      collectionEditorRef.current?.clearContent();
+      setCollectionBody("");
+    }
+  };
+
   const openCollectionForm = () => {
     if (
       !collectionState.session ||
@@ -673,6 +682,13 @@ export function CreateTicketDialog({
               state={collectionState}
               loading={collectionLoading}
               error={collectionError}
+              onQuickAction={handleCollectionQuickAction}
+              quickActionsDisabled={
+                collectionSending ||
+                collectionHasPending ||
+                !collectionReady ||
+                Boolean(collectionCreatedTicket)
+              }
             />
             {collectionCreatedTicket ? (
               <div

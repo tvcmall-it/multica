@@ -10,6 +10,7 @@ import {
 import { useT, useTimeAgo } from "../../i18n";
 import { ReadonlyContent } from "../../editor";
 import { cn } from "@multica/ui/lib/utils";
+import type { ChatQuickAction } from "@multica/core/types/chat";
 import { ticketApi, subscribeTicketEvents } from "../api";
 import {
   applyCollectionDelta,
@@ -257,10 +258,14 @@ export function TicketCollectionMessages({
   state,
   loading,
   error,
+  onQuickAction,
+  quickActionsDisabled = false,
 }: {
   state: TicketCollectionState;
   loading: boolean;
   error: string | null;
+  onQuickAction?: (action: ChatQuickAction) => void | Promise<unknown>;
+  quickActionsDisabled?: boolean;
 }) {
   const { t } = useT("tickets");
   const listRef = useRef<HTMLDivElement>(null);
@@ -286,6 +291,9 @@ export function TicketCollectionMessages({
 
   const showSetupIssue = !loading && !state.configured && !state.session;
   const setupText = collectionSetupErrorText(state.errorCode, state.issue, t);
+  const latestAgentMessageId = [...state.items]
+    .reverse()
+    .find((item) => item.authorType === "agent" && item.status === "complete")?.id;
 
   return (
     <div
@@ -333,7 +341,13 @@ export function TicketCollectionMessages({
           </div>
         ) : (
           state.items.map((item) => (
-            <CollectionMessageRow key={item.id} item={item} />
+            <CollectionMessageRow
+              key={item.id}
+              item={item}
+              onQuickAction={onQuickAction}
+              quickActionsDisabled={quickActionsDisabled}
+              showQuickActions={item.id === latestAgentMessageId}
+            />
           ))
         )}
       </div>
@@ -341,8 +355,19 @@ export function TicketCollectionMessages({
   );
 }
 
-function CollectionMessageRow({ item }: { item: TicketCollectionMessage }) {
+function CollectionMessageRow({
+  item,
+  onQuickAction,
+  quickActionsDisabled,
+  showQuickActions,
+}: {
+  item: TicketCollectionMessage;
+  onQuickAction?: (action: ChatQuickAction) => void | Promise<unknown>;
+  quickActionsDisabled: boolean;
+  showQuickActions: boolean;
+}) {
   const { t } = useT("tickets");
+  const { t: tChat } = useT("chat");
   const timeAgo = useTimeAgo();
   const isAgent = item.authorType === "agent";
   const pending = item.status === "pending";
@@ -461,7 +486,73 @@ function CollectionMessageRow({ item }: { item: TicketCollectionMessage }) {
             />
           )}
         </div>
+        {(item.quickActions?.length ?? 0) > 0 &&
+          showQuickActions &&
+          onQuickAction &&
+          !pending &&
+          !failed && (
+          <CollectionQuickActions
+            actions={item.quickActions ?? []}
+            disabled={quickActionsDisabled}
+            onSelect={onQuickAction}
+            ariaLabel={tChat(($) => $.message_list.quick_actions_aria)}
+          />
+        )}
       </div>
+    </div>
+  );
+}
+
+function CollectionQuickActions({
+  actions,
+  disabled,
+  onSelect,
+  ariaLabel,
+}: {
+  actions: ChatQuickAction[];
+  disabled: boolean;
+  onSelect: (action: ChatQuickAction) => void | Promise<unknown>;
+  ariaLabel: string;
+}) {
+  const [submitting, setSubmitting] = useState(false);
+  const blocked = disabled || submitting;
+
+  const handleSelect = async (action: ChatQuickAction) => {
+    if (blocked) return;
+    setSubmitting(true);
+    try {
+      await onSelect({
+        ...action,
+        prompt: action.prompt?.trim() || action.label,
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      data-slot="ticket-collection-follow-up-suggestions"
+      className="mt-2.5 flex flex-wrap items-center gap-1.5"
+      aria-label={ariaLabel}
+    >
+      {actions.slice(0, 3).map((action, index) => (
+        <button
+          key={action.label + "-" + index}
+          type="button"
+          data-slot="ticket-collection-follow-up-suggestion"
+          disabled={blocked}
+          onClick={() => void handleSelect(action)}
+          className={cn(
+            "group/followup inline-flex max-w-full items-center gap-1.5 rounded-button border px-2.5 py-1 text-left text-label leading-snug transition-colors duration-100 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none",
+            action.primary
+              ? "border-brand/35 bg-brand/5 text-brand hover:border-brand/50 hover:bg-brand/10"
+              : "border-border/75 bg-surface text-foreground hover:border-border hover:bg-muted",
+          )}
+        >
+          <span className="min-w-0 truncate">{action.label}</span>
+        </button>
+      ))}
     </div>
   );
 }

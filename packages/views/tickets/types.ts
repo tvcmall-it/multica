@@ -264,6 +264,11 @@ export interface TicketCollectionMessage {
   authorName: string;
   authorAvatarUrl?: string;
   body: string;
+  quickActions?: Array<{
+    label: string;
+    prompt: string;
+    primary?: boolean;
+  }>;
   status: "complete" | "pending" | "failed";
   error?: string;
   createdAt: string;

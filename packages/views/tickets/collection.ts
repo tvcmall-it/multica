@@ -41,6 +41,14 @@ export function mapCollectionState(dto: CollectionStateDTO): TicketCollectionSta
       authorName: message.author_name || (message.author_type === "agent" ? "智能体" : "成员"),
       authorAvatarUrl: message.author_avatar_url || undefined,
       body: message.body,
+      quickActions: (message.quick_actions ?? [])
+        .filter((action) => action && action.label.trim())
+        .slice(0, 3)
+        .map((action) => ({
+          label: action.label,
+          prompt: action.prompt?.trim() || action.label,
+          ...(action.primary ? { primary: true } : {}),
+        })),
       status:
         message.status === "pending"
           ? "pending"
