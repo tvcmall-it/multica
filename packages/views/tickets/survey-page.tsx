@@ -146,8 +146,8 @@ export function SurveyPage({ token }: { token: string }) {
       </header>
 
       <div className="space-y-5">
-        <ReadOnlyField number="01" label={label("survey.ticket", "需求工单")} value={context.ticket_number || context.ticket_id} />
-        <ReadOnlyField number="02" label={label("survey.ticket_title", "需求工单标题")} value={context.ticket_title || label("survey.unknown", "未提供")} />
+        <ReadOnlyField number="01" label={label("survey.ticket", "需求编号")} value={context.ticket_number || context.ticket_id} />
+        <ReadOnlyField number="02" label={label("survey.ticket_title", "需求标题")} value={context.ticket_title || label("survey.unknown", "未提供")} />
         <ReadOnlyField number="03" label={label("survey.tbp", "负责 TBP")} value={context.tbp_name || label("survey.unknown", "未提供")} />
 
         <Question number="04" title={label("survey.q04_title", "问题1 是否解决业务问题")} hint={label("survey.q04_hint", "这个需求是否解决了你当初提出的业务问题？")} required>

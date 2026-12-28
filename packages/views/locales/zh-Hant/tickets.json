@@ -181,7 +181,7 @@
   "create": {
     "ticket_title": "New ticket",
     "ticket_description": "Create a ticket in the selected project.",
-    "title_placeholder": "一句話描述工單內容",
+    "title_placeholder": "一句話描述需求內容",
     "description_label": "Description",
     "description_placeholder": "Add description...",
     "create_button": "Create ticket",
@@ -309,7 +309,7 @@
       "drag_handle": "Reorder {{section}}",
       "hidden_count": "{{count}} sections hidden"
     },
-    "title_placeholder": "一句話描述工單內容",
+    "title_placeholder": "一句話描述需求內容",
     "description_label": "Description",
     "description_placeholder": "Add a description...",
     "comment_reply": "Reply",
@@ -570,15 +570,15 @@
     "search_clear": "清除搜尋",
     "search_empty": "沒有匹配的設定",
     "search_results_other": "{{count}} 個結果",
-    "title": "工單智慧體設定",
-    "description": "設定工單智慧體使用的固定 Multica 工作區、服務帳號以及允許使用的智慧體。",
-    "read_only": "只有工單擁有者或管理員可以修改智慧體設定。",
+    "title": "需求智慧體設定",
+    "description": "設定需求智慧體使用的固定 Multica 工作區、服務帳號以及允許使用的智慧體。",
+    "read_only": "只有需求擁有者或管理員可以修改智慧體設定。",
     "workspace_label": "智慧體工作區",
     "workspace_unset": "未設定",
-    "workspace_hint": "工單智慧體會話統一在該 Multica 工作區執行。",
+    "workspace_hint": "需求智慧體會話統一在該 Multica 工作區執行。",
     "actor_label": "服務帳號",
     "actor_unset": "未設定（使用 Agent 擁有者身分）",
-    "actor_hint": "用於觸發工單智慧體會話的工作區成員；建議使用專用帳號，避免工單會話出現在個人聊天列表。",
+    "actor_hint": "用於觸發需求智慧體會話的工作區成員；建議使用專用帳號，避免需求會話出現在個人聊天列表。",
     "allowlist_label": "允許的智慧體",
     "allowlist_hint": "不勾選表示允許工作區內全部啟用的智慧體。",
     "select_workspace_first": "請先選擇智慧體工作區。",
@@ -588,10 +588,10 @@
     "saved": "智慧體設定已儲存",
     "save_failed": "儲存智慧體設定失敗",
     "options_failed": "載入工作區選項失敗",
-    "defaults_section": "工單預設設定",
+    "defaults_section": "需求預設設定",
     "runtime_section": "智慧體執行環境",
     "default_agent_label": "預設智慧體",
-    "default_agent_hint": "新增工單時預設選中的智慧體，仍可在建立工單時修改。",
+    "default_agent_hint": "新增需求時預設選中的智慧體，仍可在建立需求時修改。",
     "default_agent_unset": "不設定（未分配）",
     "default_agent_none_available": "暫無可用智慧體",
     "requirement_collector_label": "需求收集智慧體",
@@ -600,26 +600,26 @@
   },
   "collection": {
     "agent_badge": "需求收集智慧體",
-    "empty": "描述你的需求，需求收集智慧體會先幫你釐清並整理成工單。",
+    "empty": "描述你的需求，需求收集智慧體會先幫你釐清並整理成需求。",
     "loading": "正在準備需求收集對話...",
     "placeholder": "描述你的需求，或回答智慧體的問題...",
     "send": "傳送",
     "sending": "傳送中...",
     "send_failed": "傳送失敗，請重試",
     "load_failed": "載入需求收集會話失敗",
-    "not_configured": "尚未設定需求收集智慧體，請先在工單設定中選擇",
-    "unavailable": "需求收集智慧體目前無法使用，請檢查工單智慧體設定",
+    "not_configured": "尚未設定需求收集智慧體，請先在需求設定中選擇",
+    "unavailable": "需求收集智慧體目前無法使用，請檢查需求智慧體設定",
     "open_settings": "前往設定",
     "reset": "重新開始",
     "pending": "正在思考...",
     "failed": "回覆失敗",
-    "confirm_create": "確認建立工單",
+    "confirm_create": "確認建立需求",
     "back_to_chat": "返回對話",
-    "confirm_title": "確認工單資訊",
-    "confirm_title_placeholder": "工單標題",
+    "confirm_title": "確認需求資訊",
+    "confirm_title_placeholder": "需求標題",
     "confirm_description_placeholder": "需求描述",
-    "confirm_hint": "確認後將在工單系統中建立工單。",
-    "create_failed": "建立工單失敗，請重試"
+    "confirm_hint": "確認後將在需求系統中建立需求。",
+    "create_failed": "建立需求失敗，請重試"
   },
   "discussion": {
     "title": "討論",
@@ -628,7 +628,7 @@
     "close_chat": "關閉會話",
     "expand_chat": "放大會話",
     "restore_chat": "還原會話",
-    "description": "對工單有疑問或異議時，可以在這裡一起討論，也可以邀請智慧體參與。",
+    "description": "對需求有疑問或異議時，可以在這裡一起討論，也可以邀請智慧體參與。",
     "empty": "還沒有討論，發一則訊息開始吧。",
     "loading": "正在載入討論...",
     "placeholder": "輸入討論內容...",
@@ -637,7 +637,7 @@
     "agent_label": "邀請智慧體",
     "agent_none": "僅傳送討論",
     "agent_hint": "選中的智慧體會在討論中回覆",
-    "agent_not_configured": "管理員尚未在工單設定中設定智慧體工作區",
+    "agent_not_configured": "管理員尚未在需求設定中設定智慧體工作區",
     "agent_badge": "智慧體",
     "pending": "正在思考...",
     "failed": "回覆失敗",
@@ -647,12 +647,12 @@
   "tasks": {
     "search_placeholder": "搜尋任務",
     "empty": "暫無任務",
-    "empty_desc": "在工單下建立任務後會顯示在這裡。",
+    "empty_desc": "在需求下建立任務後會顯示在這裡。",
     "empty_filtered_title": "沒有符合的任務",
     "empty_filtered_desc": "嘗試更換篩選條件或清空搜尋。",
     "empty_column": "無任務",
     "not_found_title": "任務不存在",
-    "not_found_desc": "該任務已不再關聯到工單。",
+    "not_found_desc": "該任務已不再關聯到需求。",
     "workspace_unavailable": "該任務所在的工作空間暫時無法使用。"
   },
   "support_home": {
@@ -935,7 +935,7 @@
     "drag_project": "拖曳以調整專案順序"
   },
   "actions": {
-    "rename_ticket": "重新命名工單",
+    "rename_ticket": "重新命名需求",
     "add_task": "新增任務",
     "status": "狀態",
     "priority": "優先級",
@@ -951,7 +951,7 @@
     "locate_in_sidebar": "在側邊欄中定位",
     "copy_link": "複製連結",
     "copy_title_as_link": "複製帶標題的連結",
-    "copy_identifier": "複製工單編號",
+    "copy_identifier": "複製需求編號",
     "relations": "關聯",
     "view_tasks": "查看關聯任務",
     "view_planning": "查看所屬規劃",
@@ -1019,7 +1019,7 @@
     "operator_after": "晚於",
     "operator_empty": "為空",
     "operator_not_empty": "不為空",
-    "ticket_count_other": "{{count}} 個工單",
+    "ticket_count_other": "{{count}} 個需求",
     "chip_remove": "移除 {{name}} 篩選",
     "chip_status_count_other": "{{count}} 個狀態",
     "chip_priority_count_other": "{{count}} 個優先級",
@@ -1059,32 +1059,32 @@
     "advanced_turn_into_group": "轉為條件組"
   },
   "search": {
-    "title": "工單搜尋",
-    "description": "搜尋工單或快速執行工單操作",
-    "placeholder": "搜尋工單，或輸入命令...",
+    "title": "需求搜尋",
+    "description": "搜尋需求或快速執行需求操作",
+    "placeholder": "搜尋需求，或輸入命令...",
     "groups": {
       "new": "新增",
       "commands": "命令",
       "recent": "最近",
-      "tickets": "工單"
+      "tickets": "需求"
     },
     "commands": {
-      "new_ticket": "新增工單",
-      "all_tickets": "全部工單",
+      "new_ticket": "新增需求",
+      "all_tickets": "全部需求",
       "mine": "待我處理",
       "submitted": "我提交的",
       "all_tasks": "全部任務",
       "my_tasks": "我的任務",
-      "settings": "工單設定"
+      "settings": "需求設定"
     },
     "footer": {
       "navigate": "選擇",
       "select": "開啟",
       "open_in_new_tab": "在新分頁中開啟",
       "prefix_commands": "命令",
-      "prefix_tickets": "工單"
+      "prefix_tickets": "需求"
     },
     "no_results": "找不到結果。",
-    "type_to_find_ticket": "輸入關鍵字尋找工單"
+    "type_to_find_ticket": "輸入關鍵字尋找需求"
   }
 }

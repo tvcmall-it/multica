@@ -33,7 +33,7 @@ describe("SurveyPage", () => {
     expect(screen.getByText("业务报表优化")).toBeInTheDocument();
     expect(screen.getByText("Alice")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("REQ-101")).not.toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: /需求工单|需求工单标题|负责 TBP/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /需求编号|需求标题|负责 TBP/ })).not.toBeInTheDocument();
   });
 
   it("validates required answers before submitting", async () => {

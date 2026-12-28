@@ -197,6 +197,33 @@ describe("locale copy hygiene and parity", () => {
     expect(violations).toEqual([]);
   });
 
+  it("uses the Chinese requirement label for ticket product copy", () => {
+    const oldTicketTerms = /\u5de5\u5355|\u5de5\u55ae/;
+    const violations: string[] = [];
+
+    for (const locale of ["zh-Hans", "zh-Hant"] as const) {
+      const leaves = collectLeaves(
+        (RESOURCES[locale] as Record<string, unknown>).tickets,
+      ).leaves;
+      for (const { key, value } of leaves) {
+        if (oldTicketTerms.test(value)) {
+          violations.push(`${locale}/tickets:${key} = ${value}`);
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
+
+    const zhHans = new Map(
+      collectLeaves((RESOURCES["zh-Hans"] as Record<string, unknown>).tickets).leaves.map(
+        ({ key, value }) => [key, value],
+      ),
+    );
+    expect(zhHans.get("nav.tickets")).toBe("\u9700\u6c42");
+    expect(zhHans.get("nav.all_tickets")).toBe("\u5168\u90e8\u9700\u6c42");
+    expect(zhHans.get("board.empty_column")).toBe("\u6682\u65e0\u9700\u6c42");
+  });
+
   it("keeps packages/ee/project-folders locales aligned and hygienic", () => {
     const eeDir = path.resolve(__dirname, "../../ee/project-folders/locales");
     const enJson = JSON.parse(fs.readFileSync(path.join(eeDir, "en.json"), "utf8"));
