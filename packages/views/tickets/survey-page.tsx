@@ -129,7 +129,7 @@ export function SurveyPage({ token }: { token: string }) {
     return (
       <SurveyShell>
         <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-6 py-12 text-center">
-          <div className="mb-3 text-3xl">✓</div>
+          <div className="mb-3 text-3xl">{label("survey.success_mark", "✓")}</div>
           <h2 className="text-xl font-semibold text-foreground">{label("survey.success_title", "提交成功")}</h2>
           <p className="mt-2 text-sm text-muted-foreground">{label("survey.success_body", "感谢你的反馈，我们会持续改进服务体验。")}</p>
         </div>
@@ -140,7 +140,7 @@ export function SurveyPage({ token }: { token: string }) {
   return (
     <SurveyShell>
       <header className="mb-8 border-b border-border/70 pb-6">
-        <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-primary">ITBP · PRODUCT</p>
+        <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-primary">{label("survey.brand", "ITBP · PRODUCT")}</p>
         <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">{label("survey.title", "需求满意度填写表单")}</h1>
         <p className="mt-2 text-sm text-muted-foreground">{label("survey.subtitle", "请根据本次需求交付体验填写反馈。带红色 * 的题目为必填。")}</p>
       </header>
@@ -163,7 +163,11 @@ export function SurveyPage({ token }: { token: string }) {
         </Question>
 
         <Question number="07" title={label("survey.q07_title", "问题3 沟通与体验")} hint={label("survey.q07_hint", "对本次ITBP/产品部的沟通、响应和质量体验评价如何？")} required>
-          <Stars value={answers.q07_experience} onChange={(value) => update("q07_experience", value)} />
+          <Stars
+            value={answers.q07_experience}
+            onChange={(value) => update("q07_experience", value)}
+            label={label}
+          />
         </Question>
 
         <Question number="08" title={label("survey.q08_title", "问题4 是否有优化空间")} hint={label("survey.q08_hint", "本次交付是否还有可以优化的地方？")} required>
@@ -197,9 +201,23 @@ function Question({ number, title, hint, required, children }: { number: string;
 }
 
 function Pills({ ariaLabel, value, options, onChange }: { ariaLabel: string; value: string; options: [string, string][]; onChange: (value: string) => void }) {
+  // eslint-disable-next-line no-restricted-syntax -- these pill controls are radio buttons
   return <div role="radiogroup" aria-label={ariaLabel} className="flex flex-wrap gap-2">{options.map(([optionValue, optionLabel]) => <button key={optionValue} type="button" role="radio" aria-checked={value === optionValue} onClick={() => onChange(optionValue)} className={"rounded-full border px-4 py-2 text-sm transition " + (value === optionValue ? "border-primary bg-primary/10 font-semibold text-primary" : "border-border bg-background text-muted-foreground hover:border-primary/50 hover:text-foreground")}>{optionLabel}</button>)}</div>;
 }
 
-function Stars({ value, onChange }: { value: number; onChange: (value: number) => void }) {
-  return <div role="radiogroup" aria-label="星级评分" className="flex items-center gap-1">{[1, 2, 3, 4, 5].map((score) => <button key={score} type="button" role="radio" aria-label={String(score) + " 星"} aria-checked={value === score} onClick={() => onChange(score)} className={"rounded-lg px-1.5 py-1 text-2xl leading-none transition " + (value >= score ? "text-amber-400" : "text-muted-foreground/30 hover:text-amber-300")}>★</button>)}<span className="ml-2 text-xs text-muted-foreground">{value ? String(value) + "/5" : "请选择"}</span></div>;
+function Stars({
+  value,
+  onChange,
+  label,
+}: {
+  value: number;
+  onChange: (value: number) => void;
+  label: (key: string, fallback: string) => string;
+}) {
+  const groupLabel = label("survey.q07_title", "问题3 沟通与体验");
+  const starLabel = (score: number) => label("survey.star_label", `${score} 星`);
+  const starSymbol = label("survey.star_symbol", "★");
+  const emptyLabel = label("survey.star_empty", "请选择");
+  // eslint-disable-next-line no-restricted-syntax -- these star controls are radio buttons
+  return <div role="radiogroup" aria-label={groupLabel} className="flex items-center gap-1">{[1, 2, 3, 4, 5].map((score) => <button key={score} type="button" role="radio" aria-label={starLabel(score)} aria-checked={value === score} onClick={() => onChange(score)} className={"rounded-full px-1.5 py-1 text-2xl leading-none transition " + (value >= score ? "text-amber-400" : "text-muted-foreground/30 hover:text-amber-300")}>{starSymbol}</button>)}<span className="ml-2 text-xs text-muted-foreground">{value ? String(value) + "/5" : emptyLabel}</span></div>;
 }
