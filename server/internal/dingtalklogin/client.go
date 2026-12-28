@@ -34,6 +34,7 @@ const (
 	userInfoPath    = "/v1.0/contact/users/me"
 	unionIDPath     = "/topapi/user/getbyunionid"
 	userDetailPath  = "/topapi/v2/user/get"
+	userListPath    = "/topapi/v2/user/list"
 	maxBodyBytes    = 1 << 20
 )
 
@@ -310,11 +311,63 @@ type AppAccessToken struct {
 // and the app's fieldEmail permission.
 type DirectoryUser struct {
 	UserID   string `json:"userid"`
+	UnionID  string `json:"unionid"`
 	Name     string `json:"name"`
 	Email    string `json:"email"`
 	OrgEmail string `json:"org_email"`
 	Mobile   string `json:"mobile"`
 	Avatar   string `json:"avatar"`
+}
+
+// FindUsersByEmail searches the enterprise directory and returns users whose
+// employee or corporate email exactly matches email. The directory API does
+// not provide a direct email-to-userid endpoint for every app permission set,
+// so the search walks the paged root contact list and performs the exact match
+// locally. Callers must still reject zero or multiple matches.
+func (c *Client) FindUsersByEmail(ctx context.Context, cfg Config, appAccessToken, email string) ([]DirectoryUser, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return nil, errors.New("dingtalklogin: email is required")
+	}
+	appAccessToken = strings.TrimSpace(appAccessToken)
+	if appAccessToken == "" {
+		return nil, errors.New("dingtalklogin: app access token is required")
+	}
+
+	var matches []DirectoryUser
+	var cursor int64
+	seenCursors := map[int64]bool{}
+	for page := 0; page < 100; page++ {
+		if seenCursors[cursor] {
+			break
+		}
+		seenCursors[cursor] = true
+		var result struct {
+			HasMore    bool            `json:"has_more"`
+			NextCursor int64           `json:"next_cursor"`
+			List       []DirectoryUser `json:"list"`
+			Users      []DirectoryUser `json:"users"`
+		}
+		if err := c.postOAPI(ctx, cfg, userListPath, appAccessToken, map[string]any{
+			"dept_id": int64(1),
+			"cursor":  cursor,
+			"size":    int64(100),
+		}, &result); err != nil {
+			return nil, err
+		}
+		users := append(result.List, result.Users...)
+		for _, user := range users {
+			if strings.EqualFold(strings.TrimSpace(user.Email), email) ||
+				strings.EqualFold(strings.TrimSpace(user.OrgEmail), email) {
+				matches = append(matches, user)
+			}
+		}
+		if !result.HasMore || result.NextCursor == cursor {
+			break
+		}
+		cursor = result.NextCursor
+	}
+	return matches, nil
 }
 
 // FetchAppAccessToken mints the enterprise-internal-app access token used for

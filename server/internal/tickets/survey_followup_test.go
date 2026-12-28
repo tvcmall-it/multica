@@ -1,18 +1,19 @@
 package tickets
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/dingtalklogin"
+	dingtalk "github.com/multica-ai/multica/server/internal/integrations/dingtalk"
 )
 
 func TestSurveyRetrySchedule(t *testing.T) {
@@ -47,75 +48,129 @@ func TestSurveyTokenIsHashedAndUnpredictable(t *testing.T) {
 	}
 }
 
-func TestSurveyDingTalkSenderPayloadAndSuccess(t *testing.T) {
-	var got map[string]any
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
-			t.Errorf("request = %s %s content-type=%q", r.Method, r.URL, r.Header.Get("Content-Type"))
-		}
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			t.Fatal(err)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"errcode":0,"errmsg":"ok"}`))
-	}))
-	defer server.Close()
+type surveyDingTalkMock struct {
+	tokenCalls int32
+	sendCalls  int32
+	failAuth   bool
+	failBiz    bool
+	body       map[string]any
+}
 
-	sender := &surveyDingTalkSender{webhook: server.URL, client: server.Client(), now: func() time.Time { return time.Unix(1700000000, 0) }}
-	if err := sender.send(t.Context(), "survey content"); err != nil {
-		t.Fatal(err)
-	}
-	if got["msgtype"] != "text" || got["text"].(map[string]any)["content"] != "survey content" {
-		t.Fatalf("payload = %#v", got)
+func newSurveyDingTalkMock(t *testing.T) (*surveyDingTalkMock, *httptest.Server) {
+	t.Helper()
+	mock := &surveyDingTalkMock{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1.0/oauth2/accessToken":
+			atomic.AddInt32(&mock.tokenCalls, 1)
+			_, _ = io.WriteString(w, `{"accessToken":"app-token","expireIn":7200}`)
+		case "/topapi/v2/user/list":
+			_, _ = io.WriteString(w, `{"errcode":0,"errmsg":"ok","result":{"has_more":false,"next_cursor":0,"list":[{"userid":"staff-1","email":"submitter@example.com","unionid":"union-1"}]}}`)
+		case "/v1.0/robot/oToMessages/batchSend":
+			count := atomic.AddInt32(&mock.sendCalls, 1)
+			if mock.failAuth && count == 1 {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, `{"code":"unauthorized","message":"expired"}`)
+				return
+			}
+			if mock.failBiz {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"code":"permission_denied","message":"missing robot permission"}`)
+				return
+			}
+			mock.body = map[string]any{}
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &mock.body)
+			_, _ = io.WriteString(w, `{"processQueryKey":"query-1"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return mock, server
+}
+
+func newSurveyDingTalkTestSender(server *httptest.Server) *surveyDingTalkSender {
+	httpClient := server.Client()
+	cfg := dingtalklogin.Config{ClientID: "app-id", ClientSecret: "app-secret", CorpID: "corp-id", APIBase: server.URL, OAPIBase: server.URL}
+	return &surveyDingTalkSender{
+		config:      cfg,
+		loginClient: dingtalklogin.NewClient(httpClient),
+		apiClient:   dingtalk.NewClient(httpClient, server.URL),
+		now:         time.Now,
 	}
 }
 
-func TestSurveyDingTalkSenderSignature(t *testing.T) {
-	secret := "test-secret"
-	timestamp := time.Unix(1700000000, 0)
-	var gotTimestamp string
-	var gotSign string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotTimestamp = r.URL.Query().Get("timestamp")
-		gotSign = r.URL.Query().Get("sign")
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-	sender := &surveyDingTalkSender{webhook: server.URL, secret: secret, client: server.Client(), now: func() time.Time { return timestamp }}
-	if err := sender.send(t.Context(), "signed"); err != nil {
+func TestSurveyDingTalkSenderTokenRecipientPayloadAndSuccess(t *testing.T) {
+	mock, server := newSurveyDingTalkMock(t)
+	sender := newSurveyDingTalkTestSender(server)
+	userID, err := sender.resolveByEmail(context.Background(), " Submitter@Example.com ")
+	if err != nil || userID != "staff-1" {
+		t.Fatalf("resolveByEmail = %q, %v", userID, err)
+	}
+	if err := sender.send(context.Background(), userID, "工单已上线\n填写问卷：/api/tickets/v1/surveys/token"); err != nil {
 		t.Fatal(err)
 	}
-	wantTimestamp := strconv.FormatInt(timestamp.UnixMilli(), 10)
-	mac := hmac.New(sha256.New, []byte(secret))
-	_, _ = mac.Write([]byte(wantTimestamp + "\n" + secret))
-	wantSign := base64.StdEncoding.EncodeToString(mac.Sum(nil))
-	if gotTimestamp != wantTimestamp || gotSign != wantSign {
-		t.Fatalf("signature timestamp=%q sign=%q, want timestamp=%q sign=%q", gotTimestamp, gotSign, wantTimestamp, wantSign)
+	if atomic.LoadInt32(&mock.tokenCalls) != 1 {
+		t.Fatalf("token calls = %d, want 1", mock.tokenCalls)
+	}
+	if mock.body["robotCode"] != "app-id" || mock.body["msgKey"] != "sampleMarkdown" {
+		t.Fatalf("payload = %#v", mock.body)
+	}
+	if ids, ok := mock.body["userIds"].([]any); !ok || len(ids) != 1 || ids[0] != "staff-1" {
+		t.Fatalf("userIds = %#v", mock.body["userIds"])
+	}
+	param, ok := mock.body["msgParam"].(string)
+	if !ok || !strings.Contains(param, "填写问卷") {
+		t.Fatalf("msgParam = %#v", mock.body["msgParam"])
 	}
 }
 
-func TestSurveyDingTalkSenderFailureAndUnconfigured(t *testing.T) {
-	failure := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte("upstream failed"))
-	}))
-	defer failure.Close()
-	sender := &surveyDingTalkSender{webhook: failure.URL, client: failure.Client(), now: time.Now}
-	if err := sender.send(t.Context(), "failure"); err == nil || !strings.Contains(err.Error(), "502") {
-		t.Fatalf("failure error = %v", err)
+func TestSurveyDingTalkSenderRetriesAuthenticationFailure(t *testing.T) {
+	mock, server := newSurveyDingTalkMock(t)
+	mock.failAuth = true
+	sender := newSurveyDingTalkTestSender(server)
+	if err := sender.send(context.Background(), "staff-1", "survey"); err != nil {
+		t.Fatal(err)
+	}
+	if got := atomic.LoadInt32(&mock.sendCalls); got != 2 {
+		t.Fatalf("send calls = %d, want token refresh retry", got)
+	}
+	if got := atomic.LoadInt32(&mock.tokenCalls); got != 2 {
+		t.Fatalf("token calls = %d, want refresh", got)
+	}
+}
+
+func TestSurveyDingTalkSenderBusinessFailureAndNotConfigured(t *testing.T) {
+	mock, server := newSurveyDingTalkMock(t)
+	mock.failBiz = true
+	sender := newSurveyDingTalkTestSender(server)
+	if err := sender.send(context.Background(), "staff-1", "survey"); err == nil || !strings.Contains(err.Error(), "permission_denied") {
+		t.Fatalf("business failure = %v", err)
 	}
 	missing := &surveyDingTalkSender{}
-	if err := missing.send(t.Context(), "missing"); !errors.Is(err, errSurveyDingTalkNotConfigured) {
-		t.Fatalf("missing error = %v", err)
+	if err := missing.send(context.Background(), "staff-1", "survey"); !errors.Is(err, errSurveyDingTalkNotConfigured) {
+		t.Fatalf("missing config error = %v", err)
 	}
-	oldWebhook, oldSecret := os.Getenv("MULTICA_TICKET_SURVEY_DINGTALK_WEBHOOK"), os.Getenv("MULTICA_TICKET_SURVEY_DINGTALK_SECRET")
-	defer func() {
-		_ = os.Setenv("MULTICA_TICKET_SURVEY_DINGTALK_WEBHOOK", oldWebhook)
-		_ = os.Setenv("MULTICA_TICKET_SURVEY_DINGTALK_SECRET", oldSecret)
-	}()
-	_ = os.Unsetenv("MULTICA_TICKET_SURVEY_DINGTALK_WEBHOOK")
-	_ = os.Unsetenv("MULTICA_TICKET_SURVEY_DINGTALK_SECRET")
-	if got := newSurveyDingTalkSender(time.Now).send(t.Context(), "missing"); !errors.Is(got, errSurveyDingTalkNotConfigured) {
-		t.Fatalf("env missing error = %v", got)
+}
+
+func TestSurveyDingTalkSenderNoMappingAndNoCurrentUserFallback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1.0/oauth2/accessToken" {
+			_, _ = io.WriteString(w, `{"accessToken":"app-token","expireIn":7200}`)
+			return
+		}
+		if r.URL.Path == "/topapi/v2/user/list" {
+			_, _ = io.WriteString(w, `{"errcode":0,"errmsg":"ok","result":{"has_more":false,"list":[]}}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	sender := newSurveyDingTalkTestSender(server)
+	_, err := sender.resolveByEmail(context.Background(), "missing@example.com")
+	if !errors.Is(err, errSurveyDingTalkRecipient) {
+		t.Fatalf("missing mapping error = %v", err)
 	}
 }

@@ -99,7 +99,8 @@
     "./docs": "./docs/index.ts",
     "./tickets": "./tickets/index.ts",
     "./tickets/ticket-detail-page": "./tickets/ticket-detail-page.tsx",
-    "./tickets/ticket-task-detail-page": "./tickets/ticket-task-detail-page.tsx"
+    "./tickets/ticket-task-detail-page": "./tickets/ticket-task-detail-page.tsx",
+    "./tickets/survey-page": "./tickets/survey-page.tsx"
   },
   "dependencies": {
     "@base-ui/react": "catalog:",

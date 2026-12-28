@@ -1,22 +1,15 @@
 package tickets
 
 import (
-	"bytes"
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
-	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,7 +18,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/dingtalklogin"
 	"github.com/multica-ai/multica/server/internal/inbox"
+	dingtalk "github.com/multica-ai/multica/server/internal/integrations/dingtalk"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -40,77 +35,122 @@ const (
 	surveyDeliveryInterval = 15 * time.Second
 )
 
-var errSurveyDingTalkNotConfigured = errors.New("DingTalk survey robot is not configured")
+var (
+	errSurveyDingTalkNotConfigured = errors.New("DingTalk survey OpenAPI is not configured")
+	errSurveyDingTalkRecipient     = errors.New("DingTalk survey recipient could not be resolved")
+)
 
 type surveyDingTalkSender struct {
-	webhook string
-	secret  string
-	client  *http.Client
-	now     func() time.Time
+	config      dingtalklogin.Config
+	loginClient *dingtalklogin.Client
+	apiClient   *dingtalk.Client
+	now         func() time.Time
+
+	mu              sync.Mutex
+	appAccessToken  string
+	appTokenExpires time.Time
 }
 
 func newSurveyDingTalkSender(now func() time.Time) *surveyDingTalkSender {
 	if now == nil {
 		now = time.Now
 	}
+	httpClient := &http.Client{Timeout: 15 * time.Second}
+	cfg := dingtalklogin.ConfigFromEnv()
 	return &surveyDingTalkSender{
-		webhook: strings.TrimSpace(os.Getenv("MULTICA_TICKET_SURVEY_DINGTALK_WEBHOOK")),
-		secret:  os.Getenv("MULTICA_TICKET_SURVEY_DINGTALK_SECRET"),
-		client:  &http.Client{Timeout: 15 * time.Second},
-		now:     now,
+		config:      cfg,
+		loginClient: dingtalklogin.NewClient(httpClient),
+		apiClient:   dingtalk.NewClient(httpClient, cfg.APIBase),
+		now:         now,
 	}
 }
 
-func (s *surveyDingTalkSender) send(ctx context.Context, content string) error {
-	if s == nil || s.webhook == "" {
+func (s *surveyDingTalkSender) configured() bool {
+	return s != nil && strings.TrimSpace(s.config.ClientID) != "" && strings.TrimSpace(s.config.ClientSecret) != ""
+}
+
+func (s *surveyDingTalkSender) appToken(ctx context.Context) (string, error) {
+	if !s.configured() {
+		return "", errSurveyDingTalkNotConfigured
+	}
+	s.mu.Lock()
+	if s.appAccessToken != "" && s.appTokenExpires.After(s.now().Add(30*time.Second)) {
+		token := s.appAccessToken
+		s.mu.Unlock()
+		return token, nil
+	}
+	s.mu.Unlock()
+	token, err := s.loginClient.FetchAppAccessToken(ctx, s.config)
+	if err != nil {
+		return "", fmt.Errorf("DingTalk app token: %w", err)
+	}
+	ttl := time.Duration(token.ExpireIn) * time.Second
+	if ttl <= 0 {
+		ttl = time.Hour
+	}
+	s.mu.Lock()
+	s.appAccessToken = token.AccessToken
+	s.appTokenExpires = s.now().Add(ttl - 5*time.Minute)
+	s.mu.Unlock()
+	return token.AccessToken, nil
+}
+
+func (s *surveyDingTalkSender) resolveByEmail(ctx context.Context, email string) (string, error) {
+	if !s.configured() {
+		return "", errSurveyDingTalkNotConfigured
+	}
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return "", fmt.Errorf("%w: submitter email is empty", errSurveyDingTalkRecipient)
+	}
+	appToken, err := s.appToken(ctx)
+	if err != nil {
+		return "", err
+	}
+	users, err := s.loginClient.FindUsersByEmail(ctx, s.config, appToken, email)
+	if err != nil {
+		return "", fmt.Errorf("resolve DingTalk recipient by email: %w", err)
+	}
+	ids := make(map[string]struct{}, len(users))
+	for _, user := range users {
+		if id := strings.TrimSpace(user.UserID); id != "" {
+			ids[id] = struct{}{}
+			continue
+		}
+		if unionID := strings.TrimSpace(user.UnionID); unionID != "" {
+			id, resolveErr := s.loginClient.GetUserIDByUnionID(ctx, s.config, appToken, unionID)
+			if resolveErr != nil {
+				return "", fmt.Errorf("resolve DingTalk unionid %q: %w", unionID, resolveErr)
+			}
+			if id = strings.TrimSpace(id); id != "" {
+				ids[id] = struct{}{}
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return "", fmt.Errorf("%w: no exact DingTalk directory match for %q", errSurveyDingTalkRecipient, email)
+	}
+	if len(ids) > 1 {
+		return "", fmt.Errorf("%w: email %q matched %d DingTalk users", errSurveyDingTalkRecipient, email, len(ids))
+	}
+	for id := range ids {
+		return id, nil
+	}
+	return "", fmt.Errorf("%w: empty DingTalk userid", errSurveyDingTalkRecipient)
+}
+
+func (s *surveyDingTalkSender) send(ctx context.Context, userID, content string) error {
+	if !s.configured() {
 		return errSurveyDingTalkNotConfigured
 	}
-	u, err := url.Parse(s.webhook)
-	if err != nil {
-		return fmt.Errorf("parse DingTalk webhook: %w", err)
+	if strings.TrimSpace(userID) == "" {
+		return fmt.Errorf("%w: DingTalk userid is empty", errSurveyDingTalkRecipient)
 	}
-	if s.secret != "" {
-		timestamp := strconv.FormatInt(s.now().UnixMilli(), 10)
-		mac := hmac.New(sha256.New, []byte(s.secret))
-		_, _ = mac.Write([]byte(timestamp + "\n" + s.secret))
-		query := u.Query()
-		query.Set("timestamp", timestamp)
-		query.Set("sign", base64.StdEncoding.EncodeToString(mac.Sum(nil)))
-		u.RawQuery = query.Encode()
+	if s.apiClient == nil {
+		return errors.New("DingTalk OpenAPI client is unavailable")
 	}
-	payload, err := json.Marshal(map[string]any{
-		"msgtype": "text",
-		"text":    map[string]string{"content": content},
-	})
-	if err != nil {
-		return fmt.Errorf("encode DingTalk payload: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(payload))
-	if err != nil {
-		return fmt.Errorf("create DingTalk request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := s.client
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("send DingTalk webhook: %w", err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return fmt.Errorf("DingTalk webhook returned %s: %s", resp.Status, strings.TrimSpace(string(body)))
-	}
-	var result struct {
-		ErrCode int    `json:"errcode"`
-		ErrMsg  string `json:"errmsg"`
-	}
-	if len(bytes.TrimSpace(body)) > 0 && json.Unmarshal(body, &result) == nil && result.ErrCode != 0 {
-		return fmt.Errorf("DingTalk webhook error %d: %s", result.ErrCode, result.ErrMsg)
-	}
-	return nil
+	_, err := s.apiClient.SendMarkdownToUser(ctx, s.config.ClientID, s.config.ClientID, s.config.ClientSecret, userID, "上线回访问卷", content)
+	return err
 }
 
 type surveyFollowupService struct {
@@ -248,11 +288,28 @@ func (s *surveyFollowupService) deliver(ctx context.Context) {
 		return
 	}
 	_, _ = s.pool.Exec(ctx, `INSERT INTO tk.survey_send_audit(followup_id,channel,attempt,status,error_message) VALUES($1,'inbox',$2,'sent','')`, f.ID, f.Attempts)
-	dingTalkContent := "上线回访问卷\n工单已上线（" + util.UUIDToString(f.TicketID) + "）\n填写问卷：/api/tickets/v1/surveys/" + token
-	dingTalkErr := s.dingtalk.send(ctx, dingTalkContent)
+	dingTalkContent := "工单已上线（" + util.UUIDToString(f.TicketID) + "）\n填写问卷：/api/tickets/v1/surveys/" + token
+	dingTalkUserID, resolveErr := s.resolveDingTalkRecipient(ctx, f)
+	var dingTalkErr error
+	if resolveErr != nil {
+		dingTalkErr = resolveErr
+	} else {
+		// The DingTalk client refreshes an expired app token once. A second
+		// immediate attempt covers transient transport failures while keeping the
+		// inbox delivery as the primary, independently audited channel.
+		for attempt := 0; attempt < 2; attempt++ {
+			dingTalkErr = s.dingtalk.send(ctx, dingTalkUserID, dingTalkContent)
+			if dingTalkErr == nil {
+				break
+			}
+			if attempt == 0 {
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
+	}
 	errorMessage := ""
 	switch {
-	case errors.Is(dingTalkErr, errSurveyDingTalkNotConfigured):
+	case errors.Is(dingTalkErr, errSurveyDingTalkNotConfigured), errors.Is(dingTalkErr, errSurveyDingTalkRecipient):
 		_, _ = s.pool.Exec(ctx, `INSERT INTO tk.survey_send_audit(followup_id,channel,attempt,status,error_message) VALUES($1,'dingtalk',$2,'skipped',$3)`, f.ID, f.Attempts, dingTalkErr.Error())
 	case dingTalkErr != nil:
 		errorMessage = "dingtalk: " + dingTalkErr.Error()
@@ -262,6 +319,39 @@ func (s *surveyFollowupService) deliver(ctx context.Context) {
 		_, _ = s.pool.Exec(ctx, `INSERT INTO tk.survey_send_audit(followup_id,channel,attempt,status,error_message) VALUES($1,'dingtalk',$2,'sent','')`, f.ID, f.Attempts)
 	}
 	_, _ = s.pool.Exec(ctx, `UPDATE tk.survey_followups SET status='sent',sent_at=now(),error_message=$2,updated_at=now() WHERE id=$1 AND status='sending'`, f.ID, errorMessage)
+}
+
+// resolveDingTalkRecipient first uses the durable channel binding captured by
+// the DingTalk integration. If no binding exists, it performs an exact email
+// lookup in the login app's enterprise directory and requires a single userid.
+// The authenticated operator is never considered a fallback recipient.
+func (s *surveyFollowupService) resolveDingTalkRecipient(ctx context.Context, f surveyFollowup) (string, error) {
+	if s == nil || s.dingtalk == nil {
+		return "", errSurveyDingTalkNotConfigured
+	}
+	var userID, email string
+	if err := s.pool.QueryRow(ctx, `
+		SELECT tm.user_id::text, COALESCE(NULLIF($2, ''), u.email, '')
+		FROM tk.ticket_member tm
+		JOIN public."user" u ON u.id = tm.user_id
+		WHERE tm.id = $1::uuid`, f.ReporterMemberID, strings.TrimSpace(f.ReporterEmail)).Scan(&userID, &email); err != nil {
+		return "", fmt.Errorf("%w: reporter member lookup failed: %v", errSurveyDingTalkRecipient, err)
+	}
+	var mappedID string
+	if err := s.pool.QueryRow(ctx, `
+		SELECT b.channel_user_id
+		FROM channel_user_binding b
+		WHERE b.channel_type = 'dingtalk' AND b.multica_user_id = $1::uuid
+		ORDER BY b.bound_at DESC
+		LIMIT 1`, userID).Scan(&mappedID); err == nil && strings.TrimSpace(mappedID) != "" {
+		return strings.TrimSpace(mappedID), nil
+	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("%w: DingTalk binding lookup failed: %v", errSurveyDingTalkRecipient, err)
+	}
+	if strings.TrimSpace(email) == "" {
+		return "", fmt.Errorf("%w: reporter has no email and no DingTalk binding", errSurveyDingTalkRecipient)
+	}
+	return s.dingtalk.resolveByEmail(ctx, email)
 }
 
 func (s *surveyFollowupService) claimDue(ctx context.Context) (surveyFollowup, string, bool, error) {
@@ -349,7 +439,22 @@ func (h *Handler) handleSurvey(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "survey unavailable", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"followup_id": util.UUIDToString(f.ID), "ticket_id": util.UUIDToString(f.TicketID), "template_version": surveyTemplateVersion, "expires_at": f.TokenExpiresAt})
+	var ticketNumber, ticketTitle, tbpName string
+	if err := h.svc.pool.QueryRow(r.Context(), `
+		SELECT ticket_number, title, COALESCE(assignee_name, '')
+		FROM tk.ticket WHERE id = $1`, f.TicketID).Scan(&ticketNumber, &ticketTitle, &tbpName); err != nil {
+		http.Error(w, "survey unavailable", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"followup_id":      util.UUIDToString(f.ID),
+		"ticket_id":        util.UUIDToString(f.TicketID),
+		"ticket_number":    ticketNumber,
+		"ticket_title":     ticketTitle,
+		"tbp_name":         tbpName,
+		"template_version": surveyTemplateVersion,
+		"expires_at":       f.TokenExpiresAt,
+	})
 }
 
 func (h *Handler) handleSurveyResponse(w http.ResponseWriter, r *http.Request) {
@@ -366,6 +471,11 @@ func (h *Handler) handleSurveyResponse(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&answers); err != nil {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
 		return
+	}
+	// Fixed context fields are derived from the token's ticket and are never
+	// accepted from the browser, even if a caller sends forged keys.
+	for _, key := range []string{"01", "02", "03", "q01", "q02", "q03", "ticket_number", "ticket_title", "tbp_name"} {
+		delete(answers, key)
 	}
 	raw, _ := json.Marshal(answers)
 	_, err := h.svc.pool.Exec(r.Context(), `INSERT INTO tk.survey_responses(followup_id,answers,respondent_ip) VALUES($1,$2::jsonb,$3)`, f.ID, raw, r.RemoteAddr)

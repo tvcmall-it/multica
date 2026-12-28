@@ -50,6 +50,25 @@ type markdownParam struct {
 	Text  string `json:"text"`
 }
 
+// SendMarkdownToUser sends one proactive Markdown message to a DingTalk
+// enterprise user. The caller supplies the platform-native staff id resolved
+// from its own identity mapping; this method never infers a recipient from the
+// currently authenticated Multica user.
+func (c *Client) SendMarkdownToUser(ctx context.Context, robotCode, appKey, appSecret, staffID, title, text string) (string, error) {
+	if strings.TrimSpace(staffID) == "" {
+		return "", errors.New("dingtalk: 1:1 send missing recipient staff id")
+	}
+	param, err := json.Marshal(markdownParam{Title: title, Text: text})
+	if err != nil {
+		return "", fmt.Errorf("marshal msgParam: %w", err)
+	}
+	if strings.TrimSpace(robotCode) == "" {
+		robotCode = appKey
+	}
+	s := &sender{client: c, robotCode: robotCode, appKey: appKey, appSecret: appSecret}
+	return s.sendOne(ctx, sendTarget{ConversationType: convTypeP2P, StaffID: staffID}, string(param))
+}
+
 // send delivers one or more bounded Markdown messages. A proactive-send 401
 // triggers one token refresh and retry.
 func (s *sender) send(ctx context.Context, target sendTarget, text string) (string, error) {

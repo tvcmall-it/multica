@@ -7,3 +7,4 @@ export { TicketsPlanningPage } from "./tickets-planning-page";
 export { TicketsPermissionsPage } from "./tickets-permissions-page";
 export { TicketsSettingsPage } from "./tickets-settings-page";
 export { RequireTicketAuth } from "./require-ticket-auth";
+export { SurveyPage } from "./survey-page";
