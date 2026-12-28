@@ -34,6 +34,7 @@ type Service struct {
 	streamMu     sync.Mutex
 	agentStreams map[string]*agentStreamState
 	collectionMu sync.Mutex
+	survey       *surveyFollowupService
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
@@ -43,6 +44,7 @@ func NewService(pool *pgxpool.Pool) *Service {
 		queries:      db.New(pool),
 		now:          time.Now,
 		agentStreams: map[string]*agentStreamState{},
+		survey:       newSurveyFollowupService(pool, time.Now),
 	}
 }
 
@@ -1351,6 +1353,7 @@ func (s *Service) TransitionTicket(ctx context.Context, p Principal, ref string,
 	}
 	in.To = strings.TrimSpace(in.To)
 	var out Ticket
+	var transitionFrom string
 	err := s.withTx(ctx, func(st *Store) error {
 		t, err := s.resolveTicket(ctx, ref)
 		if err != nil {
@@ -1366,6 +1369,7 @@ func (s *Service) TransitionTicket(ctx context.Context, p Principal, ref string,
 		if err != nil {
 			return err
 		}
+		transitionFrom = t.Status
 		rule, ok := ticketTransitions[t.Status][in.To]
 		if !ok {
 			return apiErr(http.StatusUnprocessableEntity, "invalid_transition", fmt.Sprintf("cannot transition from %s to %s", t.Status, in.To))
@@ -1409,6 +1413,11 @@ func (s *Service) TransitionTicket(ctx context.Context, p Principal, ref string,
 	})
 	if err != nil {
 		return Ticket{}, err
+	}
+	if s.survey != nil && transitionFrom != out.Status {
+		if err := s.survey.observeTransition(ctx, out.ID, transitionFrom, out.Status, out.ReporterMemberID, out.ReporterEmail, out.UpdatedAt); err != nil {
+			slog.Warn("survey transition handling failed", "ticket_id", out.ID, "error", err)
+		}
 	}
 	tasks, _ := s.store.ListTasks(ctx, out.ID)
 	out.Tasks = tasks

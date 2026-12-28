@@ -46,7 +46,9 @@ func NewHandler(deps Deps) *Handler {
 	h.svc.hub = h.hub
 	if deps.Now != nil {
 		h.svc.now = deps.Now
+		h.svc.survey.now = deps.Now
 	}
+	h.svc.survey.start()
 	return h
 }
 
@@ -76,6 +78,10 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 }
 
 func RegisterRoutes(r chi.Router, h *Handler) {
+	// Survey links are token-authenticated and intentionally public so the
+	// reporter can answer without opening the ticket workbench first.
+	r.Get("/api/tickets/v1/surveys/{token}", h.handleSurvey)
+	r.Post("/api/tickets/v1/surveys/{token}/responses", h.handleSurveyResponse)
 	r.Route("/api/tickets/v1", func(r chi.Router) {
 		r.Use(h.authMiddleware)
 		r.Get("/me", h.handleMe)
