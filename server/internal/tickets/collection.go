@@ -503,10 +503,33 @@ func collectionTitleFromAgentSummary(summary string) string {
 
 func collectionTypeFromSummary(summary string) string {
 	lower := strings.ToLower(summary)
-	if strings.Contains(summary, "缺陷") || strings.Contains(lower, "bug") {
+	switch {
+	case collectionContainsAny(lower,
+		"bug", "error", "404", "500",
+		"\u7f3a\u9677", "\u9519\u8bef", "\u5f02\u5e38", "\u62a5\u9519", "\u6545\u969c",
+		"\u65e0\u6cd5", "\u5931\u8d25", "\u4fee\u590d", "\u5d29\u6e83",
+	):
 		return "bug"
+	case collectionContainsAny(lower, "tech debt", "technical debt", "\u6280\u672f\u503a", "\u91cd\u6784", "\u67b6\u6784\u8c03\u6574"):
+		return "tech_debt"
+	case collectionContainsAny(lower, "research", "\u8c03\u7814", "\u53ef\u884c\u6027", "\u7814\u7a76", "\u8bc4\u4f30"):
+		return "research"
+	case collectionContainsAny(lower, "improvement", "\u4f18\u5316", "\u6539\u8fdb", "\u63d0\u5347", "\u4f53\u9a8c\u6539\u5584"):
+		return "improvement"
+	case collectionContainsAny(lower, "task", "\u4efb\u52a1", "\u914d\u7f6e", "\u540c\u6b65", "\u8fc1\u79fb"):
+		return "task"
+	default:
+		return "feature"
 	}
-	return "feature"
+}
+
+func collectionContainsAny(value string, terms ...string) bool {
+	for _, term := range terms {
+		if strings.Contains(value, term) {
+			return true
+		}
+	}
+	return false
 }
 
 func collectionPriorityFromSummary(summary string) string {
@@ -556,13 +579,17 @@ func (s *Service) autoCommitCollectionSession(ctx context.Context, sessionID, su
 	if title == "" {
 		title = "需求收集工单"
 	}
-	expectedLaunch := s.now().AddDate(0, 0, 14).Format("2006-01-02")
+	ticketType := collectionTypeFromSummary(summary)
+	expectedLaunch := collectionExpectedLaunchDate(summary, s.now())
+	if expectedLaunch == "" {
+		expectedLaunch = s.now().AddDate(0, 0, 14).Format("2006-01-02")
+	}
 	_, err = s.CommitCollectionSession(ctx, Principal{UserID: member.UserID, Member: member}, sessionID, CreateTicketInput{
 		Title:              title,
-		Description:        summary,
-		Type:               collectionTypeFromSummary(summary),
+		Description:        collectionDescriptionFromSummary(summary),
+		Type:               ticketType,
 		Priority:           collectionPriorityFromSummary(summary),
-		Source:             "business",
+		Source:             collectionSourceForType(ticketType),
 		ExpectedLaunchedAt: expectedLaunch,
 	})
 	return err
@@ -665,7 +692,9 @@ func (s *Service) CommitCollectionSession(ctx context.Context, p Principal, sess
 		return Ticket{}, badRequest("title_required", "ticket title is required")
 	}
 	if strings.TrimSpace(in.Description) == "" {
-		in.Description = collectionTranscript(messages)
+		in.Description = collectionDescriptionFromSummary(collectionTranscript(messages))
+	} else {
+		in.Description = collectionDescriptionFromSummary(in.Description)
 	}
 	if in.Type == "" {
 		in.Type = "feature"
