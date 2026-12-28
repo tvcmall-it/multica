@@ -299,9 +299,10 @@ func TestGoogleLoginSuccessfulExistingUser(t *testing.T) {
 			csrfCookie = cookie
 		}
 	}
-	if authCookie == nil || authCookie.Value != got.Token || csrfCookie == nil || csrfCookie.Value == "" {
-		t.Fatal("successful Google login must return matching auth and CSRF cookies")
+	if authCookie == nil || csrfCookie == nil || csrfCookie.Value == "" {
+		t.Fatal("successful Google login must return auth and CSRF cookies")
 	}
+	requireSplitLoginSessions(t, authCookie.Value, got.Token)
 
 	// Exercise the issued JWT through the same middleware that accepts browser sessions.
 	meReq := httptest.NewRequest(http.MethodGet, "/users/me", nil)

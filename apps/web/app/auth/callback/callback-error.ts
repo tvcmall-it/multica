@@ -15,7 +15,8 @@ export type CallbackError =
         | "dingtalk_account_no_email"
         | "dingtalk_corp_not_allowed"
         | "dingtalk_login_not_configured"
-        | "oauth_code_invalid";
+        | "oauth_code_invalid"
+        | "two_factor_expired";
     }
   | { kind: "raw"; text: string };
 

@@ -51,7 +51,7 @@ import type {
   ProjectStatus,
   SearchIssueResult,
 } from "@multica/core/types";
-import { FileText, ListTodo, Users } from "@multica/ui/icons";
+import { FileText, ListTodo, Lock, Users } from "@multica/ui/icons";
 import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { StatusIcon } from "../../issues/components/status-icon";
@@ -128,6 +128,12 @@ export interface MentionItem {
   projectArchived?: boolean;
   /** Where server/local issue search matched, used for recent-visit boost guardrails. */
   matchSource?: SearchIssueResult["match_source"];
+  /**
+   * The viewer's own private doc. The picker shows its title, but anything
+   * written into content must use a neutral label: the text around the link
+   * may be read by people who cannot open the doc.
+   */
+  privateDoc?: boolean;
   /** Present when the target should remain discoverable but cannot be selected. */
   disabledReason?: "agent_runtime_required";
 }
@@ -1023,10 +1029,11 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
     const selectItem = useCallback(
       (item: MentionItem | undefined) => {
         if (!item || isItemDisabled(item)) return;
-        if (wsId) recordMentionUsage(wsId, item);
-        command(item);
+        const currentWsId = getCurrentWsId();
+        if (currentWsId) recordMentionUsage(currentWsId, item);
+        command(item.privateDoc ? { ...item, label: t(($) => $.mention.private_doc) } : item);
       },
-      [command, isItemDisabled, wsId],
+      [command, isItemDisabled, t],
     );
 
     useImperativeHandle(ref, () => ({
@@ -1344,7 +1351,14 @@ function MentionRow({
         >
           <MentionHighlight text={item.label} query={query} />
         </span>
-        <span className="ml-auto shrink-0 text-micro text-muted-foreground">
+        <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-micro text-muted-foreground">
+          {item.privateDoc && (
+            <Lock
+              role="img"
+              aria-label={t(($) => $.mention.private_doc)}
+              className="size-3 shrink-0 text-faint-foreground"
+            />
+          )}
           {t(($) => $.mention.doc_badge)}
         </span>
       </button>
@@ -1510,9 +1524,9 @@ function projectToMention(p: {
 
 /**
  * Docs a mention query offers: title matches (substring or pinyin), or the most
- * recently updated docs before anything is typed. Untitled docs and private
- * docs are skipped — private drafts should not be suggested into shared
- * issues or team docs.
+ * recently updated docs before anything is typed. Untitled docs are skipped.
+ * The tree only holds private docs the viewer owns; they are flagged so the
+ * picker marks them and keeps their title out of the inserted link.
  */
 export function matchDocMentions(
   docs: readonly Pick<DocSummary, "id" | "title" | "updatedAt" | "visibility">[],
@@ -1524,9 +1538,7 @@ export function matchDocMentions(
 ): MentionItem[] {
   const q = query.trim().toLowerCase();
   const canMatchPinyin = isPinyinQuery(q);
-  const titled = docs.filter(
-    (d) => d.title.trim() !== "" && d.visibility !== "private",
-  );
+  const titled = docs.filter((d) => d.title.trim() !== "");
   let picked: Pick<DocSummary, "id" | "title" | "updatedAt" | "visibility">[];
   if (q) {
     const scored: Array<{
@@ -1562,7 +1574,12 @@ export function matchDocMentions(
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, RECENT_DOC_ITEMS);
   }
-  return picked.map((d) => ({ id: d.id, label: d.title, type: "doc" as const }));
+  return picked.map((d) => ({
+    id: d.id,
+    label: d.title,
+    type: "doc" as const,
+    ...(d.visibility === "private" ? { privateDoc: true } : {}),
+  }));
 }
 
 function isMentionBoundary(doc: ProseMirrorNode, pos: number): boolean {
