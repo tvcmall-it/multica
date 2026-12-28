@@ -194,7 +194,7 @@ func (h *Handler) DingTalkLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	tokenString, err := h.issueJWT(user)
+	tokenString, err := h.issueJWT(user, auth.SessionClientLogin)
 	if err != nil {
 		if writeGoogleLoginActionableError(w, err) {
 			return

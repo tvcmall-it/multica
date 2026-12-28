@@ -366,9 +366,9 @@ export function AccountMenu({
             )}
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
-          <DropdownMenuGroup>
             </>
           )}
+          <DropdownMenuGroup>
             <DropdownMenuItem variant="destructive" onClick={logout}>
               <LogOut />
               <span>{t(($) => $.sidebar.log_out)}</span>
