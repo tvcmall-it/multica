@@ -104,10 +104,44 @@ export function AccountMenu({
   settingsBaseHref,
   minimal = false,
 }: AccountMenuProps = {}) {
+  if (settingsBaseHref !== undefined) {
+    return (
+      <AccountMenuContent
+        variant={variant}
+        className={className}
+        settingsBaseHref={settingsBaseHref}
+        minimal={minimal}
+      />
+    );
+  }
+  return <WorkspaceAccountMenu variant={variant} className={className} minimal={minimal} />;
+}
+
+function WorkspaceAccountMenu({
+  variant = "icon",
+  className,
+  minimal = false,
+}: Omit<AccountMenuProps, "settingsBaseHref">) {
+  const p = useWorkspacePaths();
+  return (
+    <AccountMenuContent
+      variant={variant}
+      className={className}
+      settingsBaseHref={p.settings()}
+      minimal={minimal}
+    />
+  );
+}
+
+function AccountMenuContent({
+  variant = "icon",
+  className,
+  settingsBaseHref,
+  minimal = false,
+}: AccountMenuProps & { settingsBaseHref: string }) {
   const { t, i18n } = useT("layout");
   const user = useAuthStore((s) => s.user);
-  const p = useWorkspacePaths();
-  const settingsHref = settingsBaseHref ?? p.settings();
+  const settingsHref = settingsBaseHref;
   const logout = useLogout();
   const { theme: mode, setTheme: setMode } = useTheme();
   const appliedMode = useAppliedMode();
