@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import {
@@ -9,9 +9,11 @@ import {
   Bot,
   CircleAlert,
   CircleUser,
+  FileText,
   FolderKanban,
   Inbox,
   Layers,
+  ListChecks,
   ListTodo,
   Milestone,
   Search,
@@ -29,12 +31,15 @@ import { ticketPaths } from "./routes";
 import { AppLink, useOptionalNavigation } from "../navigation";
 import { useT } from "../i18n";
 import {
+  PANEL_ROW_CLASS,
   PanelBody,
   PanelCount,
   PanelHeader,
   PanelLink,
   PanelList,
   PanelSection,
+  panelRowAnchor,
+  panelRowStateClass,
 } from "../layout/panel-nav";
 import { RAIL_ICON_BUTTON_CLASS } from "../layout/rail-styles";
 import { AccountMenu } from "../layout/account-menu";
@@ -43,6 +48,7 @@ import { TicketSettingsSidebar } from "./components/ticket-settings-layout";
 import { TicketSearchDialog } from "./components/ticket-search-dialog";
 import { IssuesEntryIcon } from "./components/ticket-icons";
 import { InitialAvatar } from "./labels";
+import { useSurveyInboxItems } from "./survey-inbox";
 import {
   getTicketSummary,
   listPlans,
@@ -97,13 +103,45 @@ export function TicketWorkbenchShell({
   const onTasksPage =
     pathname === ticketPaths.ticketsTasks() ||
     pathname.startsWith(`${ticketPaths.ticketsTasks()}/`);
-  const onInboxPage = pathname === ticketPaths.ticketsInbox();
+  const surveyPathPrefix = `${ticketPaths.ticketsSurveys()}/`;
+  const onSurveyListPage = pathname === ticketPaths.ticketsSurveys();
+  const onSurveyPage = pathname.startsWith(surveyPathPrefix);
+  let activeSurveyToken = "";
+  if (onSurveyPage) {
+    const rawToken = pathname.slice(surveyPathPrefix.length);
+    try {
+      activeSurveyToken = decodeURIComponent(rawToken);
+    } catch {
+      activeSurveyToken = rawToken;
+    }
+  }
   const tasksHref = (view?: "my_work" | "working" | "subscribed") =>
     view ? `${ticketPaths.ticketsTasks()}?view=${view}` : ticketPaths.ticketsTasks();
   const userName = user?.name || user?.email || "";
   const [lastWorkspaceSlug, setLastWorkspaceSlug] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  const [createExpanded, setCreateExpanded] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const { items: surveyInboxItems } = useSurveyInboxItems(active === "tickets");
+  const surveyInboxRows = useMemo(
+    () =>
+      [...surveyInboxItems].sort((a, b) => {
+        const at = Date.parse(a.createdAt);
+        const bt = Date.parse(b.createdAt);
+        return (Number.isNaN(bt) ? 0 : bt) - (Number.isNaN(at) ? 0 : at);
+      }),
+    [surveyInboxItems],
+  );
+  const formatSurveyInboxTime = (value: string): string => {
+    const time = Date.parse(value);
+    if (Number.isNaN(time)) return "";
+    const minutes = Math.max(0, Math.floor((Date.now() - time) / 60_000));
+    if (minutes < 1) return tInbox(($) => $.list.time.just_now);
+    if (minutes < 60) return tInbox(($) => $.list.time.minutes, { count: minutes });
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return tInbox(($) => $.list.time.hours, { count: hours });
+    return tInbox(($) => $.list.time.days, { count: Math.floor(hours / 24) });
+  };
   useEffect(() => {
     setLastWorkspaceSlug(readLastWorkspaceSlug());
   }, []);
@@ -206,6 +244,52 @@ export function TicketWorkbenchShell({
 
   if (restrictedRedirect) return null;
 
+  const surveyInboxSection = (
+                  <PanelSection
+                    label={tInbox(($) => $.page.title)}
+                    icon={<Inbox className="size-3.5" />}
+                  >
+                    {surveyInboxRows.length > 0 && (
+                      <PanelList data-mc="survey-inbox-list">
+                        {surveyInboxRows.map((survey) => {
+                          const active = activeSurveyToken === survey.token;
+                          return (
+                            <li key={survey.id}>
+                              <AppLink
+                                href={ticketPaths.ticketSurvey(survey.token)}
+                                aria-current={active ? "page" : undefined}
+                                data-mc="survey-inbox-row"
+                                {...panelRowAnchor(active)}
+                                className={cn(
+                                  PANEL_ROW_CLASS,
+                                  panelRowStateClass(active),
+                                  "min-h-8 gap-1.5 py-1 pr-2 pl-[2.375rem] text-caption",
+                                  survey.completed && "text-muted-foreground",
+                                )}
+                              >
+                                <ListChecks
+                                  className={cn(
+                                    "size-3.5 shrink-0",
+                                    survey.completed
+                                      ? "text-muted-foreground"
+                                      : "text-warning",
+                                  )}
+                                />
+                                <span className="min-w-0 flex-1 truncate">
+                                  {survey.title}
+                                </span>
+                                <span className="shrink-0 whitespace-nowrap text-micro tabular-nums text-muted-foreground">
+                                  {formatSurveyInboxTime(survey.createdAt)}
+                                </span>
+                              </AppLink>
+                            </li>
+                          );
+                        })}
+                      </PanelList>
+                    )}
+                  </PanelSection>
+  );
+
   return (
     <div className="flex h-svh bg-page-canvas md:bg-app-shell">
       <nav
@@ -231,7 +315,10 @@ export function TicketWorkbenchShell({
                 type="button"
                 aria-label={t(($) => $.nav.submit_ticket)}
                 className={RAIL_ICON_BUTTON_CLASS}
-                onClick={() => setCreateOpen(true)}
+                onClick={() => {
+                  setCreateExpanded(true);
+                  setCreateOpen(true);
+                }}
               >
                 <SquarePen />
               </button>
@@ -359,44 +446,49 @@ export function TicketWorkbenchShell({
 
               {active === "tickets" && (
                 restrictedNav ? (
-                  <PanelSection label={t(($) => $.nav.section_views)}>
-                    <PanelList>
-                      <PanelLink
-                        href={`${ticketPaths.tickets()}?scope=submitted`}
-                        label={t(($) => $.nav.submitted)}
-                        active
-                        icon={<Send />}
-                      />
-                    </PanelList>
-                  </PanelSection>
+                  <>
+                    {surveyInboxSection}
+                    <PanelSection label={t(($) => $.nav.section_views)}>
+                      <PanelList>
+                        <PanelLink
+                          href={`${ticketPaths.tickets()}?scope=submitted`}
+                          label={t(($) => $.nav.submitted)}
+                          active
+                          icon={<Send />}
+                        />
+                      </PanelList>
+                    </PanelSection>
+                  </>
                 ) : (
                 <>
+                  {surveyInboxSection}
+
                   <PanelSection label={t(($) => $.nav.section_views)}>
                     <PanelList>
-                      <PanelLink
-                        href={ticketPaths.ticketsInbox()}
-                        label={tInbox(($) => $.page.title)}
-                        active={onInboxPage}
-                        icon={<Inbox />}
-                      />
                       <PanelLink
                         href={ticketPaths.tickets()}
                         label={t(($) => $.nav.all_tickets)}
-                        active={!onInboxPage && !onTasksPage && !scopeParam && !projectParam}
+                        active={!onTasksPage && !scopeParam && !projectParam && !onSurveyListPage}
                         icon={<ListTodo />}
                         trailing={<PanelCount value={allTicketCount} />}
                       />
                       <PanelLink
                         href={`${ticketPaths.tickets()}?scope=mine`}
                         label={t(($) => $.nav.mine)}
-                        active={!onInboxPage && !onTasksPage && scopeParam === "mine"}
+                        active={!onTasksPage && scopeParam === "mine"}
                         icon={<CircleUser />}
                       />
                       <PanelLink
                         href={`${ticketPaths.tickets()}?scope=submitted`}
                         label={t(($) => $.nav.submitted)}
-                        active={!onInboxPage && !onTasksPage && scopeParam === "submitted"}
+                        active={!onTasksPage && scopeParam === "submitted"}
                         icon={<Send />}
+                      />
+                      <PanelLink
+                        href={ticketPaths.ticketsSurveys()}
+                        label={t(($) => $.survey_info.title)}
+                        active={onSurveyListPage}
+                        icon={<FileText />}
                       />
                     </PanelList>
                   </PanelSection>
@@ -616,13 +708,17 @@ export function TicketWorkbenchShell({
       <TicketSearchDialog
         open={searchOpen}
         onOpenChange={setSearchOpen}
-        onCreateTicket={() => setCreateOpen(true)}
+        onCreateTicket={() => {
+          setCreateExpanded(false);
+          setCreateOpen(true);
+        }}
         canCreate={canSubmitTicket}
         restricted={restrictedNav}
       />
       <CreateTicketDialog
         open={createOpen && canSubmitTicket}
         onOpenChange={setCreateOpen}
+        initialExpanded={createExpanded}
         onCreated={(ticket) => {
           toast.success(
             t(($) => $.detail.ticket_created, { ticket: ticket.ticketNumber }),

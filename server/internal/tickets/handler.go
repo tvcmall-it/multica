@@ -112,6 +112,9 @@ func RegisterAuthenticatedRoutes(r chi.Router, h *Handler) {
 		r.Post("/permissions/reset", h.handleResetPermissions)
 
 		r.Get("/projects", h.handleListProjects)
+		r.Get("/surveys", h.handleListSurveys)
+		r.Get("/survey-records", h.handleListSurveyRecords)
+		r.Post("/survey-records/{id}/archive", h.handleArchiveSurveyRecord)
 
 		r.Get("/settings/agent", h.handleGetAgentSettings)
 		r.Put("/settings/agent", h.handleUpdateAgentSettings)
@@ -129,7 +132,9 @@ func RegisterAuthenticatedRoutes(r chi.Router, h *Handler) {
 		r.Patch("/tickets/{ref}", h.handleUpdateTicket)
 		r.Post("/tickets/{ref}/transitions", h.handleTransitionTicket)
 		r.Get("/tickets/{ref}/timeline", h.handleTimeline)
+		r.Get("/tickets/{ref}/survey-record", h.handleGetTicketSurveyRecord)
 		r.Get("/tickets/{ref}/discussion", h.handleGetDiscussion)
+		r.Get("/tickets/{ref}/collection-session", h.handleGetTicketCollectionSession)
 		r.Post("/tickets/{ref}/discussion/messages", h.handlePostDiscussionMessage)
 		r.Put("/tickets/{ref}/subscription", h.handleSetSubscription)
 		r.Post("/tickets/{ref}/messages", h.handleCreateMessage)

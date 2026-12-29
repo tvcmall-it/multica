@@ -14,6 +14,7 @@ export function mapDiscussionState(dto: DiscussionStateDTO): TicketDiscussionSta
             : "member",
       authorMemberId: message.author_member_id || undefined,
       authorAgentId: message.author_agent_id || undefined,
+      authorAvatarUrl: message.author_avatar_url || undefined,
       authorName: message.author_name || "成员",
       body: message.body,
       status:
@@ -31,6 +32,7 @@ export function mapDiscussionState(dto: DiscussionStateDTO): TicketDiscussionSta
       name: agent.name,
       description: agent.description || undefined,
     })),
+    defaultAgentId: dto.default_agent_id || undefined,
     configured: Boolean(dto.configured),
   };
 }

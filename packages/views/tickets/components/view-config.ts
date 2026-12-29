@@ -2,7 +2,7 @@ import type { Ticket, TicketPriority, TicketSource, TicketStatus } from "../type
 
 export type TicketViewMode = "board" | "list" | "table" | "swimlane";
 
-export type TicketSortBy = "updated" | "created" | "priority" | "due_date" | "title";
+export type TicketSortBy = "updated" | "created" | "priority" | "expected_launch" | "title";
 
 export type TicketSortDirection = "asc" | "desc";
 
@@ -36,7 +36,7 @@ export interface TicketCardProperties {
   priority: boolean;
   description: boolean;
   assignee: boolean;
-  dueDate: boolean;
+  expectedLaunch: boolean;
   project: boolean;
   type: boolean;
   source: boolean;
@@ -49,7 +49,7 @@ export const DEFAULT_CARD_PROPERTIES: TicketCardProperties = {
   priority: true,
   description: false,
   assignee: true,
-  dueDate: true,
+  expectedLaunch: true,
   project: true,
   type: true,
   source: true,
@@ -60,7 +60,6 @@ export const DEFAULT_CARD_PROPERTIES: TicketCardProperties = {
 
 export const TICKET_STATUS_ORDER: TicketStatus[] = [
   "pending",
-  "needs_info",
   "accepted",
   "scheduled",
   "in_progress",
@@ -108,8 +107,10 @@ export function sortTicketList(
     switch (sortBy) {
       case "priority":
         return (PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]) * sign;
-      case "due_date":
-        return a.dueDate.localeCompare(b.dueDate) * sign;
+      case "expected_launch":
+        return (a.expectedLaunchedAt || "9999-12-31").localeCompare(
+          b.expectedLaunchedAt || "9999-12-31",
+        ) * sign;
       case "title":
         return a.title.localeCompare(b.title) * sign;
       case "created":

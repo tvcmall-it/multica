@@ -13,7 +13,7 @@ function makeAdapter(overrides: Partial<LocaleAdapter> = {}): LocaleAdapter {
 
 describe("matchLocale", () => {
   it("returns DEFAULT_LOCALE when given an empty list", () => {
-    expect(matchLocale([])).toBe("en");
+    expect(matchLocale([])).toBe("zh-Hans");
   });
 
   it("matches a clean supported tag", () => {
@@ -43,7 +43,7 @@ describe("matchLocale", () => {
   });
 
   it("falls back to DEFAULT_LOCALE when no candidate matches", () => {
-    expect(matchLocale(["it", "de"])).toBe("en");
+    expect(matchLocale(["it", "de"])).toBe("zh-Hans");
   });
 
   it("Traditional-script and TW/HK tags resolve to zh-Hant, mainland tags to zh-Hans", () => {
@@ -61,8 +61,8 @@ describe("matchLocale", () => {
   });
 
   it("returns DEFAULT_LOCALE for malformed BCP-47 tags rather than throwing", () => {
-    expect(matchLocale(["----"])).toBe("en");
-    expect(matchLocale(["x-private-only"])).toBe("en");
+    expect(matchLocale(["----"])).toBe("zh-Hans");
+    expect(matchLocale(["x-private-only"])).toBe("zh-Hans");
   });
 });
 
@@ -87,7 +87,15 @@ describe("pickLocale", () => {
       getUserChoice: () => null,
       getSystemPreferences: () => ["it", "de"],
     });
-    expect(pickLocale(adapter)).toBe("en");
+    expect(pickLocale(adapter)).toBe("zh-Hans");
+  });
+
+  it("defaults English system preferences to Chinese when the user has not chosen", () => {
+    const adapter = makeAdapter({
+      getUserChoice: () => null,
+      getSystemPreferences: () => ["en-US", "en"],
+    });
+    expect(pickLocale(adapter)).toBe("zh-Hans");
   });
 
   it("ignores empty-string user choice and falls through to system", () => {

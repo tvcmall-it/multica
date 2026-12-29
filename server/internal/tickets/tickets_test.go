@@ -155,6 +155,30 @@ func cleanupTicketMember(t *testing.T, memberID string) {
 // keep the test helper free of unused imports for future extension.
 var _ = bytes.NewReader
 
+func TestPublishTicketUpdatedBroadcastsToSSEClients(t *testing.T) {
+	hub := newSSEHub()
+	svc := NewService(nil)
+	svc.hub = hub
+	client := &sseClient{ch: make(chan sseMessage, 1)}
+	hub.add(client)
+	svc.publishTicketUpdated("ticket-1", []string{"status"})
+	select {
+	case msg := <-client.ch:
+		if msg.Event != "ticket:updated" || msg.TicketID != "ticket-1" {
+			t.Fatalf("unexpected event: %+v", msg)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(msg.Data, &payload); err != nil {
+			t.Fatalf("invalid payload: %v", err)
+		}
+		if payload["ticket_id"] != "ticket-1" {
+			t.Fatalf("unexpected payload: %+v", payload)
+		}
+	default:
+		t.Fatal("expected ticket:updated event")
+	}
+}
+
 func TestTicketMigrationFilesAreSafe(t *testing.T) {
 	if err := VerifyMigrationFiles(); err != nil {
 		t.Fatal(err)
@@ -349,6 +373,184 @@ func TestProductRoleSeesAllTicketsAndProjects(t *testing.T) {
 	}
 	if !projectIDs[projectA] || !projectIDs[projectB] {
 		t.Fatalf("product role should list all projects: %+v", projects)
+	}
+}
+
+func TestProductManagerResponsibleProjectsResolveSystemOwners(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:8]
+	projectA := env.fx.Project(t, "Responsible Project A "+suffix)
+	projectB := env.fx.Project(t, "Responsible Project B "+suffix)
+	email := "ticket-product-owner-" + suffix + "@example.com"
+	f := testutil.New(testPool, env.workspaceID, env.userID)
+	userID := f.User(t, "Responsible Product Owner", email)
+	member, err := env.svc.CreateMember(ctx, env.owner, MemberInput{Email: email, Role: RoleProduct, ProjectIDs: []string{projectA}})
+	if err != nil {
+		t.Fatalf("create product member: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_admin_audit WHERE target_id = $1::uuid`, member.ID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member_project WHERE member_id = $1::uuid`, member.ID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member WHERE id = $1::uuid`, member.ID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM public."user" WHERE id = $1::uuid`, userID)
+	})
+	if _, err := env.svc.Authenticate(ctx, userID); err != nil {
+		t.Fatalf("authenticate product member: %v", err)
+	}
+
+	matchingOwners := func(systemID, systemName string) []SystemOwner {
+		t.Helper()
+		owners, err := env.svc.ListSystemOwners(ctx, env.owner, systemID, systemName)
+		if err != nil {
+			t.Fatalf("list system owners: %v", err)
+		}
+		var own []SystemOwner
+		for _, owner := range owners {
+			if owner.ID == member.ID {
+				own = append(own, owner)
+			}
+		}
+		return own
+	}
+
+	if got := matchingOwners("", "Responsible Project A "+suffix); len(got) != 1 || got[0].SystemID != projectA {
+		t.Fatalf("bound project did not resolve product owner: %+v", got)
+	}
+	if got := matchingOwners("", "Responsible Project B "+suffix); len(got) != 0 {
+		t.Fatalf("unbound project resolved product owner: %+v", got)
+	}
+	if got := matchingOwners(projectA, ""); len(got) != 1 || got[0].SystemID != projectA {
+		t.Fatalf("bound project id did not resolve product owner: %+v", got)
+	}
+	if got := matchingOwners(projectB, ""); len(got) != 0 {
+		t.Fatalf("unbound project id resolved product owner: %+v", got)
+	}
+
+	if _, err := env.svc.UpdateMember(ctx, env.owner, member.ID, MemberPatch{ProjectIDs: &[]string{projectA, projectB}}); err != nil {
+		t.Fatalf("update responsible projects: %v", err)
+	}
+	got := matchingOwners("", "")
+	seen := map[string]bool{}
+	for _, owner := range got {
+		seen[owner.SystemID] = true
+	}
+	if len(got) != 2 || !seen[projectA] || !seen[projectB] {
+		t.Fatalf("responsible projects not all returned: %+v", got)
+	}
+
+	if _, err := env.svc.UpdateMember(ctx, env.owner, member.ID, MemberPatch{ProjectIDs: &[]string{projectB}}); err != nil {
+		t.Fatalf("replace responsible projects: %v", err)
+	}
+	if got := matchingOwners("", "Responsible Project A "+suffix); len(got) != 0 {
+		t.Fatalf("removed responsible project still resolves owner: %+v", got)
+	}
+	if got := matchingOwners("", "Responsible Project B "+suffix); len(got) != 1 || got[0].SystemID != projectB {
+		t.Fatalf("remaining responsible project did not resolve owner: %+v", got)
+	}
+}
+
+func TestProjectOwnerPriorityAndFallback(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:8]
+	project := env.fx.Project(t, "Owner Priority Project "+suffix)
+	otherProject := env.fx.Project(t, "Owner Priority Other "+suffix)
+	emailA := "ticket-owner-a-" + suffix + "@example.com"
+	emailB := "ticket-owner-b-" + suffix + "@example.com"
+	fA := testutil.New(testPool, env.workspaceID, env.userID)
+	userA := fA.User(t, "Owner Priority A", emailA)
+	fB := testutil.New(testPool, env.workspaceID, env.userID)
+	userB := fB.User(t, "Owner Priority B", emailB)
+	memberA, err := env.svc.CreateMember(ctx, env.owner, MemberInput{Email: emailA, Role: RoleProduct, ProjectIDs: []string{otherProject, project}})
+	if err != nil {
+		t.Fatalf("create first product member: %v", err)
+	}
+	memberB, err := env.svc.CreateMember(ctx, env.owner, MemberInput{Email: emailB, Role: RoleProduct, ProjectIDs: []string{project}})
+	if err != nil {
+		t.Fatalf("create second product member: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, id := range []string{memberA.ID, memberB.ID} {
+			_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_admin_audit WHERE target_id = $1::uuid`, id)
+			_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member_project WHERE member_id = $1::uuid`, id)
+			_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member WHERE id = $1::uuid`, id)
+		}
+		_, _ = testPool.Exec(ctx, `DELETE FROM public."user" WHERE id = ANY($1::uuid[])`, []string{userA, userB})
+	})
+
+	ownersForProject := func() []SystemOwner {
+		t.Helper()
+		owners, err := env.svc.ListSystemOwners(ctx, env.owner, project, "")
+		if err != nil {
+			t.Fatalf("list system owners: %v", err)
+		}
+		var out []SystemOwner
+		for _, owner := range owners {
+			if owner.SystemID == project {
+				out = append(out, owner)
+			}
+		}
+		return out
+	}
+
+	// B ranks this project first (position 0), A ranks it second; B must win
+	// even though A joined the ticket system earlier.
+	if got := ownersForProject(); len(got) != 1 || got[0].ID != memberB.ID {
+		t.Fatalf("first-position owner should win, got %+v", got)
+	}
+	// Suspending the first-position owner falls back to the next-ranked owner.
+	suspended := "suspended"
+	if _, err := env.svc.UpdateMember(ctx, env.owner, memberB.ID, MemberPatch{Status: &suspended}); err != nil {
+		t.Fatalf("suspend first owner: %v", err)
+	}
+	if got := ownersForProject(); len(got) != 1 || got[0].ID != memberA.ID {
+		t.Fatalf("fallback owner after suspension = %+v, want %s", got, memberA.ID)
+	}
+
+	// Manual ticket creation with a selected project uses the same owner.
+	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{
+		ProjectID: project,
+		Title:     "Manual project owner ticket",
+		Type:      "feature",
+		Priority:  "p2",
+		Source:    "business",
+	})
+	if err != nil {
+		t.Fatalf("create ticket with project owner: %v", err)
+	}
+	if ticket.AssigneeType != "member" || ticket.AssigneeMemberID != memberA.ID {
+		t.Fatalf("manual ticket assignee = type %q member %q, want %s", ticket.AssigneeType, ticket.AssigneeMemberID, memberA.ID)
+	}
+}
+
+func TestCreateTicketWithProject(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	projectID := env.fx.Project(t, "Create Direct Project")
+	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{
+		ProjectID: projectID,
+		Title:     "Direct project ticket",
+		Type:      "feature",
+		Priority:  "p2",
+		Source:    "business",
+	})
+	if err != nil {
+		t.Fatalf("create ticket with project: %v", err)
+	}
+	if ticket.ProjectID != projectID {
+		t.Fatalf("project id = %q, want %q", ticket.ProjectID, projectID)
+	}
+	loaded, err := env.svc.GetTicket(ctx, env.owner, ticket.ID)
+	if err != nil {
+		t.Fatalf("get ticket: %v", err)
+	}
+	if loaded.ProjectID != projectID || len(loaded.ProjectIDs) == 0 || loaded.ProjectIDs[0] != projectID {
+		t.Fatalf("loaded project fields = %+v", loaded)
+	}
+	items, total, err := env.svc.ListTickets(ctx, env.owner, TicketFilters{ProjectID: projectID, Limit: 10})
+	if err != nil || total != 1 || len(items) != 1 || items[0].ID != ticket.ID {
+		t.Fatalf("project filter missed direct-project ticket: total=%d items=%+v err=%v", total, items, err)
 	}
 }
 
@@ -1064,6 +1266,280 @@ func TestTicketCollectionAgentConfirmedReplyAutoCreatesTicket(t *testing.T) {
 	if err != nil || again.Session == nil || again.Session.TicketID != ticket.ID {
 		t.Fatalf("auto-created ticket not persisted: %+v err=%v", again, err)
 	}
+
+	// The conversation stays open after creation; a follow-up confirmed summary
+	// updates the existing ticket instead of creating a duplicate.
+	if _, err := env.svc.PostCollectionMessage(ctx, env.owner, sessionID, CollectionMessageInput{Body: "请把优先级保持为高，并更新背景和上线时间"}); err != nil {
+		t.Fatalf("post follow-up collection message: %v", err)
+	}
+	runs, err = env.svc.store.ListPendingCollectionRuns(ctx, sessionID)
+	if err != nil || len(runs) != 1 || runs[0].ChatTaskID == "" {
+		t.Fatalf("follow-up collection run not created: %+v err=%v", runs, err)
+	}
+	run2 := runs[0]
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1::uuid`, run2.ChatTaskID)
+	})
+	var followUpPrompt string
+	if err := testPool.QueryRow(ctx,
+		`SELECT content FROM chat_message WHERE chat_session_id = $1::uuid AND role = 'user' ORDER BY created_at DESC, id DESC LIMIT 1`,
+		run2.ChatSessionID).Scan(&followUpPrompt); err != nil {
+		t.Fatalf("load follow-up prompt: %v", err)
+	}
+	if !strings.Contains(followUpPrompt, ticket.TicketNumber) || !strings.Contains(followUpPrompt, "update the existing ticket") {
+		t.Fatalf("follow-up prompt missing existing-ticket context: %s", followUpPrompt)
+	}
+	updatedSummary := "标题：智能刊登列表页 404 异常修复（已更新）\n优先级：高\n期望上线时间：2027-01-15\n\n## 需求背景\n\n更新后的背景说明。\n\n## 影响范围\n\n- PC 端\n- 移动端\n\n[[TICKET_CONFIRMED]]"
+	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1::uuid`, run2.ChatTaskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO chat_message (chat_session_id, role, content, task_id) VALUES ($1::uuid, 'assistant', $2, $3::uuid)`,
+		run2.ChatSessionID, updatedSummary, run2.ChatTaskID); err != nil {
+		t.Fatal(err)
+	}
+	updatedState, err := env.svc.GetCollectionSession(ctx, env.owner, sessionID)
+	if err != nil {
+		t.Fatalf("get collection state after follow-up: %v", err)
+	}
+	if updatedState.Session == nil || updatedState.Session.TicketID != ticket.ID {
+		t.Fatalf("follow-up changed linked ticket: %+v", updatedState.Session)
+	}
+	updatedTicket, err := env.svc.GetTicket(ctx, env.owner, ticket.ID)
+	if err != nil {
+		t.Fatalf("reload updated ticket: %v", err)
+	}
+	if updatedTicket.Title != "智能刊登列表页 404 异常修复（已更新）" ||
+		updatedTicket.Priority != "p1" ||
+		updatedTicket.ExpectedLaunchedAt != "2027-01-15" ||
+		!strings.HasPrefix(updatedTicket.Description, "## 需求背景") ||
+		!strings.Contains(updatedTicket.Description, "更新后的背景说明") ||
+		!strings.Contains(updatedTicket.Description, "- 移动端") {
+		t.Fatalf("follow-up summary did not update ticket: %+v", updatedTicket)
+	}
+}
+
+func TestTicketCollectionAgentConfirmedReplyFillsTicketProject(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	isolateTicketAgentSettings(t, env)
+	suffix := uuid.NewString()[:8]
+	titleA := "Collection Project A " + suffix
+	titleB := "Collection Project B " + suffix
+	projectA := env.fx.Project(t, titleA)
+	projectB := env.fx.Project(t, titleB)
+	email := "ticket-collection-owner-" + suffix + "@example.com"
+	fxUser := testutil.New(testPool, env.workspaceID, env.userID)
+	userID := fxUser.User(t, "Collection Owner "+suffix, email)
+	member, err := env.svc.CreateMember(ctx, env.owner, MemberInput{
+		Email:      email,
+		Role:       RoleProduct,
+		ProjectIDs: []string{projectA, projectB},
+	})
+	if err != nil {
+		t.Fatalf("create product member: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_admin_audit WHERE target_id = $1::uuid`, member.ID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member_project WHERE member_id = $1::uuid`, member.ID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member WHERE id = $1::uuid`, member.ID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM public."user" WHERE id = $1::uuid`, userID)
+	})
+
+	runtimeID := env.fx.Runtime(t, "ticket-collection-project-runtime-"+suffix)
+	agentID := env.fx.Agent(t, "需求收集专员 "+suffix, runtimeID)
+	t.Cleanup(func() { _, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1::uuid`, agentID) })
+	if _, err := env.svc.UpdateAgentSettings(ctx, env.owner, AgentSettingsInput{
+		WorkspaceID:                 env.workspaceID,
+		ActorUserID:                 env.userID,
+		Allowlist:                   []string{agentID},
+		RequirementCollectorAgentID: agentID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	env.svc.taskSvc = service.NewTaskService(env.svc.queries, testPool, nil, events.New())
+
+	state, err := env.svc.GetOrCreateCollectionSession(ctx, env.owner)
+	if err != nil || state.Session == nil {
+		t.Fatalf("get collection session: %+v err=%v", state, err)
+	}
+	sessionID := state.Session.ID
+	if _, err := env.svc.PostCollectionMessage(ctx, env.owner, sessionID, CollectionMessageInput{Body: "需要新增一个收集项目测试需求"}); err != nil {
+		t.Fatalf("post collection message: %v", err)
+	}
+	runs, err := env.svc.store.ListPendingCollectionRuns(ctx, sessionID)
+	if err != nil || len(runs) != 1 || runs[0].ChatTaskID == "" {
+		t.Fatalf("collection run not created: %+v err=%v", runs, err)
+	}
+	run := runs[0]
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1::uuid`, run.ChatTaskID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1::uuid`, run.ChatSessionID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1::uuid`, run.ChatSessionID)
+	})
+	summary := fmt.Sprintf("标题：收集项目自动填充 %s\n所属系统：%s\n优先级：P1\n期望上线时间：2027-01-15\n\n## 需求背景\n\n自动创建时写入项目。\n\n[[TICKET_CONFIRMED]]", suffix, titleA)
+	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1::uuid`, run.ChatTaskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO chat_message (chat_session_id, role, content, task_id) VALUES ($1::uuid, 'assistant', $2, $3::uuid)`,
+		run.ChatSessionID, summary, run.ChatTaskID); err != nil {
+		t.Fatal(err)
+	}
+	state, err = env.svc.GetCollectionSession(ctx, env.owner, sessionID)
+	if err != nil || state.Session == nil || state.Session.TicketID == "" {
+		t.Fatalf("collection session not committed: %+v err=%v", state, err)
+	}
+	ticket, err := env.svc.GetTicket(ctx, env.owner, state.Session.TicketID)
+	if err != nil {
+		t.Fatalf("load auto-created ticket: %v", err)
+	}
+	if ticket.ProjectID != projectA {
+		t.Fatalf("auto-created ticket project = %q, want %q", ticket.ProjectID, projectA)
+	}
+	if ticket.AssigneeType != "member" || ticket.AssigneeMemberID != member.ID {
+		t.Fatalf("auto-created ticket assignee = %q %q, want member %s", ticket.AssigneeType, ticket.AssigneeMemberID, member.ID)
+	}
+
+	if _, err := env.svc.PostCollectionMessage(ctx, env.owner, sessionID, CollectionMessageInput{Body: "改为 B 项目"}); err != nil {
+		t.Fatalf("post follow-up message: %v", err)
+	}
+	runs, err = env.svc.store.ListPendingCollectionRuns(ctx, sessionID)
+	if err != nil || len(runs) != 1 || runs[0].ChatTaskID == "" {
+		t.Fatalf("follow-up run not created: %+v err=%v", runs, err)
+	}
+	run2 := runs[0]
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1::uuid`, run2.ChatTaskID)
+	})
+	updatedSummary := fmt.Sprintf("标题：收集项目自动填充 %s\n所属系统：%s\n优先级：P1\n\n## 需求背景\n\n后续修改项目。\n\n[[TICKET_CONFIRMED]]", suffix, titleB)
+	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1::uuid`, run2.ChatTaskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO chat_message (chat_session_id, role, content, task_id) VALUES ($1::uuid, 'assistant', $2, $3::uuid)`,
+		run2.ChatSessionID, updatedSummary, run2.ChatTaskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.GetCollectionSession(ctx, env.owner, sessionID); err != nil {
+		t.Fatalf("reconcile follow-up: %v", err)
+	}
+	updated, err := env.svc.GetTicket(ctx, env.owner, ticket.ID)
+	if err != nil {
+		t.Fatalf("reload updated ticket: %v", err)
+	}
+	if updated.ProjectID != projectB {
+		t.Fatalf("updated ticket project = %q, want %q", updated.ProjectID, projectB)
+	}
+}
+
+func TestListSurveyRecordsIncludesTicketOwnerAndAnswers(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:8]
+	answeredTicket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{
+		Title: "Answered survey ticket " + suffix, Type: "feature", Priority: "p2", Source: "business",
+		AssigneeType: "member", AssigneeMemberID: env.member.ID,
+	})
+	if err != nil {
+		t.Fatalf("create answered ticket: %v", err)
+	}
+	pendingTicket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{
+		Title: "Pending survey ticket " + suffix, Type: "feature", Priority: "p2", Source: "business",
+	})
+	if err != nil {
+		t.Fatalf("create pending ticket: %v", err)
+	}
+
+	insertSurvey := func(ticketID, token string) string {
+		t.Helper()
+		var id string
+		err := testPool.QueryRow(ctx, `INSERT INTO tk.survey_followups
+			(ticket_id, transition_id, reporter_member_id, reporter_email, template_version, due_at, status, next_attempt_at, token_hash, token, token_expires_at, sent_at, created_at, updated_at)
+			VALUES ($1::uuid, $2, $3::uuid, $4, $5, now(), 'sent', now(), $6, $7, now() + interval '30 days', now(), now(), now())
+			RETURNING id::text`,
+			ticketID, "test-survey-record-"+token, env.member.ID, env.member.Email, surveyTemplateVersion, surveyTokenHash(token), token,
+		).Scan(&id)
+		if err != nil {
+			t.Fatalf("insert survey %s: %v", token, err)
+		}
+		t.Cleanup(func() {
+			_, _ = testPool.Exec(ctx, `DELETE FROM tk.survey_responses WHERE followup_id = $1::uuid`, id)
+			_, _ = testPool.Exec(ctx, `DELETE FROM tk.survey_followups WHERE id = $1::uuid`, id)
+		})
+		return id
+	}
+	answeredID := insertSurvey(answeredTicket.ID, "answered-"+suffix)
+	pendingID := insertSurvey(pendingTicket.ID, "pending-"+suffix)
+	answers := `{"q04_resolution":"resolved","q05_value":"above","q06_value_detail":"节省了大量时间","q07_experience":5,"q08_optimization":"yes","q09_suggestion":"增加导出"}`
+	if _, err := testPool.Exec(ctx, `INSERT INTO tk.survey_responses(followup_id, answers, respondent_ip) VALUES($1::uuid, $2::jsonb, '127.0.0.1')`, answeredID, answers); err != nil {
+		t.Fatalf("insert survey response: %v", err)
+	}
+	inbox, err := env.svc.ListSurveys(ctx, env.owner)
+	if err != nil {
+		t.Fatalf("list inbox surveys: %v", err)
+	}
+	inInbox := func(id string) bool {
+		for _, item := range inbox {
+			if item.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	if inInbox(answeredID) {
+		t.Fatalf("completed survey %s still returned to the inbox: %+v", answeredID, inbox)
+	}
+	if !inInbox(pendingID) {
+		t.Fatalf("pending survey %s missing from inbox: %+v", pendingID, inbox)
+	}
+
+	records, err := env.svc.ListSurveyRecords(ctx, env.owner)
+	if err != nil {
+		t.Fatalf("list survey records: %v", err)
+	}
+	findRecord := func(id string) *TicketSurveyRecord {
+		for i := range records {
+			if records[i].ID == id {
+				return &records[i]
+			}
+		}
+		return nil
+	}
+	answered := findRecord(answeredID)
+	if answered == nil {
+		t.Fatalf("answered survey missing %s: %+v", answeredID, records)
+	}
+	if answered.TicketNumber != answeredTicket.TicketNumber ||
+		answered.TicketTitle != answeredTicket.Title ||
+		answered.OwnerName == "" ||
+		answered.SubmitterName != env.member.Name ||
+		answered.Status != "collected" ||
+		!answered.Completed ||
+		answered.Resolution != "resolved" ||
+		answered.Value != "above" ||
+		answered.ValueDetail != "节省了大量时间" ||
+		answered.Experience != 5 ||
+		answered.Optimization != "yes" ||
+		answered.Suggestion != "增加导出" {
+		t.Fatalf("unexpected answered survey record: %+v", answered)
+	}
+	pending := findRecord(pendingID)
+	if pending == nil {
+		t.Fatalf("pending survey missing %s: %+v", pendingID, records)
+	}
+	if pending.Status != "collecting" || pending.Completed || pending.Experience != 0 || pending.Resolution != "" || pending.Suggestion != "" {
+		t.Fatalf("unexpected pending survey record: %+v", pending)
+	}
+
+	if err := env.svc.ArchiveSurveyRecord(ctx, env.owner, pendingID); err != nil {
+		t.Fatalf("archive survey record: %v", err)
+	}
+	records, err = env.svc.ListSurveyRecords(ctx, env.owner)
+	if err != nil {
+		t.Fatalf("reload survey records: %v", err)
+	}
+	archived := findRecord(pendingID)
+	if archived == nil || archived.Status != "archived" {
+		t.Fatalf("archived survey status = %+v, want archived", archived)
+	}
 }
 
 func TestTicketCommentMentionTriggersAgentReply(t *testing.T) {
@@ -1425,7 +1901,7 @@ func TestFromNewIssueIdempotentAndEventSync(t *testing.T) {
 	}
 }
 
-func TestTicketNeedsInfoTransition(t *testing.T) {
+func TestTicketRemovedNeedsInfoTransition(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
 	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{
@@ -1434,25 +1910,9 @@ func TestTicketNeedsInfoTransition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := env.svc.TransitionTicket(ctx, env.owner, ticket.ID, TransitionInput{To: TicketStatusNeedsInfo, Reason: "missing acceptance criteria"})
-	if err != nil {
-		t.Fatalf("pending -> needs_info: %v", err)
-	}
-	if got.Status != TicketStatusNeedsInfo {
-		t.Fatalf("status = %q, want needs_info", got.Status)
-	}
-	if got.AcceptanceFeedback != "missing acceptance criteria" {
-		t.Fatalf("acceptance_feedback = %q, want reason fallback", got.AcceptanceFeedback)
-	}
-	if _, err := env.svc.TransitionTicket(ctx, env.owner, ticket.ID, TransitionInput{To: TicketStatusPending}); err != nil {
-		t.Fatalf("needs_info -> pending: %v", err)
-	}
-	if _, err := env.svc.TransitionTicket(ctx, env.owner, ticket.ID, TransitionInput{To: TicketStatusNeedsInfo}); err != nil {
-		t.Fatalf("pending -> needs_info again: %v", err)
-	}
 	accepted, err := env.svc.TransitionTicket(ctx, env.owner, ticket.ID, TransitionInput{To: TicketStatusAccepted})
 	if err != nil {
-		t.Fatalf("needs_info -> accepted: %v", err)
+		t.Fatalf("pending -> accepted: %v", err)
 	}
 	if accepted.Status != TicketStatusAccepted {
 		t.Fatalf("status = %q, want accepted", accepted.Status)

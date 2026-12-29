@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
+import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { Maximize2, MessageCircle, Minimize2, X } from "@multica/ui/icons";
-import { cn } from "@multica/ui/lib/utils";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useT } from "../../i18n";
 import { subscribeTicketEvents } from "../api";
+import type { TicketStatus } from "../types";
+import { TicketCollectionDockThread } from "./ticket-collection-dock-thread";
 import { TicketDiscussionThread } from "./ticket-discussion-thread";
 
 /**
@@ -22,6 +24,8 @@ export function TicketChatDock({
   ticketId,
   ticketRef,
   ticketTitle,
+  ticketStatus,
+  canReplyToCollection = false,
   defaultAgentId,
 }: {
   /** Backend ticket UUID (or mock id) used to match SSE ticket_id. */
@@ -30,6 +34,10 @@ export function TicketChatDock({
   ticketRef: string;
   /** Ticket title shown in the chat header above the reference. */
   ticketTitle?: string;
+  /** Pending tickets show their requirement-collection conversation here. */
+  ticketStatus?: TicketStatus;
+  /** Whether the current viewer can continue the collection conversation. */
+  canReplyToCollection?: boolean;
   /** Ticket assignee agent preselected in the chat composer. */
   defaultAgentId?: string;
 }) {
@@ -195,14 +203,31 @@ export function TicketChatDock({
                 </TooltipHint>
               </div>
             </div>
-            <TicketDiscussionThread
-              ticketId={ticketId}
-              ticketRef={ticketRef}
-              defaultAgentId={defaultAgentId}
-              onStreamingMessageId={(messageId) => {
-                streamingMessageIdRef.current = messageId;
-              }}
-            />
+            {ticketStatus === "pending" ? (
+              <TicketCollectionDockThread
+                ticketRef={ticketRef}
+                canReply={canReplyToCollection}
+                fallback={
+                  <TicketDiscussionThread
+                    ticketId={ticketId}
+                    ticketRef={ticketRef}
+                    defaultAgentId={defaultAgentId}
+                    onStreamingMessageId={(messageId) => {
+                      streamingMessageIdRef.current = messageId;
+                    }}
+                  />
+                }
+              />
+            ) : (
+              <TicketDiscussionThread
+                ticketId={ticketId}
+                ticketRef={ticketRef}
+                defaultAgentId={defaultAgentId}
+                onStreamingMessageId={(messageId) => {
+                  streamingMessageIdRef.current = messageId;
+                }}
+              />
+            )}
           </motion.div>
         )}
       </AnimatePresence>

@@ -69,7 +69,6 @@ describe("ticket edit permissions", () => {
     expect(canEditTicketContent(ticket(), business)).toBe(true);
     expect(canEditTicketContent(ticket(), admin)).toBe(false);
     expect(canEditTicketContent(ticket({ status: "accepted" }), business)).toBe(false);
-    expect(canEditTicketContent(ticket({ status: "needs_info" }), business)).toBe(false);
     expect(
       canEditTicketContent(
         ticket(),

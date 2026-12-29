@@ -35,7 +35,6 @@ const MAX_SUMMARY_ACTORS = 3;
 function isTicketStatus(value: string): value is TicketStatus {
   switch (value) {
     case "pending":
-    case "needs_info":
     case "accepted":
     case "scheduled":
     case "in_progress":
@@ -113,8 +112,6 @@ export function TicketActivityRow({
         return t(($) => $.activity.accepted);
       case "rejected":
         return t(($) => $.activity.rejected);
-      case "needs_info":
-        return t(($) => $.activity.needs_info);
       case "mark_duplicate":
         return t(($) => $.activity.mark_duplicate);
       case "planned":
@@ -188,6 +185,15 @@ export function TicketActivityRow({
             date: formatDateOnly(raw, { month: "short", day: "numeric" }, locale) || raw,
           })
         : t(($) => $.activity.expected_launch_removed);
+      detail = "";
+    } else if (field === "actual_launched_at") {
+      const raw = readString(values.actual_launched_at) ?? "";
+      leadKind = "due_date";
+      text = raw
+        ? t(($) => $.activity.actual_launch_set, {
+            date: formatDateOnly(raw, { month: "short", day: "numeric" }, locale) || raw,
+          })
+        : t(($) => $.activity.actual_launch_removed);
       detail = "";
     } else if (field === "description") {
       text = t(($) => $.activity.description_updated);
@@ -459,21 +465,6 @@ export function TicketActivityGroup({
 
   const eventBody = (
     <>
-      {display.hiddenOlderCount > 0 && (
-        <button
-          type="button"
-          onClick={onToggleShowOlder}
-          className="-mx-2 flex w-fit max-w-[calc(100%+1rem)] items-center gap-1.5 rounded-md px-2 py-0.5 text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <ChevronRight className="h-3 w-3 shrink-0 text-faint-foreground" />
-          <span>
-            {t(($) => $.activity.show_more_activities, {
-              count: display.hiddenOlderCount,
-            })}
-          </span>
-        </button>
-      )}
-
       {display.visibleActivities.length > 0 && (
         <div
           className={cn(
@@ -491,6 +482,21 @@ export function TicketActivityGroup({
             />
           ))}
         </div>
+      )}
+
+      {display.hiddenOlderCount > 0 && (
+        <button
+          type="button"
+          onClick={onToggleShowOlder}
+          className="-mx-2 flex w-fit max-w-[calc(100%+1rem)] items-center gap-1.5 rounded-md px-2 py-0.5 text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ChevronRight className="h-3 w-3 shrink-0 text-faint-foreground" />
+          <span>
+            {t(($) => $.activity.show_more_activities, {
+              count: display.hiddenOlderCount,
+            })}
+          </span>
+        </button>
       )}
     </>
   );

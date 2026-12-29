@@ -24,7 +24,7 @@ export type TicketFilterDimension =
   | "relation"
   | "project"
   | "projectStatus"
-  | "dueDate";
+  | "expectedLaunch";
 
 export const TICKET_FILTER_DIMENSIONS: readonly TicketFilterDimension[] = [
   "status",
@@ -38,7 +38,7 @@ export const TICKET_FILTER_DIMENSIONS: readonly TicketFilterDimension[] = [
   "relation",
   "project",
   "projectStatus",
-  "dueDate",
+  "expectedLaunch",
 ];
 
 /** Dimensions whose "no value" sentinel makes is_empty / is_not_empty meaningful. */
@@ -46,7 +46,7 @@ export const TICKET_NULLABLE_FILTER_DIMENSIONS: readonly TicketFilterDimension[]
   "assignee",
   "agent",
   "project",
-  "dueDate",
+  "expectedLaunch",
 ];
 
 export const TICKET_PRIORITY_ORDER: readonly TicketPriority[] = ["p0", "p1", "p2", "p3"];
@@ -67,7 +67,6 @@ export const TICKET_SOURCE_ORDER: readonly TicketSource[] = [
 ];
 export const TICKET_STATUS_ORDER: readonly TicketStatus[] = [
   "pending",
-  "needs_info",
   "accepted",
   "scheduled",
   "in_progress",
@@ -83,14 +82,15 @@ export const TICKET_PROJECT_STATUS_ORDER: readonly TicketProjectStatus[] = [
 ];
 export const TICKET_RELATION_FILTERS = ["assigned", "created", "subscribed"] as const;
 export type TicketRelationFilter = (typeof TICKET_RELATION_FILTERS)[number];
-export const TICKET_DUE_DATE_FILTERS = [
+export const TICKET_EXPECTED_LAUNCH_FILTERS = [
   "overdue",
   "today",
   "this_week",
   "next_7_days",
   "none",
 ] as const;
-export type TicketDueDateFilter = (typeof TICKET_DUE_DATE_FILTERS)[number];
+export type TicketExpectedLaunchFilter =
+  (typeof TICKET_EXPECTED_LAUNCH_FILTERS)[number];
 
 export const FILTER_NONE_VALUE = "none";
 
@@ -116,7 +116,7 @@ export interface TicketSimpleFilterFields {
   includeNoProject: boolean;
   projectStatusFilters: TicketProjectStatus[];
   relationFilters: TicketRelationFilter[];
-  dueDateFilters: TicketDueDateFilter[];
+  expectedLaunchFilters: TicketExpectedLaunchFilter[];
 }
 
 export interface TicketFilterState extends TicketSimpleFilterFields {
@@ -158,7 +158,7 @@ export function createEmptyTicketSimpleFields(): TicketSimpleFilterFields {
     includeNoProject: false,
     projectStatusFilters: [],
     relationFilters: [],
-    dueDateFilters: [],
+    expectedLaunchFilters: [],
   };
 }
 
@@ -293,8 +293,8 @@ export function simpleFieldValues(
       return fields.projectStatusFilters;
     case "relation":
       return fields.relationFilters;
-    case "dueDate":
-      return fields.dueDateFilters;
+    case "expectedLaunch":
+      return fields.expectedLaunchFilters;
   }
 }
 
@@ -364,8 +364,8 @@ export function simpleFromAdvancedFilter(
       case "relation":
         fields.relationFilters = values as TicketRelationFilter[];
         break;
-      case "dueDate":
-        fields.dueDateFilters = values as TicketDueDateFilter[];
+      case "expectedLaunch":
+        fields.expectedLaunchFilters = values as TicketExpectedLaunchFilter[];
         break;
     }
   }
@@ -601,8 +601,12 @@ function dimensionValueMatches(
         default:
           return false;
       }
-    case "dueDate":
-      return dueDateMatches(ticket.dueDate || null, value as TicketDueDateFilter, today);
+    case "expectedLaunch":
+      return dueDateMatches(
+        ticket.expectedLaunchedAt || null,
+        value as TicketExpectedLaunchFilter,
+        today,
+      );
   }
 }
 
@@ -729,7 +733,7 @@ export function matchesTicketFilter(
   }
   if (!check("projectStatus", filters.projectStatusFilters)) return false;
   if (!check("relation", filters.relationFilters)) return false;
-  if (!check("dueDate", filters.dueDateFilters)) return false;
+  if (!check("expectedLaunch", filters.expectedLaunchFilters)) return false;
   if (
     filters.advancedFilter &&
     !matchesAdvancedGroup(ticket, filters.advancedFilter, context, today)
@@ -755,7 +759,7 @@ export function countActiveTicketFilters(filters: TicketFilterState): number {
   if (filters.projectFilters.length > 0 || filters.includeNoProject) count++;
   if (filters.projectStatusFilters.length > 0) count++;
   if (filters.relationFilters.length > 0) count++;
-  if (filters.dueDateFilters.length > 0) count++;
+  if (filters.expectedLaunchFilters.length > 0) count++;
   count += countAdvancedConditions(filters.advancedFilter);
   if (filters.dateFilter) count++;
   return count;
@@ -810,8 +814,8 @@ export function clearTicketFilterDimension(
     case "relation":
       next.relationFilters = [];
       break;
-    case "dueDate":
-      next.dueDateFilters = [];
+    case "expectedLaunch":
+      next.expectedLaunchFilters = [];
       break;
   }
   next.negatedFilters = filters.negatedFilters.filter((item) => item !== dimension);
@@ -830,7 +834,7 @@ export interface TicketFilterFacetCounts {
   project: Map<string, number>;
   projectStatus: Map<string, number>;
   relation: Map<string, number>;
-  dueDate: Map<string, number>;
+  expectedLaunch: Map<string, number>;
   noAssignee: number;
   noAgent: number;
   noProject: number;
@@ -851,7 +855,7 @@ export function computeTicketFacetCounts(
   const project = new Map<string, number>();
   const projectStatus = new Map<string, number>();
   const relation = new Map<string, number>();
-  const dueDate = new Map<string, number>();
+  const expectedLaunch = new Map<string, number>();
   let noAssignee = 0;
   let noAgent = 0;
   let noProject = 0;
@@ -922,9 +926,9 @@ export function computeTicketFacetCounts(
         bump(relation, value);
       }
     }
-    for (const bucket of TICKET_DUE_DATE_FILTERS) {
-      if (dueDateMatches(ticket.dueDate || null, bucket, today)) {
-        bump(dueDate, bucket);
+    for (const bucket of TICKET_EXPECTED_LAUNCH_FILTERS) {
+      if (dueDateMatches(ticket.expectedLaunchedAt || null, bucket, today)) {
+        bump(expectedLaunch, bucket);
       }
     }
   }
@@ -940,7 +944,7 @@ export function computeTicketFacetCounts(
     project,
     projectStatus,
     relation,
-    dueDate,
+    expectedLaunch,
     noAssignee,
     noAgent,
     noProject,
@@ -963,8 +967,8 @@ export function ticketDatePresetLabelKey(
       : "date_last_7_days";
 }
 
-export function ticketDueDateLabelKey(
-  bucket: TicketDueDateFilter,
+export function ticketExpectedLaunchLabelKey(
+  bucket: TicketExpectedLaunchFilter,
 ): "due_overdue" | "due_today" | "due_this_week" | "due_next_7_days" | "due_none" {
   return bucket === "overdue"
     ? "due_overdue"

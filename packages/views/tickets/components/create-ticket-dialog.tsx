@@ -28,6 +28,7 @@ import {
   CalendarDays,
   CheckCircle2,
   ChevronRight,
+  FolderKanban,
   Maximize2,
   Minimize2,
   RotateCcw,
@@ -58,7 +59,7 @@ import {
 import {
   addTicket,
   findMockTicket,
-  getTicketAgentSettings,
+  listProjects,
   MOCK_CURRENT_USER,
 } from "../mock-data";
 import {
@@ -74,10 +75,6 @@ import type {
 } from "../types";
 import { PillButton } from "./pill-button";
 import { SearchablePicker } from "./searchable-picker";
-import {
-  TicketAssigneePicker,
-  type TicketAssigneeValue,
-} from "./ticket-assignee-picker";
 import { TicketSourceIcon, TicketTypeIcon } from "./ticket-icons";
 import {
   TicketCollectionMessages,
@@ -93,6 +90,7 @@ export interface CreateTicketDialogDefaults {
   type?: TicketType;
   description?: string;
   relatedTicketId?: string;
+  projectId?: string;
 }
 
 type CreateMode = "agent" | "manual";
@@ -103,14 +101,14 @@ const SEND_SHORTCUT = createShortcutChord("Enter", { primary: true });
 
 type CollectionQuickReply = {
   label: string;
-  action: "send" | "form";
+  action: "send";
 };
 
 const COLLECTION_QUICK_REPLIES: CollectionQuickReply[] = [
-  { label: "确认创建", action: "form" },
+  { label: "确认创建", action: "send" },
   { label: "确认", action: "send" },
   { label: "跳过", action: "send" },
-  { label: "修改之前信息", action: "form" },
+  { label: "修改之前信息", action: "send" },
 ];
 
 function collectionSummaryLine(summary: string, prefixes: string[]): string {
@@ -152,20 +150,26 @@ export function CreateTicketDialog({
   onOpenChange,
   onCreated,
   defaults,
+  initialExpanded = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated?: (ticket: Ticket) => void;
   defaults?: CreateTicketDialogDefaults;
+  /** Open the dialog in its expanded layout, e.g. from the rail shortcut. */
+  initialExpanded?: boolean;
 }) {
   const { t } = useT("tickets");
   const { t: tModals } = useT("modals");
   const labels = useTicketLabels();
   const locale = useLocale();
   const user = useAuthStore((state) => state.user);
+  const descriptionTemplate = t(($) => $.create.description_template);
+  const descriptionTemplateRef = useRef(descriptionTemplate);
+  descriptionTemplateRef.current = descriptionTemplate;
 
   const [mode, setMode] = useState<CreateMode>("manual");
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(initialExpanded);
   const [keepOpen, setKeepOpen] = useState(false);
   const {
     state: collectionState,
@@ -204,6 +208,7 @@ export function CreateTicketDialog({
   const [hasTitle, setHasTitle] = useState(Boolean((defaults?.title ?? "").trim()));
   const [description, setDescription] = useState(defaults?.description ?? "");
   const [relatedTicketId, setRelatedTicketId] = useState(defaults?.relatedTicketId ?? "");
+  const [projectId, setProjectId] = useState(defaults?.projectId ?? "");
   const [source, setSource] = useState<TicketSource>("business");
   const [priority, setPriority] = useState<TicketPriority>("p2");
   const [type, setType] = useState<TicketType>(() => {
@@ -211,14 +216,6 @@ export function CreateTicketDialog({
     return requested && isTicketTypeAllowedForSource("business", requested)
       ? requested
       : defaultTicketTypeForSource("business");
-  });
-  const [assignee, setAssignee] = useState<TicketAssigneeValue>({
-    type: "none",
-    name: "",
-  });
-  const [agent, setAgent] = useState<TicketAssigneeValue>({
-    type: "none",
-    name: "",
   });
   const [expectedLaunchedAt, setExpectedLaunchedAt] = useState(() =>
     addDaysDateOnly(14),
@@ -238,6 +235,7 @@ export function CreateTicketDialog({
   useEffect(() => {
     if (!open) return;
     setMode("manual");
+    setExpanded(initialExpanded);
     setFormResetKey((key) => key + 1);
     clearCollection();
     setCollectionBody("");
@@ -249,8 +247,12 @@ export function CreateTicketDialog({
     setTitleSeed(defaults?.title ?? "");
     titleValueRef.current = defaults?.title ?? "";
     setHasTitle(Boolean((defaults?.title ?? "").trim()));
-    setDescription(defaults?.description ?? "");
+    setDescription(
+      defaults?.description ??
+        (initialExpanded ? descriptionTemplateRef.current : ""),
+    );
     setRelatedTicketId(defaults?.relatedTicketId ?? "");
+    setProjectId(defaults?.projectId ?? "");
     setSource("business");
     setPriority("p2");
     const requestedType = defaults?.type;
@@ -259,18 +261,6 @@ export function CreateTicketDialog({
         ? requestedType
         : defaultTicketTypeForSource("business"),
     );
-    setAssignee({ type: "none", name: "" });
-    const agentSettings = getTicketAgentSettings();
-    const defaultAgent = agentSettings.defaultAgentId
-      ? agentSettings.agents.find(
-          (item) => item.id === agentSettings.defaultAgentId,
-        )
-      : undefined;
-    setAgent(
-      defaultAgent
-        ? { type: "agent", id: defaultAgent.id, name: defaultAgent.name }
-        : { type: "none", name: "" },
-    );
     setExpectedLaunchedAt(addDaysDateOnly(14));
   }, [
     open,
@@ -278,19 +268,26 @@ export function CreateTicketDialog({
     defaults?.type,
     defaults?.description,
     defaults?.relatedTicketId,
+    defaults?.projectId,
+    initialExpanded,
     clearCollection,
   ]);
 
   const typeOptions = ticketTypesForSource(source);
   const collectionFormTypeOptions = ticketTypesForSource(collectionFormSource);
   const relatedTicket = relatedTicketId ? findMockTicket(relatedTicketId) : undefined;
+  const projects = listProjects().filter((project) => project.status !== "archived");
+  const selectedProjectName =
+    projects.find((project) => project.id === projectId)?.name ??
+    t(($) => $.common.no_project);
   const actorName = user?.name || user?.email || MOCK_CURRENT_USER;
   const collectionHasPending = collectionState.items.some(
     (item) => item.status === "pending",
   );
   const collectionReady =
     collectionState.configured &&
-    collectionState.session?.status === "active";
+    (collectionState.session?.status === "active" ||
+      collectionState.session?.status === "committed");
   const committedCollectionTicketId =
     collectionState.session?.status === "committed"
       ? collectionState.session.ticketId
@@ -360,6 +357,7 @@ export function CreateTicketDialog({
       description
     ).trim();
     const created = addTicket({
+      projectId: projectId || undefined,
       title: latestTitle,
       description: latestDescription,
       priority,
@@ -367,12 +365,7 @@ export function CreateTicketDialog({
       source,
       reporterName: actorName,
       reporterEmail: user?.email,
-      assignee: assignee.type === "none" ? "未分配" : assignee.name,
       expectedLaunchedAt: expectedLaunchedAt || undefined,
-      assigneeType: assignee.type === "member" ? "member" : "none",
-      assigneeMemberId: assignee.type === "member" ? assignee.id : undefined,
-      agentId: agent.type === "agent" ? agent.id : undefined,
-      agentName: agent.type === "agent" ? agent.name : undefined,
       status: "pending",
       relatedTicketId: relatedTicketId || undefined,
     });
@@ -433,7 +426,14 @@ export function CreateTicketDialog({
       titleValueRef.current = latestTitle;
       setHasTitle(Boolean(latestTitle));
     }
-    const seed = [latestTitle, latestDescription]
+    // The expanded manual form pre-fills a blank template; do not send that
+    // untouched skeleton to the collector as the first requirement message.
+    const normalizedTemplate = descriptionTemplate.trim().replace(/\r\n/g, "\n");
+    const seedDescription =
+      latestDescription.replace(/\r\n/g, "\n").trim() === normalizedTemplate
+        ? ""
+        : latestDescription;
+    const seed = [latestTitle, seedDescription]
       .filter(Boolean)
       .join("\n\n");
     setMode("agent");
@@ -597,6 +597,7 @@ export function CreateTicketDialog({
       <DialogContent
         animateSize
         showCloseButton={false}
+        data-expanded={expanded ? "true" : "false"}
         className={cn(
           "flex flex-col gap-0 overflow-hidden",
           "!top-1/2 !left-1/2 !-translate-x-1/2",
@@ -690,10 +691,10 @@ export function CreateTicketDialog({
                 Boolean(collectionCreatedTicket)
               }
             />
-            {collectionCreatedTicket ? (
+            {collectionCreatedTicket && (
               <div
                 data-mc="ticket-collection-created"
-                className="shrink-0 px-3 pb-3 pt-1.5"
+                className="shrink-0 px-3 pb-2 pt-1.5"
               >
                 <div className="mx-auto flex w-full max-w-3xl items-center gap-2 rounded-xl border border-brand/20 bg-brand/5 px-3.5 py-3 text-label font-medium text-foreground">
                   <CheckCircle2 className="size-4 shrink-0 text-brand" />
@@ -704,9 +705,11 @@ export function CreateTicketDialog({
                   </span>
                 </div>
               </div>
-            ) : (
+            )}
             <div className="shrink-0 px-3 pb-3 pt-1.5">
-              {collectionReady && collectionState.items.length > 0 && (
+              {collectionReady &&
+                !collectionCreatedTicket &&
+                collectionState.items.length > 0 && (
                 <div
                   data-mc="ticket-collection-quick-replies"
                   className="mx-auto mb-1.5 flex w-full max-w-3xl flex-wrap items-center gap-1.5"
@@ -716,11 +719,7 @@ export function CreateTicketDialog({
                       key={reply.label}
                       type="button"
                       data-mc="ticket-collection-quick-reply"
-                      onClick={() =>
-                        reply.action === "form"
-                          ? openCollectionForm()
-                          : void handleQuickReply(reply.label)
-                      }
+                      onClick={() => void handleQuickReply(reply.label)}
                       disabled={
                         collectionSending ||
                         collectionHasPending ||
@@ -801,7 +800,6 @@ export function CreateTicketDialog({
                 </div>
               </div>
             </div>
-            )}
             <div className="flex shrink-0 items-center justify-end gap-2 border-t px-4 py-3">
               <button
                 type="button"
@@ -858,6 +856,25 @@ export function CreateTicketDialog({
 
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 py-2">
               <PropertyPill
+                valueIcon={<FolderKanban className="size-3.5 text-muted-foreground" />}
+                label={t(($) => $.common.project)}
+                value={selectedProjectName}
+                searchPlaceholder={t(($) => $.detail.search_project)}
+                options={[
+                  {
+                    value: "",
+                    label: t(($) => $.common.no_project),
+                    icon: <FolderKanban className="size-3.5 text-muted-foreground" />,
+                  },
+                  ...projects.map((project) => ({
+                    value: project.id,
+                    label: project.name,
+                    icon: <FolderKanban className="size-3.5 text-muted-foreground" />,
+                  })),
+                ]}
+                onChange={setProjectId}
+              />
+              <PropertyPill
                 valueIcon={<TicketSourceIcon source={source} />}
                 label={t(($) => $.common.source)}
                 value={labels.source[source]}
@@ -879,89 +896,47 @@ export function CreateTicketDialog({
                 }))}
                 onChange={(value) => setType(value as TicketType)}
               />
-              <>
-                  <PropertyPill
-                    iconPriority={priority}
-                    label={t(($) => $.common.priority)}
-                    value={labels.priority[priority]}
-                    options={(["p0", "p1", "p2", "p3"] as TicketPriority[]).map((value) => ({
-                      value,
-                      label: labels.priority[value],
-                      icon: <PriorityIcon priority={value} />,
-                    }))}
-                    onChange={(value) => setPriority(value as TicketPriority)}
-                  />
-                  <SharedDateOnlyPicker
-                    value={expectedLaunchedAt || null}
-                    onChange={(value) => setExpectedLaunchedAt(value ?? "")}
-                    icon={<CalendarDays className="size-3.5 text-muted-foreground" />}
-                    placeholder={t(($) => $.detail.no_expected_launch_time)}
-                    emptyLabel={t(($) => $.detail.no_expected_launch_time)}
-                    minDate={todayDateOnly()}
-                    triggerRender={<PillButton />}
-                    trigger={
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="max-w-40 truncate">
-                          <span className="text-muted-foreground">
-                            {t(($) => $.detail.expected_launch_time)}
-                          </span>
-                          <span className="text-foreground">
-                            {" · "}
-                            {expectedLaunchedAt
-                              ? formatDateOnly(
-                                  expectedLaunchedAt,
-                                  { year: "numeric", month: "short", day: "numeric" },
-                                  locale,
-                                )
-                              : t(($) => $.detail.no_expected_launch_time)}
-                          </span>
-                        </span>
+              <PropertyPill
+                iconPriority={priority}
+                label={t(($) => $.common.priority)}
+                value={labels.priority[priority]}
+                options={(["p0", "p1", "p2", "p3"] as TicketPriority[]).map((value) => ({
+                  value,
+                  label: labels.priority[value],
+                  icon: <PriorityIcon priority={value} />,
+                }))}
+                onChange={(value) => setPriority(value as TicketPriority)}
+              />
+              <SharedDateOnlyPicker
+                value={expectedLaunchedAt || null}
+                onChange={(value) => setExpectedLaunchedAt(value ?? "")}
+                icon={<CalendarDays className="size-3.5 text-muted-foreground" />}
+                placeholder={t(($) => $.detail.no_expected_launch_time)}
+                emptyLabel={t(($) => $.detail.no_expected_launch_time)}
+                minDate={todayDateOnly()}
+                triggerRender={<PillButton className="max-w-none" />}
+                trigger={
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="whitespace-nowrap">
+                      <span className="text-muted-foreground">
+                        {t(($) => $.detail.expected_launch_time)}
                       </span>
-                    }
-                    align="start"
-                  />
-                  <TicketAssigneePicker
-                    value={
-                      assignee.type === "member"
-                        ? assignee
-                        : { type: "none", name: "" }
-                    }
-                    onChange={(next) => {
-                      setAssignee(
-                        next.type === "member"
-                          ? next
-                          : { type: "none", name: "" },
-                      );
-                    }}
-                    allowUnassigned
-                    includeAgents={false}
-                    label={t(($) => $.common.assignee)}
-                    placeholder={t(($) => $.common.unassigned)}
-                    searchPlaceholder={t(($) => $.detail.search_assignee)}
-                    triggerVariant="pill"
-                  />
-                  <TicketAssigneePicker
-                    value={
-                      agent.type === "agent"
-                        ? agent
-                        : { type: "none", name: "" }
-                    }
-                    onChange={(next) => {
-                      setAgent(
-                        next.type === "agent"
-                          ? next
-                          : { type: "none", name: "" },
-                      );
-                    }}
-                    allowUnassigned
-                    includeMembers={false}
-                    label={t(($) => $.discussion.agent_badge)}
-                    placeholder={t(($) => $.common.unassigned)}
-                    searchPlaceholder={t(($) => $.detail.search_assignee)}
-                    triggerVariant="pill"
-                  />
-                </>
+                      <span className="text-foreground">
+                        {" · "}
+                        {expectedLaunchedAt
+                          ? formatDateOnly(
+                              expectedLaunchedAt,
+                              { year: "numeric", month: "short", day: "numeric" },
+                              locale,
+                            )
+                          : t(($) => $.detail.no_expected_launch_time)}
+                      </span>
+                    </span>
+                  </span>
+                }
+                align="start"
+              />
             </div>
 
             <div className="grid shrink-0 grid-cols-[auto_1fr] items-center gap-x-2 gap-y-2.5 border-t px-4 py-3 sm:flex sm:flex-wrap">
@@ -1117,11 +1092,11 @@ export function CreateTicketDialog({
                   placeholder={t(($) => $.detail.no_expected_launch_time)}
                   emptyLabel={t(($) => $.detail.no_expected_launch_time)}
                   minDate={todayDateOnly()}
-                  triggerRender={<PillButton />}
+                  triggerRender={<PillButton className="max-w-none" />}
                   trigger={
                     <span className="flex min-w-0 items-center gap-1.5">
                       <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="max-w-48 truncate">
+                      <span className="whitespace-nowrap">
                         <span className="text-muted-foreground">
                           {t(($) => $.detail.expected_launch_time)}
                         </span>

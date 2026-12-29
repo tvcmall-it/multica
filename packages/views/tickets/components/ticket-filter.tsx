@@ -52,7 +52,6 @@ import {
   BellRing,
   Bot,
   BotOff,
-  CalendarClock,
   CalendarDays,
   ChevronDown,
   CircleDashed,
@@ -104,7 +103,7 @@ import {
   simpleFieldValues,
   simpleFromAdvancedFilter,
   TICKET_CORE_FILTERS,
-  TICKET_DUE_DATE_FILTERS,
+  TICKET_EXPECTED_LAUNCH_FILTERS,
   TICKET_FILTER_DIMENSIONS,
   TICKET_NULLABLE_FILTER_DIMENSIONS,
   TICKET_PRIORITY_ORDER,
@@ -115,16 +114,16 @@ import {
   TICKET_TYPE_ORDER,
   ticketDateFieldLabelKey,
   ticketDatePresetLabelKey,
-  ticketDueDateLabelKey,
+  ticketExpectedLaunchLabelKey,
   ticketHumanAssigneeName,
   ticketProjectStatusLabelKey,
   ticketRelationLabelKey,
   ticketAssignedAgent,
   type TicketAdvancedFilterGroup,
   type TicketAdvancedFilterNode,
+  type TicketExpectedLaunchFilter,
   type TicketCoreFilter,
   type TicketDimensionCondition,
-  type TicketDueDateFilter,
   type TicketFilterContext,
   type TicketFilterDate,
   type TicketFilterDateField,
@@ -164,7 +163,7 @@ const FIELD_ICONS = {
   relation: CircleUser,
   project: FolderKanban,
   projectStatus: CircleDashed,
-  dueDate: CalendarClock,
+  expectedLaunch: CalendarDays,
 } satisfies Record<TicketFilterDimension, React.ComponentType<{ className?: string }>>;
 
 const RELATION_ICONS = {
@@ -209,7 +208,7 @@ function useTicketFilterCatalog(tickets: readonly Ticket[]) {
       relation: t(($) => $.filters.section_relation),
       project: t(($) => $.filters.section_project),
       projectStatus: t(($) => $.filters.section_project_status),
-      dueDate: t(($) => $.filters.section_due_date),
+      expectedLaunch: t(($) => $.filters.section_expected_launch),
     }),
     [t],
   );
@@ -375,10 +374,10 @@ function useTicketFilterCatalog(tickets: readonly Ticket[]) {
           />
         ),
       })),
-      dueDate: TICKET_DUE_DATE_FILTERS.map((bucket) => ({
+      expectedLaunch: TICKET_EXPECTED_LAUNCH_FILTERS.map((bucket) => ({
         value: bucket,
-        label: t(($) => $.filters[ticketDueDateLabelKey(bucket)]),
-        icon: <CalendarClock className="size-3.5 text-muted-foreground" />,
+        label: t(($) => $.filters[ticketExpectedLaunchLabelKey(bucket)]),
+        icon: <CalendarDays className="size-3.5 text-muted-foreground" />,
       })),
     };
   }, [context, labels, t, tickets]);
@@ -430,8 +429,8 @@ function countForOption(
       return counts.projectStatus.get(value) ?? 0;
     case "relation":
       return counts.relation.get(value) ?? 0;
-    case "dueDate":
-      return counts.dueDate.get(value) ?? 0;
+    case "expectedLaunch":
+      return counts.expectedLaunch.get(value) ?? 0;
   }
 }
 
@@ -586,10 +585,13 @@ function setSimpleValue(
         ...filters,
         relationFilters: toggleArrayValue(filters.relationFilters, value as TicketRelationFilter),
       };
-    case "dueDate":
+    case "expectedLaunch":
       return {
         ...filters,
-        dueDateFilters: toggleArrayValue(filters.dueDateFilters, value as TicketDueDateFilter),
+        expectedLaunchFilters: toggleArrayValue(
+          filters.expectedLaunchFilters,
+          value as TicketExpectedLaunchFilter,
+        ),
       };
   }
 }

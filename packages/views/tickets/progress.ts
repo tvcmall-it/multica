@@ -48,11 +48,15 @@ export function isTicketDone(status: TicketStatus): boolean {
   return DONE_STATUSES.has(status);
 }
 
-export function isTicketOverdue(ticket: Pick<Ticket, "dueDate" | "status">, today: string): boolean {
+export function isTicketOverdue(
+  ticket: Pick<Ticket, "expectedLaunchedAt" | "status">,
+  today: string,
+): boolean {
   if (DONE_STATUSES.has(ticket.status) || ticket.status === "deferred") {
     return false;
   }
-  return ticket.dueDate < today;
+  const expected = ticket.expectedLaunchedAt?.slice(0, 10);
+  return Boolean(expected && expected < today);
 }
 
 export interface PlanProgress {

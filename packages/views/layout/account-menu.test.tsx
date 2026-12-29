@@ -195,6 +195,21 @@ describe("AccountMenu language submenu", () => {
     expect(language.setUser).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ language: "en" }));
   });
 
+  it("shows the language submenu even in the minimal menu", async () => {
+    renderWithI18n(<AccountMenu minimal />);
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    expect(
+      screen.queryByRole("menuitem", { name: /Profile/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Language/ }));
+    expect(
+      await screen.findByRole("menuitemradio", { name: "简体中文" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitemradio", { name: "English" }),
+    ).toBeInTheDocument();
+  });
+
   it("skips the scene under Reduce motion and keeps a failed sync local", async () => {
     useAppearanceStore.setState({ reduceMotion: true });
     language.updateMe.mockRejectedValueOnce(new Error("offline"));

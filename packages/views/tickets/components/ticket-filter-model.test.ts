@@ -146,32 +146,40 @@ describe("ticket filter model", () => {
     ).toBe(true);
   });
 
-  it("filters due date buckets and created date presets", () => {
+  it("filters expected launch date buckets", () => {
     const ctx = context();
     const today = todayDateOnly();
     const base = seedTicket("TKT-101");
     expect(
       matchesTicketFilter(
-        { ...base, dueDate: today },
-        { ...createEmptyTicketFilterState(), dueDateFilters: ["today"] },
+        { ...base, expectedLaunchedAt: today },
+        { ...createEmptyTicketFilterState(), expectedLaunchFilters: ["today"] },
         ctx,
       ),
     ).toBe(true);
     expect(
       matchesTicketFilter(
-        { ...base, dueDate: addDaysDateOnly(-2) },
-        { ...createEmptyTicketFilterState(), dueDateFilters: ["overdue"] },
+        { ...base, expectedLaunchedAt: addDaysDateOnly(-2) },
+        {
+          ...createEmptyTicketFilterState(),
+          expectedLaunchFilters: ["overdue"],
+        },
         ctx,
       ),
     ).toBe(true);
     expect(
       matchesTicketFilter(
-        { ...base, dueDate: "" },
-        { ...createEmptyTicketFilterState(), dueDateFilters: ["none"] },
+        { ...base, expectedLaunchedAt: undefined },
+        { ...createEmptyTicketFilterState(), expectedLaunchFilters: ["none"] },
         ctx,
       ),
     ).toBe(true);
+  });
 
+  it("filters created date presets", () => {
+    const ctx = context();
+    const today = todayDateOnly();
+    const base = seedTicket("TKT-101");
     const now = new Date();
     const todayIso = new Date(
       now.getFullYear(),

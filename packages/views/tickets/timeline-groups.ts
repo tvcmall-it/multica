@@ -27,8 +27,8 @@ export function sortTicketTimelineItems(
 ): TicketTimelineItem[] {
   return [...items].sort(
     (a, b) =>
-      timelineSortTime(a.at) - timelineSortTime(b.at) ||
-      a.id.localeCompare(b.id),
+      timelineSortTime(b.at) - timelineSortTime(a.at) ||
+      b.id.localeCompare(a.id),
   );
 }
 
@@ -104,7 +104,7 @@ export interface TicketActivityGroupDisplayState {
   showHeader: boolean;
   /** Older events hidden behind "Show N more activities" (trailing block only). */
   hiddenOlderCount: number;
-  /** Activities rendered right now, in chronological order. */
+  /** Activities rendered right now, in reverse chronological order. */
   visibleActivities: readonly TicketActivity[];
 }
 
@@ -183,7 +183,7 @@ export function resolveTicketActivityGroupDisplay({
       hiddenOlderCount,
       visibleActivities:
         hiddenOlderCount > 0
-          ? activities.slice(-TICKET_TRAILING_ACTIVITY_VISIBLE_LIMIT)
+          ? activities.slice(0, TICKET_TRAILING_ACTIVITY_VISIBLE_LIMIT)
           : activities,
     };
   }
@@ -225,6 +225,11 @@ export function summarizeTicketActivityGroup(
   const seen = new Set<string>();
   const actors: string[] = [];
   let statusTo: string | null = null;
+  let latestStatusTime = -Infinity;
+  let firstAt = "";
+  let firstTime = Infinity;
+  let lastAt = "";
+  let lastTime = -Infinity;
 
   for (const activity of activities) {
     const actor = activity.actor.trim();
@@ -232,19 +237,29 @@ export function summarizeTicketActivityGroup(
       seen.add(actor);
       actors.push(actor);
     }
+    const time = timelineSortTime(activity.at);
+    if (time < firstTime) {
+      firstTime = time;
+      firstAt = activity.at;
+    }
+    if (time > lastTime) {
+      lastTime = time;
+      lastAt = activity.at;
+    }
     if (activity.action === "status_changed") {
       const to = activity.meta?.to;
-      if (typeof to === "string" && to) statusTo = to;
+      if (typeof to === "string" && to && time >= latestStatusTime) {
+        latestStatusTime = time;
+        statusTo = to;
+      }
     }
   }
 
-  const first = activities[0];
-  const last = activities[activities.length - 1];
   return {
     actors,
     statusTo,
-    firstAt: first?.at ?? "",
-    lastAt: last?.at ?? "",
+    firstAt,
+    lastAt,
     count: activities.length,
   };
 }

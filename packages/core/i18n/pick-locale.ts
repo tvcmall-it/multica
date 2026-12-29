@@ -22,5 +22,8 @@ export function matchLocale(candidates: string[]): SupportedLocale {
 export function pickLocale(adapter: LocaleAdapter): SupportedLocale {
   const choice = adapter.getUserChoice();
   if (choice) return matchLocale([choice]);
-  return matchLocale(adapter.getSystemPreferences());
+  const matched = matchLocale(adapter.getSystemPreferences());
+  // Keep Chinese as the product default unless the browser asks for another
+  // explicitly supported language.
+  return matched === "en" ? DEFAULT_LOCALE : matched;
 }

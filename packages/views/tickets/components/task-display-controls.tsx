@@ -46,13 +46,13 @@ const LAYOUTS: { mode: TaskViewMode; Icon: IconComponent }[] = [
   { mode: "swimlane", Icon: Waves },
 ];
 
-const SORT_OPTIONS: TaskSortBy[] = ["updated", "created", "priority", "due_date", "title"];
+const SORT_OPTIONS: TaskSortBy[] = ["updated", "created", "priority", "expected_launch", "title"];
 
 const CARD_PROPERTY_KEYS: (keyof TaskCardProperties)[] = [
   "priority",
   "description",
   "assignee",
-  "dueDate",
+  "expectedLaunch",
   "project",
   "version",
   "planning",
@@ -112,8 +112,8 @@ export function TaskDisplayControls({
         return t(($) => $.display.sort_created);
       case "priority":
         return t(($) => $.display.sort_priority);
-      case "due_date":
-        return t(($) => $.display.sort_due_date);
+      case "expected_launch":
+        return t(($) => $.display.sort_expected_launch);
       default:
         return t(($) => $.display.sort_title);
     }
@@ -127,8 +127,8 @@ export function TaskDisplayControls({
         return t(($) => $.display.card_description);
       case "assignee":
         return t(($) => $.display.card_assignee);
-      case "dueDate":
-        return t(($) => $.display.card_due_date);
+      case "expectedLaunch":
+        return t(($) => $.display.card_expected_launch);
       case "project":
         return t(($) => $.display.card_project);
       case "version":

@@ -699,8 +699,18 @@ func (s *Service) ListProjects(ctx context.Context, p Principal) ([]Project, err
 	return s.store.ListMemberMulticaProjects(ctx, p.Member.ID)
 }
 
+// ListSystemOwners is intentionally read-only. It resolves product managers
+// from ticket membership and returns the projects bound to each member.
+func (s *Service) ListSystemOwners(ctx context.Context, p Principal, systemID, systemName string) ([]SystemOwner, error) {
+	if err := s.require(ctx, p, PermViewAllTickets, ""); err != nil {
+		return nil, err
+	}
+	return s.store.ListSystemOwners(ctx, systemID, systemName)
+}
+
 // Ticket operations.
 type CreateTicketInput struct {
+	ProjectID                 string `json:"project_id"`
 	Title                     string `json:"title"`
 	Description               string `json:"description"`
 	Type                      string `json:"type"`
@@ -722,6 +732,7 @@ type CreateTicketInput struct {
 }
 
 type UpdateTicketInput struct {
+	ProjectID                 *string `json:"project_id"`
 	Title                     *string `json:"title"`
 	Description               *string `json:"description"`
 	Type                      *string `json:"type"`
@@ -767,6 +778,25 @@ func (s *Service) CreateTicket(ctx context.Context, p Principal, in CreateTicket
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Title == "" {
 		return Ticket{}, badRequest("title_required", "ticket title is required")
+	}
+	in.ProjectID = strings.TrimSpace(in.ProjectID)
+	if in.ProjectID != "" {
+		if err := s.validateProjectIDs(ctx, s.store, []string{in.ProjectID}); err != nil {
+			return Ticket{}, err
+		}
+		if strings.TrimSpace(in.AssigneeType) == "" &&
+			strings.TrimSpace(in.AssigneeMemberID) == "" &&
+			strings.TrimSpace(in.AssigneeAgentID) == "" &&
+			strings.TrimSpace(in.AgentID) == "" {
+			owners, ownerErr := s.store.ListSystemOwners(ctx, in.ProjectID, "")
+			if ownerErr != nil {
+				return Ticket{}, ownerErr
+			}
+			if len(owners) > 0 {
+				in.AssigneeType = "member"
+				in.AssigneeMemberID = owners[0].ID
+			}
+		}
 	}
 	if len(in.Title) > 500 {
 		return Ticket{}, badRequest("title_too_long", "ticket title is too long")
@@ -863,7 +893,8 @@ func (s *Service) CreateTicket(ctx context.Context, p Principal, in CreateTicket
 			return err
 		}
 		w := TicketWrite{
-			Title: in.Title, Description: in.Description, Type: in.Type, Priority: in.Priority, Source: in.Source,
+			ProjectID: in.ProjectID,
+			Title:     in.Title, Description: in.Description, Type: in.Type, Priority: in.Priority, Source: in.Source,
 			BusinessImpact: in.BusinessImpact, ExpectedOutcome: in.ExpectedOutcome, IsCore: in.IsCore,
 			AssigneeType: in.AssigneeType, AssigneeMemberID: in.AssigneeMemberID, AssigneeAgentID: in.AssigneeAgentID,
 			AssigneeExternalWorkspaceSlug: in.AssigneeExternalWorkspace, AssigneeExternalID: in.AssigneeExternalID,
@@ -1106,6 +1137,9 @@ func (s *Service) UpdateTicket(ctx context.Context, p Principal, ref string, in 
 	tasks, _ := s.store.ListTasks(ctx, out.ID)
 	out.Tasks = tasks
 	out.AvailableTransitions = availableTransitions(out.Status, out.ActualLaunchedAt, out.AcceptanceFeedback)
+	if len(changed) > 0 {
+		s.publishTicketUpdated(out.ID, changed)
+	}
 	s.triggerAssignedAgent(p, out, out.AgentID != "" && existing.AgentID != out.AgentID)
 	return out, nil
 }
@@ -1114,7 +1148,7 @@ func (s *Service) UpdateTicket(ctx context.Context, p Principal, ref string, in 
 // ticket content. Acceptance feedback, actual launch date and the core-flag
 // classification are review workflow fields and are checked separately.
 func hasTicketContentChanges(in UpdateTicketInput) bool {
-	return in.Title != nil || in.Description != nil || in.Type != nil ||
+	return in.ProjectID != nil || in.Title != nil || in.Description != nil || in.Type != nil ||
 		in.Priority != nil || in.Source != nil || in.BusinessImpact != nil ||
 		in.ExpectedOutcome != nil || in.ExpectedLaunchedAt != nil ||
 		in.AssigneeType != nil || in.AssigneeMemberID != nil ||
@@ -1168,7 +1202,8 @@ func (s *Service) prepareTicketUpdate(ctx context.Context, p Principal, ref stri
 		return TicketWrite{}, Ticket{}, nil, nil, conflict("revision_conflict", "ticket was modified by another request")
 	}
 	w := TicketWrite{
-		Title: t.Title, Description: t.Description, Type: t.Type, Priority: t.Priority, Source: t.Source,
+		ProjectID: t.ProjectID,
+		Title:     t.Title, Description: t.Description, Type: t.Type, Priority: t.Priority, Source: t.Source,
 		BusinessImpact: t.BusinessImpact, ExpectedOutcome: t.ExpectedOutcome, IsCore: t.IsCore,
 		AcceptanceFeedback: t.AcceptanceFeedback, ActualLaunchedAt: t.ActualLaunchedAt,
 		ExpectedLaunchedAt: t.ExpectedLaunchedAt,
@@ -1186,6 +1221,19 @@ func (s *Service) prepareTicketUpdate(ctx context.Context, p Principal, ref stri
 			*dst = *src
 			changed = append(changed, name)
 			values[name] = *dst
+		}
+	}
+	if in.ProjectID != nil {
+		next := strings.TrimSpace(*in.ProjectID)
+		if next != w.ProjectID {
+			if next != "" {
+				if err := s.validateProjectIDs(ctx, s.store, []string{next}); err != nil {
+					return TicketWrite{}, Ticket{}, nil, nil, err
+				}
+			}
+			w.ProjectID = next
+			changed = append(changed, "project_id")
+			values["project_id"] = w.ProjectID
 		}
 	}
 	set("title", &w.Title, in.Title)
@@ -1378,8 +1426,8 @@ func (s *Service) TransitionTicket(ctx context.Context, p Principal, ref string,
 		reason := strings.TrimSpace(in.Reason)
 		if strings.TrimSpace(in.AcceptanceFeedback) != "" {
 			feedback = strings.TrimSpace(in.AcceptanceFeedback)
-		} else if feedback == "" && reason != "" && (in.To == TicketStatusNeedsInfo || in.To == TicketStatusDeferred) {
-			// Agents often send the explanation for a needs-info/deferred
+		} else if feedback == "" && reason != "" && in.To == TicketStatusDeferred {
+			// Agents often send the explanation for a deferred
 			// transition as `reason`; keep it as the acceptance feedback too
 			// so it is visible and survives later reads.
 			feedback = reason
@@ -1413,6 +1461,9 @@ func (s *Service) TransitionTicket(ctx context.Context, p Principal, ref string,
 	})
 	if err != nil {
 		return Ticket{}, err
+	}
+	if transitionFrom != out.Status {
+		s.publishTicketUpdated(out.ID, []string{"status"})
 	}
 	if s.survey != nil && transitionFrom != out.Status {
 		if err := s.survey.observeTransition(ctx, out.ID, transitionFrom, out.Status, out.ReporterMemberID, out.ReporterEmail, out.UpdatedAt); err != nil {
@@ -1518,6 +1569,7 @@ func (s *Service) CreateMessage(ctx context.Context, p Principal, ref string, in
 		return nil
 	})
 	if err == nil {
+		s.publishCommentUpdated(t.ID, out.ID)
 		s.triggerCommentAgentMentions(ctx, t, out)
 	}
 	return out, err

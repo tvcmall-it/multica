@@ -80,6 +80,32 @@ func collectionExpectedLaunchDate(summary string, now time.Time) string {
 	return ""
 }
 
+// collectionSystemFromSummary extracts the system/project label that the
+// collector asks for in its confirmed summary. It stays optional for legacy
+// summaries, while a present label is used to resolve the product owner before
+// the ticket is committed.
+func collectionSystemFromSummary(summary string) string {
+	labels := []string{
+		"\u6240\u5c5e\u7cfb\u7edf", "\u7cfb\u7edf", "system name", "system_name", "system",
+	}
+	for _, raw := range strings.Split(summary, "\n") {
+		line := strings.TrimSpace(strings.TrimLeft(raw, "#>*-\u2022 \t"))
+		lower := strings.ToLower(line)
+		for _, label := range labels {
+			prefix := strings.ToLower(label)
+			if !strings.HasPrefix(lower, prefix) {
+				continue
+			}
+			value := strings.TrimSpace(line[len(label):])
+			value = strings.TrimLeft(value, ":\uFF1A= \t")
+			if value != "" {
+				return truncateText(cleanCollectionSummaryValue(value), 160)
+			}
+		}
+	}
+	return ""
+}
+
 func collectionSummaryHasPrefix(line string, prefixes ...string) bool {
 	line = strings.TrimSpace(strings.TrimLeft(line, "#>*-\u2022 \t"))
 	lower := strings.ToLower(line)
@@ -151,6 +177,7 @@ func collectionDescriptionFromSummary(summary string) string {
 		}
 		if collectionSummaryHasPrefix(line,
 			"\u6807\u9898\uff1a", "\u6807\u9898:", "title:", "title\uff1a",
+			"\u6240\u5c5e\u7cfb\u7edf\uff1a", "\u6240\u5c5e\u7cfb\u7edf:", "system name:", "system_name:", "system:",
 			"\u4f18\u5148\u7ea7\uff1a", "\u4f18\u5148\u7ea7:", "priority:", "priority\uff1a",
 			"\u7c7b\u578b\uff1a", "\u7c7b\u578b:", "type:", "type\uff1a",
 		) {

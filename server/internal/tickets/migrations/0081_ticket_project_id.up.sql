@@ -1,0 +1,1 @@
+ALTER TABLE tk.ticket ADD COLUMN IF NOT EXISTS project_id UUID;

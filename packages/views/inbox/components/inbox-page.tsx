@@ -31,6 +31,7 @@ import {
   deduplicateInboxItems,
   deduplicateArchivedInboxItems,
   findSnoozedInboxIssue,
+  inboxKeys,
   isInboxRowKnownRead,
   useInboxUnreadCount,
 } from "@multica/core/inbox/queries";
@@ -147,6 +148,7 @@ import { useArchivedInboxRows, useInboxTabPrefetch, useSnoozedInboxRows } from "
 import { useTypeLabels } from "./inbox-detail-label";
 import {
   getInboxDisplayTitle,
+  inboxSurveyToken,
   inboxRowHref,
   isAutopilotQuotaNotice,
   isQuotaNotice,
@@ -174,6 +176,7 @@ import { useInboxIssuePrefetch } from "./use-inbox-issue-prefetch";
 import { useInboxShortcut } from "./use-inbox-shortcut";
 import { InboxAppRequest } from "../../common/app-requests";
 import { useT } from "../../i18n";
+import { SurveyPage } from "../../tickets/survey-page";
 
 
 /** The phone's Inbox list, apart from the Work panel section's. */
@@ -1776,6 +1779,7 @@ export function InboxPage() {
     ),
   });
 
+  const detailSurveyToken = detailItem ? inboxSurveyToken(detailItem) : null;
   const detailContent = detailIssueId ? (
     // Key by issue_id (not inbox-item id): a new comment/reaction generates a
     // new inbox notification for the same issue, and the dedup helper picks the
@@ -1840,7 +1844,7 @@ export function InboxPage() {
     {!isCompact && (
       <PageHeader leading={v1Enabled ? false : undefined} className="@container/issue-header">
         <h1 className="min-w-0 flex-1 truncate text-body font-semibold">
-          {typeLabels[detailItem.type]}
+          {detailSurveyToken ? detailItem.title : typeLabels[detailItem.type]}
         </h1>
         {keptNotice}
       </PageHeader>
@@ -1850,18 +1854,28 @@ export function InboxPage() {
       {!isAutopilotQuotaNotice(detailItem.type) && (
         <>
           <h2 className="text-title font-semibold">
-            {isQuotaNotice(detailItem.type)
+            {detailSurveyToken
+              ? detailItem.title
+              : isQuotaNotice(detailItem.type)
               ? typeLabels[detailItem.type]
               : detailItem.type === "quick_create_failed"
                 ? t(($) => $.detail.quick_create_failed_title)
                 : getInboxDisplayTitle(detailItem)}
           </h2>
           <p className="mt-1 text-body text-muted-foreground">
-            {typeLabels[detailItem.type]} · {timeAgo(detailItem.created_at)}
+            {detailSurveyToken ? detailItem.title : typeLabels[detailItem.type]} · {timeAgo(detailItem.created_at)}
           </p>
         </>
       )}
-      {isAutopilotQuotaNotice(detailItem.type) ? (
+      {detailSurveyToken ? (
+        <SurveyPage
+          token={detailSurveyToken}
+          inline
+          onSubmitted={() => {
+            void queryClient.invalidateQueries({ queryKey: inboxKeys.list(wsId) });
+          }}
+        />
+      ) : isAutopilotQuotaNotice(detailItem.type) ? (
         <AutopilotQuotaNotice item={detailItem} />
       ) : detailItem.type === "app_tool_calls_quota_exceeded" ? (
         <AppCallQuotaNotice item={detailItem} />

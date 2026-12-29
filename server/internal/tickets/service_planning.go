@@ -246,15 +246,28 @@ func (s *Service) UpsertPlanItem(ctx context.Context, p Principal, planID string
 	if !ok {
 		return PlanItem{}, badRequest("ticket_not_found", "ticket not found")
 	}
-	inPlan, err := s.store.TicketInProject(ctx, in.TicketID, plan.ProjectID)
+	beforeItems, err := s.store.ListPlanItems(ctx, planID)
 	if err != nil {
 		return PlanItem{}, err
 	}
-	if !inPlan {
-		return PlanItem{}, badRequest("ticket_not_in_plan_project", "ticket has no task in the plan project")
+	alreadyInPlan := false
+	for _, item := range beforeItems {
+		if item.TicketID == in.TicketID {
+			alreadyInPlan = true
+			break
+		}
 	}
 	if err := s.store.UpsertPlanItem(ctx, planID, in.TicketID, in.Commitment, in.PriorityOrder, in.Note, p.Member.ID); err != nil {
 		return PlanItem{}, err
+	}
+	if !alreadyInPlan {
+		if err := s.store.InsertTicketActivity(ctx, in.TicketID, "member", p.UserID, p.Member.ID, p.Member.Name, "planned", map[string]any{
+			"plan_id":   plan.ID,
+			"plan_name": plan.Name,
+			"reason":    plan.Name,
+		}); err != nil {
+			return PlanItem{}, err
+		}
 	}
 	items, err := s.store.ListPlanItems(ctx, planID)
 	if err != nil {
@@ -272,7 +285,19 @@ func (s *Service) DeletePlanItem(ctx context.Context, p Principal, planID, ticke
 	if err := s.require(ctx, p, PermManagePlan, ""); err != nil {
 		return err
 	}
-	return s.store.DeletePlanItem(ctx, planID, ticketID)
+	plan, planErr := s.store.GetPlan(ctx, planID)
+	if err := s.store.DeletePlanItem(ctx, planID, ticketID); err != nil {
+		return err
+	}
+	if planErr == nil {
+		_ = s.store.InsertTicketActivity(ctx, ticketID, "member", p.UserID, p.Member.ID, p.Member.Name, "field_changed", map[string]any{
+			"fields":    []string{"plans"},
+			"plan_id":   plan.ID,
+			"plan_name": plan.Name,
+			"reason":    plan.Name,
+		})
+	}
+	return nil
 }
 
 type VersionInput struct {

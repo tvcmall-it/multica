@@ -77,6 +77,31 @@ export function TicketsSettingsPage() {
   const [scrolled, setScrolled] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    let active = true;
+    void ticketApi
+      .getAgentSettings()
+      .then((dto) => {
+        if (!active) return;
+        const mapped = mapAgentSettings(dto);
+        replaceTicketAgentSettings(mapped);
+        setSaved(mapped);
+        setWorkspaceId(mapped.workspaceId);
+        setActorUserId(mapped.actorUserId);
+        setDefaultAgentId(mapped.defaultAgentId ?? "");
+        setRequirementCollectorAgentId(mapped.requirementCollectorAgentId ?? "");
+        setAllowlist(mapped.allowlist);
+        setMembers(mapped.members);
+        setAgents(mapped.agents);
+      })
+      .catch(() => {
+        // Keep the hydrated cache when the settings request is unavailable.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const readOnly = !saved.canManage;
   const dirty =
     workspaceId !== saved.workspaceId ||

@@ -174,6 +174,32 @@ function AccountMenuContent({
     void language.changeLanguage(next);
   }
 
+  const languageMenu = (
+    <DropdownMenuSub open={languageOpen} onOpenChange={setLanguageOpen}>
+      <DropdownMenuSubTrigger ref={languageTrigger}>
+        <Globe />
+        <SubmenuLabel
+          label={t(($) => $.account.language)}
+          value={language.options.find((o) => o.value === language.currentLocale)?.label}
+        />
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent>
+        <DropdownMenuRadioGroup value={language.currentLocale}>
+          {language.options.map((option) => (
+            <DropdownMenuRadioItem
+              key={option.value}
+              value={option.value}
+              closeOnClick={false}
+              onClick={() => selectLanguage(option.value)}
+            >
+              {option.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+
   const modeValue = (mode ?? "system") as (typeof THEMES)[number]["value"];
   const name = user?.name ?? "";
   const avatar = (size: "md" | "lg") => (
@@ -255,7 +281,21 @@ function AccountMenuContent({
             </div>
           </div>
           <DropdownMenuSeparator />
-          {minimal ? null : (
+          {minimal ? (
+            <>
+              <DropdownMenuGroup className="relative">
+                {arriving && (
+                  <LanguageScene
+                    key={destination}
+                    locale={language.currentLocale}
+                    onFinish={() => setDestination(null)}
+                  />
+                )}
+                {languageMenu}
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+            </>
+          ) : (
             <>
           <DropdownMenuGroup>
             <DropdownMenuItem render={<AppLink href={`${settingsHref}?tab=profile`} />}>
@@ -320,29 +360,7 @@ function AccountMenuContent({
                 </DropdownMenuItem>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
-            <DropdownMenuSub open={languageOpen} onOpenChange={setLanguageOpen}>
-              <DropdownMenuSubTrigger ref={languageTrigger}>
-                <Globe />
-                <SubmenuLabel
-                  label={t(($) => $.account.language)}
-                  value={language.options.find((o) => o.value === language.currentLocale)?.label}
-                />
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <DropdownMenuRadioGroup value={language.currentLocale}>
-                  {language.options.map((option) => (
-                    <DropdownMenuRadioItem
-                      key={option.value}
-                      value={option.value}
-                      closeOnClick={false}
-                      onClick={() => selectLanguage(option.value)}
-                    >
-                      {option.label}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
+            {languageMenu}
             <DropdownMenuItem render={<AppLink href={`${settingsHref}?tab=shortcuts`} />}>
               <Keyboard />
               <span>{t(($) => $.account.shortcuts)}</span>

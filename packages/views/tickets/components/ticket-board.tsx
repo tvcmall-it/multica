@@ -281,7 +281,7 @@ export function TicketBoardCard({
         </div>
       )}
 
-      {(cardProperties.assignee || cardProperties.dueDate) && (
+      {(cardProperties.assignee || cardProperties.expectedLaunch) && (
         <div className="mt-2 flex items-center justify-between gap-2">
           {cardProperties.assignee ? (
             <span className="flex min-w-0 items-center gap-1.5">
@@ -291,7 +291,7 @@ export function TicketBoardCard({
           ) : (
             <span />
           )}
-          {cardProperties.dueDate && (
+          {cardProperties.expectedLaunch && (
             <span
               className={cn(
                 "flex shrink-0 items-center gap-1 text-caption",
@@ -299,7 +299,9 @@ export function TicketBoardCard({
               )}
             >
               <CalendarDays className="size-3" />
-              {ticket.dueDate.slice(5)}
+              {ticket.expectedLaunchedAt
+                ? ticket.expectedLaunchedAt.slice(5)
+                : t(($) => $.detail.no_expected_launch_time)}
             </span>
           )}
         </div>

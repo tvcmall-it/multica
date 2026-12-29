@@ -113,6 +113,17 @@ export function isQuotaNotice(type: InboxItem["type"]): boolean {
   return type === "autopilot_quota_exceeded" || type === "app_tool_calls_quota_exceeded";
 }
 
+/** Returns the survey token from current or legacy inbox details. */
+export function inboxSurveyToken(item: Pick<InboxItem, "details">): string | null {
+  const details = item.details ?? {};
+  const explicit = details.survey_token?.trim();
+  if (explicit) return explicit;
+  const legacyUrl = details.survey_url?.trim();
+  if (!legacyUrl) return null;
+  const token = legacyUrl.split("/").filter(Boolean).pop()?.trim();
+  return token || null;
+}
+
 export function getQuickCreateOutcomeDetail(item: InboxItem): string {
   const details = item.details ?? {};
   return singleLine(details.error) || singleLine(item.body);

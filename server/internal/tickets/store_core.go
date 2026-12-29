@@ -455,6 +455,77 @@ func (s *Store) ListMemberMulticaProjects(ctx context.Context, memberID string) 
 	return s.listMulticaProjects(ctx, false, memberID, "")
 }
 
+// ListSystemOwners returns the single responsible product manager for each
+// active project. When a project has several bound product managers, the one
+// with the earliest position in their own responsible-project order wins; if
+// no manager has that project in the first slot, the next position is used.
+// A system filter is optional so MCP callers and ticket assignment can resolve
+// the owner for a project.
+func (s *Store) ListSystemOwners(ctx context.Context, systemID, systemName string) ([]SystemOwner, error) {
+	var out []SystemOwner
+	err := s.listJSON(ctx, &out, `
+SELECT row_to_json(t) FROM (
+    SELECT id, name, "systemId", "systemName"
+    FROM (
+        SELECT m.id::text AS id,
+               COALESCE(u.name, u.email, '') AS name,
+               bound_project.id::text AS "systemId",
+               bound_project.title AS "systemName",
+               ROW_NUMBER() OVER (
+                   PARTITION BY bound_project.id
+                   ORDER BY COALESCE(mp.position, 2147483647) ASC,
+                            m.joined_at ASC,
+                            m.id ASC
+               ) AS owner_rank
+        FROM tk.ticket_member m
+        JOIN public."user" u ON u.id = m.user_id AND u.deleted_at IS NULL
+        JOIN tk.ticket_member_project mp ON mp.member_id = m.id
+        JOIN public.project bound_project ON bound_project.id = mp.project_id AND bound_project.archived_at IS NULL
+        WHERE m.role = 'product'
+          AND m.status = 'active'
+          AND ($1 = '' OR bound_project.id::text = $1)
+          AND ($2 = '' OR lower(bound_project.title) = lower($2))
+    ) ranked
+    WHERE owner_rank = 1
+    ORDER BY "systemName" ASC, "systemId" ASC
+) t`, strings.TrimSpace(systemID), strings.TrimSpace(systemName))
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []SystemOwner{}
+	}
+	return out, nil
+}
+
+func (s *Store) GetTicketViewPreference(ctx context.Context, userID, contextKey string) (map[string]any, string, error) {
+	var raw []byte
+	var updatedAt string
+	err := s.q.QueryRow(ctx, `SELECT prefs, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+		FROM tk.ticket_view_preference WHERE user_id = $1::uuid AND context = $2`, userID, contextKey).Scan(&raw, &updatedAt)
+	if err != nil {
+		return nil, "", err
+	}
+	var prefs map[string]any
+	if err := json.Unmarshal(raw, &prefs); err != nil {
+		return nil, "", err
+	}
+	return prefs, updatedAt, nil
+}
+
+func (s *Store) UpsertTicketViewPreference(ctx context.Context, userID, contextKey string, prefs map[string]any) (string, error) {
+	raw, err := json.Marshal(prefs)
+	if err != nil {
+		return "", err
+	}
+	var updatedAt string
+	err = s.q.QueryRow(ctx, `INSERT INTO tk.ticket_view_preference (user_id, context, prefs)
+		VALUES ($1::uuid, $2, $3::jsonb)
+		ON CONFLICT (user_id, context) DO UPDATE SET prefs = EXCLUDED.prefs, updated_at = now()
+		RETURNING to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`, userID, contextKey, raw).Scan(&updatedAt)
+	return updatedAt, err
+}
+
 func (s *Store) GetMulticaProject(ctx context.Context, projectID string) (Project, error) {
 	projects, err := s.listMulticaProjects(ctx, false, "", projectID)
 	if err != nil {

@@ -2,12 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import {
-  addDaysDateOnly,
-  formatDateOnly,
-  nextWeekDateOnly,
-  todayDateOnly,
-} from "@multica/core/issues/date";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -24,7 +18,6 @@ import {
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import {
-  CalendarDays,
   Check,
   CircleUser,
   ExternalLink,
@@ -38,7 +31,7 @@ import {
   Search,
   Type,
 } from "@multica/ui/icons";
-import { useLocale, useT } from "../../i18n";
+import { useT } from "../../i18n";
 import { ticketPaths } from "../routes";
 import { InitialAvatar, PriorityIcon, TicketStatusIcon, useTicketLabels } from "../labels";
 import {
@@ -52,7 +45,6 @@ import type { Ticket, TicketPriority, TicketStatus } from "../types";
 
 const STATUS_ORDER: TicketStatus[] = [
   "pending",
-  "needs_info",
   "accepted",
   "scheduled",
   "in_progress",
@@ -85,7 +77,6 @@ export function TicketActionsMenu({
   onStatusChange,
   onPriorityChange,
   onAssigneeChange,
-  onDueDateChange,
   onLocateSidebar,
   onViewTasks,
   onViewPlanning,
@@ -104,7 +95,6 @@ export function TicketActionsMenu({
   onStatusChange: (status: TicketStatus) => void;
   onPriorityChange: (priority: TicketPriority) => void;
   onAssigneeChange: (assignee: TicketAssigneeValue) => void;
-  onDueDateChange: (dueDate: string) => void;
   onLocateSidebar: () => void;
   onViewTasks: () => void;
   onViewPlanning: () => void;
@@ -112,7 +102,6 @@ export function TicketActionsMenu({
 }) {
   const { t } = useT("tickets");
   const labels = useTicketLabels();
-  const locale = useLocale();
   const [assigneeQuery, setAssigneeQuery] = useState("");
   const [pinned, setPinned] = useState(false);
 
@@ -165,10 +154,6 @@ export function TicketActionsMenu({
       if (ok) toast.success(successLabel);
     });
   };
-
-  const dueDateLabel = ticket.dueDate
-    ? formatDateOnly(ticket.dueDate, { month: "short", day: "numeric" }, locale)
-    : undefined;
 
   return (
     <DropdownMenu>
@@ -329,32 +314,6 @@ export function TicketActionsMenu({
                 </DropdownMenuItem>
               ))}
             </DropdownMenuGroup>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger disabled={!canEditContent}>
-            <CalendarDays className="size-3.5" />
-            <MenuLabel label={t(($) => $.actions.due_date)} value={dueDateLabel} />
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="min-w-40">
-            <DropdownMenuItem onClick={() => onDueDateChange(todayDateOnly())}>
-              {t(($) => $.actions.due_today)}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => onDueDateChange(addDaysDateOnly(1))}>
-              {t(($) => $.actions.due_tomorrow)}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => onDueDateChange(nextWeekDateOnly())}>
-              {t(($) => $.actions.due_next_week)}
-            </DropdownMenuItem>
-            {ticket.dueDate && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => onDueDateChange("")}>
-                  {t(($) => $.actions.due_clear)}
-                </DropdownMenuItem>
-              </>
-            )}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
 

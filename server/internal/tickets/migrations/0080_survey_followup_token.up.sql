@@ -1,0 +1,1 @@
+ALTER TABLE tk.survey_followups ADD COLUMN IF NOT EXISTS token TEXT NOT NULL DEFAULT '';

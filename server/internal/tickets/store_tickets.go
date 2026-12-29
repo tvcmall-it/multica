@@ -32,12 +32,25 @@ SELECT row_to_json(t) FROM (
            created_by_member_id::text AS created_by_member_id,
            updated_by_member_id::text AS updated_by_member_id,
            revision,
+           project_id,
            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
            to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at,
-           COALESCE((
-               SELECT json_agg(DISTINCT tt.ticket_project_id::text)
-               FROM tk.ticket_task tt WHERE tt.ticket_id = tk.ticket.id
-           ), '[]'::json) AS project_ids
+           CASE
+               WHEN project_id IS NOT NULL THEN (
+                   SELECT json_agg(pid ORDER BY ord, pid)
+                   FROM (
+                       SELECT tk.ticket.project_id::text AS pid, 0 AS ord
+                       UNION ALL
+                       SELECT DISTINCT tt.ticket_project_id::text AS pid, 1 AS ord
+                       FROM tk.ticket_task tt
+                       WHERE tt.ticket_id = tk.ticket.id AND tt.ticket_project_id <> tk.ticket.project_id
+                   ) pids
+               )
+               ELSE COALESCE((
+                   SELECT json_agg(DISTINCT tt.ticket_project_id::text)
+                   FROM tk.ticket_task tt WHERE tt.ticket_id = tk.ticket.id
+               ), '[]'::json)
+           END AS project_ids
     FROM tk.ticket
 ) t`
 
@@ -118,10 +131,12 @@ func ticketScopeCondition(member Member, args *[]any) string {
 		return "TRUE"
 	case "assigned_projects":
 		p := appendArg(args, member.ID)
-		return fmt.Sprintf(`EXISTS (
-			SELECT 1 FROM tk.ticket_task st
-			JOIN tk.ticket_member_project smp ON smp.project_id = st.ticket_project_id AND smp.member_id = %s::uuid
-			WHERE st.ticket_id::text = t.id::text)`, p)
+		return fmt.Sprintf(`(
+			t.project_id IN (SELECT smp.project_id FROM tk.ticket_member_project smp WHERE smp.member_id = %s::uuid)
+			OR EXISTS (
+				SELECT 1 FROM tk.ticket_task st
+				JOIN tk.ticket_member_project smp ON smp.project_id = st.ticket_project_id AND smp.member_id = %s::uuid
+				WHERE st.ticket_id::text = t.id::text))`, p, p)
 	case "own_tickets":
 		p := appendArg(args, member.ID)
 		return fmt.Sprintf("t.reporter_member_id::text = %s", p)
@@ -148,7 +163,7 @@ func (s *Store) ListTickets(ctx context.Context, member Member, f TicketFilters)
 	}
 	if f.ProjectID != "" {
 		p := appendArg(&args, f.ProjectID)
-		conds = append(conds, fmt.Sprintf(`EXISTS (SELECT 1 FROM tk.ticket_task pt WHERE pt.ticket_id::text = t.id AND pt.ticket_project_id = %s::uuid)`, p))
+		conds = append(conds, fmt.Sprintf(`(t.project_id = %s::uuid OR EXISTS (SELECT 1 FROM tk.ticket_task pt WHERE pt.ticket_id::text = t.id AND pt.ticket_project_id = %s::uuid))`, p, p))
 	}
 	if q := strings.TrimSpace(f.Query); q != "" {
 		p := appendArg(&args, "%"+strings.ToLower(q)+"%")
@@ -216,6 +231,7 @@ func (s *Store) LockTicket(ctx context.Context, id string) error {
 }
 
 type TicketWrite struct {
+	ProjectID                     string
 	Title                         string
 	Description                   string
 	Type                          string
@@ -259,20 +275,20 @@ func (s *Store) CreateTicket(ctx context.Context, number string, w TicketWrite, 
 		assignee_type, assignee_member_id, assignee_agent_id, assignee_external_workspace_slug, assignee_external_id, assignee_name,
 		agent_id, agent_name,
 		reporter_member_id, reporter_name, reporter_email, due_date, estimated_points, related_ticket_id,
-		created_by_member_id, updated_by_member_id
+		created_by_member_id, updated_by_member_id, project_id
 	) VALUES (
 		$1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, NULLIF($11, '')::date, NULLIF($12, '')::date,
 		$13, NULLIF($14, '')::uuid, NULLIF($15, '')::uuid, NULLIF($16, ''), NULLIF($17, '')::uuid, $18,
 		NULLIF($19, '')::uuid, $20,
 		NULLIF($21, '')::uuid, $22, NULLIF($23, ''), NULLIF($24, '')::date, $25, NULLIF($26, '')::uuid,
-		$27::uuid, $28::uuid
+		$27::uuid, $28::uuid, NULLIF($29, '')::uuid
 	) RETURNING id::text`,
 		number, w.Title, w.Description, w.Type, w.Priority, w.Source,
 		w.BusinessImpact, w.ExpectedOutcome, w.IsCore, w.AcceptanceFeedback, w.ActualLaunchedAt, w.ExpectedLaunchedAt,
 		w.AssigneeType, w.AssigneeMemberID, w.AssigneeAgentID, w.AssigneeExternalWorkspaceSlug, w.AssigneeExternalID, w.AssigneeName,
 		w.AgentID, w.AgentName,
 		w.ReporterMemberID, w.ReporterName, w.ReporterEmail, w.DueDate, w.EstimatedPoints, w.RelatedTicketID,
-		createdByMemberID, createdByMemberID).Scan(&id)
+		createdByMemberID, createdByMemberID, w.ProjectID).Scan(&id)
 	if err != nil {
 		return Ticket{}, err
 	}
@@ -293,14 +309,15 @@ func (s *Store) UpdateTicket(ctx context.Context, id string, w TicketWrite, expe
 		reporter_member_id = NULLIF($21, '')::uuid,
 		reporter_name = $22, reporter_email = NULLIF($23, ''), due_date = NULLIF($24, '')::date,
 		estimated_points = $25, related_ticket_id = NULLIF($26, '')::uuid,
-		updated_by_member_id = $27::uuid, revision = revision + 1, updated_at = now()
+		updated_by_member_id = $27::uuid, project_id = NULLIF($28, '')::uuid,
+		revision = revision + 1, updated_at = now()
 		WHERE id = $1::uuid`
 	args := []any{id, w.Title, w.Description, w.Type, w.Priority, w.Source, w.BusinessImpact,
 		w.ExpectedOutcome, w.IsCore, w.AcceptanceFeedback, w.ActualLaunchedAt, w.ExpectedLaunchedAt, w.AssigneeType,
 		w.AssigneeMemberID, w.AssigneeAgentID, w.AssigneeExternalWorkspaceSlug, w.AssigneeExternalID, w.AssigneeName,
 		w.AgentID, w.AgentName,
 		w.ReporterMemberID, w.ReporterName, w.ReporterEmail, w.DueDate, w.EstimatedPoints,
-		w.RelatedTicketID, w.UpdatedByMemberID}
+		w.RelatedTicketID, w.UpdatedByMemberID, w.ProjectID}
 	if expectedRevision > 0 {
 		args = append(args, expectedRevision)
 		query += fmt.Sprintf(" AND revision = $%d", len(args))
@@ -738,22 +755,22 @@ func (s *Store) GetTicketSummary(ctx context.Context, member Member) (TicketSumm
 	cond := ticketScopeCondition(member, &args)
 	query := fmt.Sprintf(`WITH visible AS (
 		SELECT t.id,
-		       ARRAY(
-		           SELECT DISTINCT tt.ticket_project_id::text
-		           FROM tk.ticket_task tt
-		           WHERE tt.ticket_id = t.id
-		       ) AS project_ids
+		       COALESCE(
+		           t.project_id::text,
+		           (SELECT tt.ticket_project_id::text FROM tk.ticket_task tt
+		            WHERE tt.ticket_id = t.id ORDER BY tt.created_at ASC LIMIT 1)
+		       ) AS project_id
 		FROM tk.ticket t
 		WHERE %s
 	), project_counts AS (
-		SELECT project_ids[1] AS project_id, count(*)::bigint AS cnt
+		SELECT project_id, count(*)::bigint AS cnt
 		FROM visible
-		WHERE cardinality(project_ids) > 0
-		GROUP BY project_ids[1]
+		WHERE project_id IS NOT NULL
+		GROUP BY project_id
 	)
 	SELECT
 		(SELECT count(*)::bigint FROM visible) AS total,
-		(SELECT count(*)::bigint FROM visible WHERE cardinality(project_ids) = 0) AS no_project,
+		(SELECT count(*)::bigint FROM visible WHERE project_id IS NULL) AS no_project,
 		COALESCE((SELECT json_object_agg(project_id, cnt) FROM project_counts), '{}'::json) AS projects`, cond)
 	var summary TicketSummary
 	var projectsRaw []byte

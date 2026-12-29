@@ -741,7 +741,9 @@ function MemberRow({
               <FolderKanban />
               {businessScoped
                 ? t(($) => $.permissions.view_scope)
-                : t(($) => $.permissions.manage_projects)}
+                : member.role === "product"
+                  ? t(($) => $.permissions.manage_responsible_projects)
+                  : t(($) => $.permissions.manage_projects)}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => onToggleStatus(member)}>
               {member.status === "active" ? <UserMinus /> : <UserPlus />}
@@ -767,37 +769,46 @@ function MemberRow({
   );
 }
 
+function ProjectChips({ projectIds }: { projectIds: string[] }) {
+  const { t } = useT("tickets");
+  if (projectIds.length === 0) {
+    return (
+      <span className="text-caption text-muted-foreground">
+        {t(($) => $.permissions.member_scope_no_projects)}
+      </span>
+    );
+  }
+  return (
+    <div className="flex flex-wrap gap-1">
+      {projectIds.map((projectId) => (
+        <span
+          key={projectId}
+          className="inline-flex max-w-28 items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground"
+        >
+          <FolderKanban className="size-3 shrink-0" />
+          <span className="truncate">
+            {findProject(projectId)?.name ?? projectId}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function MemberScopeCell({ member }: { member: TeamMember }) {
   const { t } = useT("tickets");
   const scope = ROLE_DATA_SCOPE[member.role];
   if (scope === "assigned_projects") {
     return (
       <div className="flex flex-col gap-1">
-        <div className="flex flex-wrap gap-1">
-          {member.projectIds.length === 0 ? (
-            <span className="text-caption text-muted-foreground">
-              {t(($) => $.permissions.member_scope_no_projects)}
-            </span>
-          ) : (
-            member.projectIds.map((projectId) => (
-              <span
-                key={projectId}
-                className="inline-flex max-w-28 items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground"
-              >
-                <FolderKanban className="size-3 shrink-0" />
-                <span className="truncate">
-                  {findProject(projectId)?.name ?? projectId}
-                </span>
-              </span>
-            ))
-          )}
-        </div>
+        <ProjectChips projectIds={member.projectIds} />
         <span className="text-micro text-faint-foreground">
           {t(($) => $.permissions.member_scope_projects)}
         </span>
       </div>
     );
   }
+  const productBinding = scope === "all_projects" && member.role === "product";
   const isTeam = scope === "team_tickets";
   const subtitle = isTeam
     ? listSubordinates(member.id)
@@ -822,6 +833,12 @@ function MemberScopeCell({ member }: { member: TeamMember }) {
               : t(($) => $.permissions.member_scope_own)}
         </span>
       </span>
+      {productBinding && <ProjectChips projectIds={member.projectIds} />}
+      {productBinding && (
+        <span className="text-micro text-faint-foreground">
+          {t(($) => $.permissions.responsible_projects_label)}
+        </span>
+      )}
       {subtitle && (
         <span className="truncate text-micro text-faint-foreground">{subtitle}</span>
       )}
@@ -858,7 +875,10 @@ function MemberProjectsDialog({
   const businessScoped = scope === "own_tickets" || scope === "team_tickets";
   const RoleIcon = ROLE_ICONS[member.role];
   const businessDialog = businessScoped;
-  const allProjects = scope === "all_projects";
+  // Product managers keep full data visibility, but still choose the projects
+  // they are responsible for so automatic ticket assignment resolves correctly.
+  const productBinding = member.role === "product";
+  const allProjects = scope === "all_projects" && !productBinding;
 
   const toggleProject = (projectId: string) => {
     setProjectIds((current) =>
@@ -889,7 +909,7 @@ function MemberProjectsDialog({
 
   return (
     <Dialog open={member !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+      <DialogContent className="flex h-[85vh] max-h-[85vh] w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
         <DialogHeader className="border-b border-border px-5 py-4 text-left">
           <div className="flex items-center gap-1.5 text-caption text-muted-foreground">
             <Shield className="size-3.5" />
@@ -898,18 +918,24 @@ function MemberProjectsDialog({
             <span>{t(($) => $.permissions.tabs.members)}</span>
           </div>
           <DialogTitle className="mt-2 text-title font-semibold">
-            {businessDialog
-              ? t(($) => $.permissions.business_scope_dialog_title)
-              : allProjects
-                ? t(($) => $.permissions.view_scope)
-                : t(($) => $.permissions.manage_projects)}
+            {productBinding
+              ? t(($) => $.permissions.manage_responsible_projects)
+              : businessDialog
+                ? t(($) => $.permissions.business_scope_dialog_title)
+                : allProjects
+                  ? t(($) => $.permissions.view_scope)
+                  : t(($) => $.permissions.manage_projects)}
           </DialogTitle>
           <DialogDescription className="mt-1 text-caption text-muted-foreground">
-            {businessDialog
-              ? t(($) => $.permissions.business_scope_dialog_desc)
-              : allProjects
-                ? t(($) => $.permissions.all_access_note)
-                : t(($) => $.permissions.projects_dialog_desc, { name: member.name })}
+            {productBinding
+              ? t(($) => $.permissions.responsible_projects_dialog_desc, {
+                  name: member.name,
+                })
+              : businessDialog
+                ? t(($) => $.permissions.business_scope_dialog_desc)
+                : allProjects
+                  ? t(($) => $.permissions.all_access_note)
+                  : t(($) => $.permissions.projects_dialog_desc, { name: member.name })}
           </DialogDescription>
         </DialogHeader>
 
@@ -1030,7 +1056,9 @@ function MemberProjectsDialog({
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-caption font-medium text-muted-foreground">
-                  {t(($) => $.permissions.accessible_projects_label)}
+                  {productBinding
+                    ? t(($) => $.permissions.responsible_projects_label)
+                    : t(($) => $.permissions.accessible_projects_label)}
                 </span>
                 <span className="text-caption text-muted-foreground">
                   {t(($) => $.permissions.selected_projects, {
@@ -1107,7 +1135,11 @@ function MemberProjectsDialog({
               </div>
               <p className="flex items-start gap-1.5 pt-1 text-caption text-muted-foreground">
                 <Check className="mt-0.5 size-3.5 shrink-0 text-faint-foreground" />
-                <span>{t(($) => $.permissions.project_scope_note)}</span>
+                <span>
+                  {productBinding
+                    ? t(($) => $.permissions.responsible_projects_note)
+                    : t(($) => $.permissions.project_scope_note)}
+                </span>
               </p>
             </div>
           )}

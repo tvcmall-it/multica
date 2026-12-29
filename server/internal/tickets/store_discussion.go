@@ -8,17 +8,18 @@ import (
 )
 
 type DiscussionMessage struct {
-	ID             string `json:"id"`
-	TicketID       string `json:"ticket_id"`
-	AuthorType     string `json:"author_type"`
-	AuthorMemberID string `json:"author_member_id,omitempty"`
-	AuthorAgentID  string `json:"author_agent_id,omitempty"`
-	AuthorName     string `json:"author_name"`
-	Body           string `json:"body"`
-	Status         string `json:"status"`
-	Error          string `json:"error,omitempty"`
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
+	ID              string `json:"id"`
+	TicketID        string `json:"ticket_id"`
+	AuthorType      string `json:"author_type"`
+	AuthorMemberID  string `json:"author_member_id,omitempty"`
+	AuthorAgentID   string `json:"author_agent_id,omitempty"`
+	AuthorAvatarURL string `json:"author_avatar_url,omitempty"`
+	AuthorName      string `json:"author_name"`
+	Body            string `json:"body"`
+	Status          string `json:"status"`
+	Error           string `json:"error,omitempty"`
+	CreatedAt       string `json:"created_at"`
+	UpdatedAt       string `json:"updated_at"`
 }
 
 type TicketAgentSession struct {
@@ -78,15 +79,19 @@ func (s *Store) ListDiscussionMessages(ctx context.Context, ticketID string, lim
 	}
 	var out []DiscussionMessage
 	err := s.listJSON(ctx, &out, `SELECT row_to_json(t) FROM (
-		SELECT id::text AS id, ticket_id::text AS ticket_id, author_type,
-		       COALESCE(author_member_id::text, '') AS author_member_id,
-		       COALESCE(author_agent_id::text, '') AS author_agent_id,
-		       author_name, body, status, error,
-		       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
-		       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at
-		FROM tk.ticket_discussion_message
-		WHERE ticket_id = $1::uuid
-		ORDER BY seq ASC, id ASC
+		SELECT m.id::text AS id, m.ticket_id::text AS ticket_id, m.author_type,
+		       COALESCE(m.author_member_id::text, '') AS author_member_id,
+		       COALESCE(m.author_agent_id::text, '') AS author_agent_id,
+		       COALESCE(a.avatar_url, u.avatar_url, '') AS author_avatar_url,
+		       m.author_name, m.body, m.status, m.error,
+		       to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+		       to_char(m.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at
+		FROM tk.ticket_discussion_message m
+		LEFT JOIN agent a ON a.id = m.author_agent_id
+		LEFT JOIN tk.ticket_member tm ON tm.id = m.author_member_id
+		LEFT JOIN public."user" u ON u.id = tm.user_id
+		WHERE m.ticket_id = $1::uuid
+		ORDER BY m.seq ASC, m.id ASC
 		LIMIT $2
 	) t`, ticketID, limit)
 	if out == nil {

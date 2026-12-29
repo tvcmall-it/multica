@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SurveyPage } from "./survey-page";
 
@@ -8,6 +8,7 @@ const survey = {
   ticket_number: "REQ-101",
   ticket_title: "业务报表优化",
   tbp_name: "Alice",
+  launched_at: "2026-12-09",
   template_version: "v1",
   expires_at: "2027-01-01T00:00:00Z",
 };
@@ -30,10 +31,36 @@ describe("SurveyPage", () => {
   it("renders the token context as read-only output without editable fixed fields", async () => {
     render(<SurveyPage token="survey-token" />);
     expect(await screen.findByText("REQ-101")).toBeInTheDocument();
-    expect(screen.getByText("业务报表优化")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "REQ-101" })).toHaveAttribute(
+      "href",
+      "/tickets/t-1",
+    );
+    expect(screen.getByText("业务报表优化")).toHaveAttribute("title", "业务报表优化");
     expect(screen.getByText("Alice")).toBeInTheDocument();
+    expect(screen.getByText("负责 ITBP")).toBeInTheDocument();
+    expect(screen.getByText("上线时间")).toBeInTheDocument();
+    expect(screen.getByText("2026-12-09")).toBeInTheDocument();
+    const titleRow = document.querySelector('[data-mc="survey-title-row"]') as HTMLElement;
+    expect(within(titleRow).getByRole("heading", { name: "需求满意度填写表单" })).toBeInTheDocument();
+    expect(
+      within(titleRow).getByText("请根据本次需求交付体验填写反馈。带红色 * 的题目为必填。"),
+    ).toBeInTheDocument();
+    const questionRow = document.querySelector('[data-mc="survey-question-row"]') as HTMLElement;
+    expect(within(questionRow).getByRole("heading", { name: "是否解决业务问题" })).toBeInTheDocument();
+    expect(within(questionRow).getByRole("heading", { name: "业务价值" })).toBeInTheDocument();
+    expect(questionRow).toHaveClass("sm:grid-cols-2");
+    const secondaryRow = document.querySelector(
+      '[data-mc="survey-question-row-secondary"]',
+    ) as HTMLElement;
+    expect(
+      within(secondaryRow).getByRole("heading", { name: "沟通与体验" }),
+    ).toBeInTheDocument();
+    expect(
+      within(secondaryRow).getByRole("heading", { name: "是否有优化空间" }),
+    ).toBeInTheDocument();
+    expect(secondaryRow).toHaveClass("sm:grid-cols-2");
     expect(screen.queryByDisplayValue("REQ-101")).not.toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: /需求编号|需求标题|负责 TBP/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /需求编号|需求标题|负责 ITBP/ })).not.toBeInTheDocument();
   });
 
   it("validates required answers before submitting", async () => {

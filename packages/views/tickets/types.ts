@@ -1,6 +1,5 @@
 export type TicketStatus =
   | "pending"
-  | "needs_info"
   | "accepted"
   | "scheduled"
   | "in_progress"
@@ -139,7 +138,6 @@ export interface TicketActivity {
     | "triaged"
     | "accepted"
     | "rejected"
-    | "needs_info"
     | "mark_duplicate"
     | "planned"
     | "scheduled"
@@ -215,6 +213,7 @@ export interface TicketDiscussionMessage {
   authorType: "member" | "agent" | "system";
   authorMemberId?: string;
   authorAgentId?: string;
+  authorAvatarUrl?: string;
   authorName: string;
   body: string;
   status: "complete" | "pending" | "failed";
@@ -232,6 +231,7 @@ export interface TicketDiscussionAgent {
 export interface TicketDiscussionState {
   items: TicketDiscussionMessage[];
   agents: TicketDiscussionAgent[];
+  defaultAgentId?: string;
   configured: boolean;
 }
 

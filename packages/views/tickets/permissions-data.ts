@@ -10,7 +10,9 @@ export type PermissionRole =
 /**
  * How far a role can see ticket data. Functional permissions decide what a
  * role can do; data scope decides which tickets/projects it can even reach:
- * - all_projects: owner/admin/product see every project and ticket.
+ * - all_projects: owner/admin/product see every project and ticket. Product
+ *   managers still bind the projects they are responsible for so automatic
+ *   ticket assignment can resolve the right owner.
  * - assigned_projects: project roles (developer/viewer) only see
  *   the projects bound on the member (projectIds).
  * - own_tickets: business submitters only see tickets they reported.

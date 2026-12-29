@@ -228,11 +228,11 @@ export function TicketTableView({
         },
       },
       {
-        id: "due_date",
-        size: 130,
-        minSize: 110,
-        maxSize: 190,
-        header: () => t(($) => $.table.due_date),
+        id: "expected_launch",
+        size: 140,
+        minSize: 120,
+        maxSize: 200,
+        header: () => t(($) => $.table.expected_launch),
         cell: ({ row }) => {
           if (row.original.kind !== "ticket") return null;
           const ticket = row.original.ticket;
@@ -245,7 +245,10 @@ export function TicketTableView({
               )}
             >
               <CalendarDays className="size-3.5 shrink-0" />
-              <span className="truncate">{ticket.dueDate}</span>
+              <span className="truncate">
+                {ticket.expectedLaunchedAt ||
+                  t(($) => $.detail.no_expected_launch_time)}
+              </span>
             </span>
           );
         },

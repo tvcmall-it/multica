@@ -78,7 +78,7 @@ func ticketMCPTools() []ticketMCPTool {
 			description: "List tickets visible to the current ticket member, with optional filters.",
 			inputSchema: obj(map[string]any{
 				"query":      str("Search ticket title or ticket number."),
-				"status":     str("Filter by status: pending, needs_info, accepted, scheduled, in_progress, launched, deferred."),
+				"status":     str("Filter by status: pending, accepted, scheduled, in_progress, launched, deferred."),
 				"priority":   str("Filter by priority: p0, p1, p2, p3."),
 				"source":     str("Filter by source: business, product, developer, customer, system."),
 				"project_id": str("Filter by linked Multica project UUID."),
@@ -122,6 +122,14 @@ func ticketMCPTools() []ticketMCPTool {
 			inputSchema: obj(map[string]any{}),
 		},
 		{
+			name:        "ticket_list_system_owners",
+			description: "List the single responsible active product manager for each active project. When several product managers are bound to a project, the one whose responsible-project order ranks the project first wins (falling back to the next order). Optionally filter by system_id or exact system_name.",
+			inputSchema: obj(map[string]any{
+				"system_id":   str("Optional Multica project UUID identifying the system."),
+				"system_name": str("Optional exact Multica project title identifying the system."),
+			}),
+		},
+		{
 			name: "ticket_update",
 			description: "Update a ticket's status and/or acceptance note (受理反馈/备注). " +
 				"Provide `status` to transition through the ticket workflow (inspect ticket_get available_transitions first), " +
@@ -130,10 +138,10 @@ func ticketMCPTools() []ticketMCPTool {
 			write: true,
 			inputSchema: obj(map[string]any{
 				"ticket":             str("Ticket number or UUID."),
-				"status":             str("Target status: needs_info, accepted, scheduled, in_progress, launched, or deferred."),
-				"note":               str("Acceptance note / feedback remark (受理反馈/备注, Markdown supported; prefer lists/headings for multi-point feedback). Required when status is deferred; recommended when status is needs_info; may be set alone."),
+				"status":             str("Target status: accepted, scheduled, in_progress, launched, or deferred."),
+				"note":               str("Acceptance note / feedback remark (受理反馈/备注, Markdown supported; required when status is deferred; may be set alone)."),
 				"actual_launched_at": str("Actual launch date in YYYY-MM-DD; required when status is launched."),
-				"reason":             str("Optional reason recorded on the status-change activity; for needs_info/deferred it is also saved as acceptance feedback when note is omitted."),
+				"reason":             str("Optional reason recorded on the status-change activity; for deferred it is also saved as acceptance feedback when note is omitted."),
 			}, "ticket"),
 		},
 		{
@@ -432,6 +440,8 @@ func (m *ticketMCPServer) callTool(ctx context.Context, p Principal, name string
 			return nil, err
 		}
 		return map[string]any{"items": projects}, nil
+	case "ticket_list_system_owners":
+		return m.svc.ListSystemOwners(ctx, p, strArg("system_id"), strArg("system_name"))
 	case "ticket_update":
 		ref := strArg("ticket")
 		status := strArg("status")

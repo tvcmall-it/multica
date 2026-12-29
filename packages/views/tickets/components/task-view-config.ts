@@ -1,6 +1,6 @@
 export type TaskViewMode = "board" | "list" | "table" | "swimlane";
 
-export type TaskSortBy = "updated" | "created" | "priority" | "due_date" | "title";
+export type TaskSortBy = "updated" | "created" | "priority" | "expected_launch" | "title";
 export type TaskSortDirection = "asc" | "desc";
 
 export type TaskSwimlaneGrouping = "status" | "assignee" | "project";
@@ -10,7 +10,7 @@ export interface TaskCardProperties {
   priority: boolean;
   description: boolean;
   assignee: boolean;
-  dueDate: boolean;
+  expectedLaunch: boolean;
   project: boolean;
   version: boolean;
   planning: boolean;
@@ -21,7 +21,7 @@ export const DEFAULT_TASK_CARD_PROPERTIES: TaskCardProperties = {
   priority: true,
   description: false,
   assignee: true,
-  dueDate: true,
+  expectedLaunch: true,
   project: true,
   version: true,
   planning: true,

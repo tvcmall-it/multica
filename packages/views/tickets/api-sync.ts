@@ -193,7 +193,7 @@ function mapRequirement(
 
 export function mapTicketActivity(dto: TicketActivityDTO): TicketActivity {
   const knownActions = new Set<string>([
-    "created_ticket", "submitted", "triaged", "accepted", "rejected", "needs_info",
+    "created_ticket", "submitted", "triaged", "accepted", "rejected",
     "mark_duplicate", "planned", "scheduled", "issue_created", "issue_linked",
     "issue_done", "status_changed", "version_released", "accepted_by_reporter",
     "requirement_created", "requirement_removed", "online_fix_created", "comment",
@@ -335,7 +335,8 @@ function mapTicket(
   membersById: Map<string, TeamMember>,
 ): { ticket: Ticket; requirements: Requirement[]; issues: LinkedIssue[] } {
   const tasks = detail.tasks ?? [];
-  const primaryProjectId = dto.project_ids?.[0] ?? tasks[0]?.ticket_project_id;
+  const primaryProjectId =
+    dto.project_id || dto.project_ids?.[0] || tasks[0]?.ticket_project_id;
   const requirements: Requirement[] = [];
   const issues: LinkedIssue[] = [];
   for (const task of tasks) {
@@ -541,6 +542,24 @@ export function loadTicketScope(scope: TicketListScope): Promise<Ticket[]> {
   });
   ticketScopeRequests.set(scope, tracked);
   return tracked;
+}
+
+/** Fetches one ticket's latest detail and timeline into the local cache. */
+export async function refreshTicketFromApi(idOrRef: string): Promise<Ticket | null> {
+  const dto = await ticketApi.getTicket(idOrRef).catch(() => null);
+  if (!dto) return null;
+  const ref = dto.ticket_number || idOrRef;
+  const timeline = await ticketApi.getTimeline(ref).catch(() => null);
+  const members = listMembers();
+  const membersById = new Map(members.map((member) => [member.id, member]));
+  const projects = listProjects();
+  const projectsById = new Map(projects.map((project) => [project.id, project]));
+  const bundle = mapTicket(dto, dto, timeline, projectsById, membersById);
+  rememberTicketBundle(bundle);
+  linkTicketPlanning(bundle.ticket);
+  upsertTicket(bundle.ticket);
+  invalidateTicketScopeCache();
+  return bundle.ticket;
 }
 
 /** Inserts a ticket returned by a create endpoint into the local cache. */
@@ -777,6 +796,7 @@ export function registerTicketSyncHandlers(): void {
         is_core: input.isCore ?? false,
         estimated_points: input.estimatedPoints ?? 0,
       };
+      if (input.projectId) body.project_id = input.projectId;
       if (input.dueDate) body.due_date = input.dueDate;
       if (input.expectedLaunchedAt) body.expected_launched_at = input.expectedLaunchedAt;
       if (input.relatedTicketId) body.related_ticket_id = input.relatedTicketId;
@@ -800,21 +820,32 @@ export function registerTicketSyncHandlers(): void {
       }
       const idem = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : undefined;
       void ticketApi.createTicket(body as never, idem).then((created) => {
-        // Keep the local cache aligned with the backend-assigned id/number.
+        // Keep the local cache aligned with the backend-assigned id/number and
+        // the project owner resolved by the backend.
         if (created.id) ticket.id = created.id;
         if (created.ticket_number && created.ticket_number !== ticket.ticketNumber) {
           ticket.ticketNumber = created.ticket_number;
+        }
+        if (created.assignee_name) {
+          ticket.assignee = created.assignee_name;
+          ticket.assigneeType = created.assignee_type as Ticket["assigneeType"];
+          ticket.assigneeMemberId = created.assignee_member_id;
         }
       }).catch(ignoreError("create ticket"));
     },
     onUpdateTicket(ticket, previous, patch) {
       const ref = syncTicketRef(ticket);
       if (patch.status && patch.status !== previous.status) {
+        const acceptanceFeedback =
+          patch.acceptanceFeedback ?? ticket.acceptanceFeedback;
         void ticketApi
           .transitionTicket(ref, {
             to: patch.status,
-            acceptance_feedback: patch.acceptanceFeedback ?? ticket.acceptanceFeedback,
+            acceptance_feedback: acceptanceFeedback,
             actual_launched_at: patch.actualLaunchedAt ?? ticket.actualLaunchedAt,
+            ...(patch.status === "deferred" && acceptanceFeedback.trim()
+              ? { reason: acceptanceFeedback }
+              : {}),
           })
           .catch(ignoreError("transition ticket"));
         return;

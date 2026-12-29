@@ -29,8 +29,11 @@ func TestCollectionSummaryExtractsDedicatedFields(t *testing.T) {
 	if got := collectionTypeFromSummary(summary); got != "bug" {
 		t.Fatalf("type = %q, want bug", got)
 	}
+	if got := collectionSystemFromSummary(summary); got != "TVC-IC" {
+		t.Fatalf("system = %q, want TVC-IC", got)
+	}
 	description := collectionDescriptionFromSummary(summary)
-	for _, unwanted := range []string{"\u6807\u9898", "\u4f18\u5148\u7ea7", "\u671f\u671b\u4e0a\u7ebf\u65f6\u95f4", "2026-12-28"} {
+	for _, unwanted := range []string{"\u6807\u9898", "\u6240\u5c5e\u7cfb\u7edf", "\u4f18\u5148\u7ea7", "\u671f\u671b\u4e0a\u7ebf\u65f6\u95f4", "2026-12-28"} {
 		if strings.Contains(description, unwanted) {
 			t.Fatalf("description contains dedicated field %q: %q", unwanted, description)
 		}

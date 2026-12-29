@@ -25,6 +25,12 @@ func (s *Store) GetCollectionSessionByID(ctx context.Context, id string) (Collec
 	return row, err
 }
 
+func (s *Store) GetCommittedCollectionSessionByTicket(ctx context.Context, ticketID string) (CollectionSession, error) {
+	var row CollectionSession
+	err := s.rowJSON(ctx, &row, collectionSessionSelect+" WHERE t.ticket_id = $1 AND t.status = 'committed' ORDER BY t.updated_at DESC LIMIT 1", ticketID)
+	return row, err
+}
+
 func (s *Store) CreateCollectionSession(ctx context.Context, memberID, agentID, workspaceID, actorUserID, chatSessionID string) (CollectionSession, error) {
 	var id string
 	err := s.q.QueryRow(ctx, `INSERT INTO tk.ticket_collection_session

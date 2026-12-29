@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { ChevronRight, CircleAlert, ListChecks, Star } from "@multica/ui/icons";
+import { CalendarDays, ChevronRight, CircleAlert, ListChecks, Star } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { ticketPaths as paths } from "../routes";
 import { AppLink } from "../../navigation";
@@ -230,14 +230,19 @@ export function TicketRow({
             {project ? project.name : t(($) => $.common.no_project)}
           </span>
         )}
-        {cardProperties.dueDate && (
+        {cardProperties.expectedLaunch && (
           <span
             className={cn(
-              "hidden w-[72px] shrink-0 text-caption tabular-nums xl:block",
+              "hidden w-[88px] shrink-0 items-center gap-1 text-caption tabular-nums xl:flex",
               overdue ? "text-destructive" : "text-muted-foreground",
             )}
           >
-            {ticket.dueDate.slice(5)}
+            <CalendarDays className="size-3 shrink-0" />
+            <span className="truncate">
+              {ticket.expectedLaunchedAt
+                ? ticket.expectedLaunchedAt.slice(5)
+                : t(($) => $.detail.no_expected_launch_time)}
+            </span>
           </span>
         )}
         {cardProperties.assignee && (

@@ -328,15 +328,50 @@ export function TicketCollectionMessages({
             {t(($) => $.collection.load_failed)}
           </p>
         ) : state.items.length === 0 ? (
-          <div className="my-auto flex flex-col items-center gap-2 py-8 text-center">
+          <div
+            data-mc="ticket-collection-empty"
+            className="my-auto flex flex-col items-center gap-4 py-4 text-center"
+          >
             <InitialAvatar
               name={state.agent?.name ?? "需求收集智能体"}
               avatarUrl={state.agent?.avatarUrl}
               size="md"
               kind="agent"
             />
-            <p className="max-w-md text-label leading-relaxed text-muted-foreground">
-              {t(($) => $.collection.empty)}
+            <div className="max-w-md space-y-1.5">
+              <p className="text-title font-semibold tracking-tight text-foreground">
+                {t(($) => $.collection.empty_title)}
+              </p>
+              <p className="text-label leading-relaxed text-muted-foreground">
+                {t(($) => $.collection.empty)}
+              </p>
+            </div>
+            <div className="w-full max-w-md rounded-xl border border-border/70 bg-surface-raised p-3.5 text-left">
+              <p className="text-caption font-medium text-foreground">
+                {t(($) => $.collection.empty_guide_title)}
+              </p>
+              <ul className="mt-2 space-y-1.5 text-caption leading-relaxed text-muted-foreground">
+                {[
+                  t(($) => $.collection.empty_guide_context),
+                  t(($) => $.collection.empty_guide_value),
+                  t(($) => $.collection.empty_guide_scope),
+                  t(($) => $.collection.empty_guide_schedule),
+                ].map((message) => (
+                  <li key={message} className="flex gap-2">
+                    <span
+                      aria-hidden
+                      className="mt-1.5 size-1 shrink-0 rounded-full bg-brand/70"
+                    />
+                    <span>{message}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <p className="w-full max-w-md rounded-lg bg-muted/50 px-3 py-2 text-left text-caption leading-relaxed text-muted-foreground">
+              {t(($) => $.collection.empty_example)}
+            </p>
+            <p className="max-w-md text-caption leading-relaxed text-muted-foreground">
+              {t(($) => $.collection.empty_note)}
             </p>
           </div>
         ) : (

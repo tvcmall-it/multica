@@ -8,14 +8,22 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
+import { useDefaultLayout } from "react-resizable-panels";
 import { Button } from "@multica/ui/components/ui/button";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@multica/ui/components/ui/dialog";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@multica/ui/components/ui/popover";
+import { Textarea } from "@multica/ui/components/ui/textarea";
 import {
   Tooltip,
   TooltipContent,
@@ -30,6 +38,7 @@ import {
   ArrowLeft,
   Bug,
   CalendarDays,
+  Check,
   ChevronDown,
   CircleAlert,
   EyeOff,
@@ -37,11 +46,11 @@ import {
   GitPullRequest,
   Link2,
   Plus,
+  Search,
   SlidersHorizontal,
   SquarePen,
   Star,
   Trash2,
-  UserRound,
   X,
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
@@ -74,6 +83,7 @@ import { READING_COLUMN } from "../layout/reading-column";
 import {
   InitialAvatar,
   IssueStatusIcon,
+  PLAN_TONE,
   PriorityIcon,
   RUN_TONE,
   StatusBadge,
@@ -81,8 +91,14 @@ import {
   useTicketLabels,
 } from "./labels";
 import { AddRequirementDialog } from "./components/add-requirement-dialog";
+import { SurveyDetailDialog } from "./components/survey-detail-dialog";
+import { PlanStatusIcon } from "./plan-icons";
 import { CreateTicketDialog } from "./components/create-ticket-dialog";
-import { getCurrentTicketMember, roleHasPermission } from "./permissions-data";
+import {
+  getCurrentTicketMember,
+  roleHasPermission,
+  ticketRoleIsRestrictedNav,
+} from "./permissions-data";
 import { canEditTicketContent } from "./ticket-edit-permissions";
 import { TicketCommentCard } from "./components/ticket-comment-card";
 import {
@@ -148,8 +164,16 @@ import {
   setTicketSubscription,
   updateTicket,
 } from "./mock-data";
-import { ticketApi, subscribeTicketEvents } from "./api";
-import { mapTicketActivity, mapTicketMessage } from "./api-sync";
+import {
+  ticketApi,
+  subscribeTicketEvents,
+  type TicketSurveyRecordDTO,
+} from "./api";
+import {
+  importCreatedTicket,
+  mapTicketActivity,
+  mapTicketMessage,
+} from "./api-sync";
 import type { TeamMember } from "./permissions-data";
 import { getIssueProgress } from "./progress";
 import { TicketWorkbenchShell } from "./workbench-shell";
@@ -164,7 +188,6 @@ import type {
 
 const STATUS_ORDER: TicketStatus[] = [
   "pending",
-  "needs_info",
   "accepted",
   "scheduled",
   "in_progress",
@@ -179,11 +202,11 @@ function addDaysIso(date: string, days: number): string {
   return value.toISOString().slice(0, 10);
 }
 
-type RequirementRowProperty = "priority" | "dueDate" | "assignee";
+type RequirementRowProperty = "priority" | "expectedLaunch" | "assignee";
 type RequirementRowProperties = Record<RequirementRowProperty, boolean>;
 const DEFAULT_REQUIREMENT_ROW_PROPERTIES: RequirementRowProperties = {
   priority: true,
-  dueDate: true,
+  expectedLaunch: true,
   assignee: true,
 };
 const REQUIREMENT_ROW_PROPERTIES_KEY = "tickets.requirement-row-properties";
@@ -204,7 +227,6 @@ const TICKET_SECTION_DIVIDER =
 // Internal delivery modules hidden from ordinary business submitters.
 const BUSINESS_HIDDEN_SIDEBAR_SECTIONS: readonly TicketSidebarSection[] = [
   "workflow",
-  "planning",
   "execution",
   "reporter",
 ];
@@ -247,25 +269,17 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   );
   const [ticket, setTicket] = useState<Ticket | undefined>(() => findMockTicket(ticketId));
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: "ticket-detail-sidebar-layout" });
-  const sidebarPanelRef = usePanelRef();
   const {
     open: sidebarOpen,
-    visualOpen: sidebarVisualOpen,
-    motionEnabled: sidebarMotionEnabled,
-    beginToggle: beginSidebarToggle,
+    panelRef: sidebarPanelRef,
+    contentRef: sidebarContentRef,
+    toggle: toggleSidebarPanel,
     handleResize: handleSidebarResize,
   } = useAnimatedRightSidebarState(
     getAnimatedRightSidebarInitialOpen(true, defaultLayout),
   );
   const toggleSidebar = () => {
-    const panel = sidebarPanelRef.current;
-    if (!panel) return;
-    const nextOpen = panel.isCollapsed();
-    beginSidebarToggle(nextOpen);
-    window.requestAnimationFrame(() => {
-      if (nextOpen) panel.expand();
-      else panel.collapse();
-    });
+    toggleSidebarPanel();
   };
   const [comment, setComment] = useState("");
   const [requirementsCollapsed, setRequirementsCollapsed] = useState(false);
@@ -275,6 +289,14 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   );
   const [requirementDialogOpen, setRequirementDialogOpen] = useState(false);
   const [fixDialogOpen, setFixDialogOpen] = useState(false);
+  const [deferDialogOpen, setDeferDialogOpen] = useState(false);
+  const [deferReason, setDeferReason] = useState("");
+  const [planDialogOpen, setPlanDialogOpen] = useState(false);
+  const [planQuery, setPlanQuery] = useState("");
+  const [launchDialogOpen, setLaunchDialogOpen] = useState(false);
+  const [launchDate, setLaunchDate] = useState("");
+  const [surveyDialogOpen, setSurveyDialogOpen] = useState(false);
+  const [surveyRecord, setSurveyRecord] = useState<TicketSurveyRecordDTO | null>(null);
   const [requirementDraftTitle, setRequirementDraftTitle] = useState("");
   const [timelineFilter, setTimelineFilter] = useState<"all" | "comments" | "activity">("all");
   // Per-session activity fold overrides, matching Issues' timeline behavior.
@@ -284,10 +306,9 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   const [preservedActivityIds, setPreservedActivityIds] = useState<Set<string>>(() => new Set());
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [workflowOpen, setWorkflowOpen] = useState(true);
-  const [planningOpen, setPlanningOpen] = useState(true);
   const [executionOpen, setExecutionOpen] = useState(true);
   const [intakeOpen, setIntakeOpen] = useState(true);
-  const [reporterOpen, setReporterOpen] = useState(true);
+  const [reporterOpen, setReporterOpen] = useState(false);
   const sidebar = useTicketSidebarSections();
   const titleWrapRef = useRef<HTMLDivElement>(null);
   const commentRef = useRef<ContentEditorRef>(null);
@@ -348,9 +369,33 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   const ticketEventRef = ticket?.ticketNumber || ticket?.id || ticketId;
   useEffect(() => {
     let disposed = false;
+    let refreshSeq = 0;
+    const refreshTicket = () => {
+      const seq = ++refreshSeq;
+      void Promise.all([
+        ticketApi.getTicket(ticketEventRef),
+        ticketApi.getTimeline(ticketEventRef),
+      ])
+        .then(([dto, timeline]) => {
+          if (disposed || seq !== refreshSeq) return;
+          importCreatedTicket(dto);
+          const next = replaceTicketTimeline(
+            ticketEventRef,
+            timeline.messages.map(mapTicketMessage),
+            timeline.activities.map(mapTicketActivity),
+          );
+          const updated = next ?? findMockTicket(ticketEventRef);
+          if (updated) setTicket(updated);
+          if (followTimelineRef.current) scrollTimelineToEnd();
+        })
+        .catch(() => {
+          // The next refresh or manual reload reconciles the thread.
+        });
+    };
     const unsubscribe = subscribeTicketEvents({
       onEvent: (event) => {
         if (
+          event.event !== "ticket:updated" &&
           event.event !== "ticket_message:updated" &&
           event.event !== "ticket_message:delta"
         ) {
@@ -363,30 +408,30 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
             event.data.message_id,
             event.data.body,
           );
-          if (next) setTicket(next);
-          if (followTimelineRef.current) scrollTimelineToEnd();
+          if (next) {
+            setTicket(next);
+            if (followTimelineRef.current) scrollTimelineToEnd();
+          } else {
+            // The pending reply has not reached the local timeline yet; fetch
+            // it now so later deltas can be applied incrementally.
+            refreshTicket();
+          }
           return;
         }
-        void ticketApi
-          .getTimeline(ticketEventRef)
-          .then((timeline) => {
-            if (disposed) return;
-            const next = replaceTicketTimeline(
-              ticketEventRef,
-              timeline.messages.map(mapTicketMessage),
-              timeline.activities.map(mapTicketActivity),
-            );
-            if (next) setTicket(next);
-            if (followTimelineRef.current) scrollTimelineToEnd();
-          })
-          .catch(() => {
-            // The next refresh or manual reload reconciles the thread.
-          });
+        refreshTicket();
       },
     });
+    const handleFocus = () => refreshTicket();
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") refreshTicket();
+    };
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
       disposed = true;
       unsubscribe();
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [scrollTimelineToEnd, ticketEventId, ticketEventRef, scrollContainerEl]);
 
@@ -452,6 +497,9 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
     "review_ticket",
   );
   const isBusinessRole = currentTicketMember?.role === "business";
+  const canUseAgentChat =
+    !ticketRoleIsRestrictedNav(currentTicketMember?.role) ||
+    ticket.status === "pending";
   const readonlyDateLabel = (
     value: string | undefined,
     placeholder: string,
@@ -496,18 +544,6 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
     }
   };
 
-  const changeTicketDueDate = (value: string) => {
-    if (!canEditContent) return;
-    if (!ticket || value === ticket.dueDate) return;
-    updateTicket(ticket.id, { dueDate: value });
-    appendTicketEvent(ticket.id, {
-      actor: actorName,
-      action: "field_changed",
-      meta: { fields: ["due_date"], values: { due_date: value } },
-    });
-    syncTicket();
-  };
-
   const changeTicketExpectedLaunchedAt = (value: string) => {
     if (!canEditContent) return;
     if (!ticket || value === (ticket.expectedLaunchedAt ?? "")) return;
@@ -516,6 +552,21 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
       actor: actorName,
       action: "field_changed",
       meta: { fields: ["expected_launched_at"], values: { expected_launched_at: value } },
+    });
+    syncTicket();
+  };
+
+  const changeTicketActualLaunchedAt = (value: string) => {
+    if (!canChangeStatus) return;
+    if (!ticket || value === (ticket.actualLaunchedAt ?? "")) return;
+    updateTicket(ticket.id, { actualLaunchedAt: value || undefined });
+    appendTicketEvent(ticket.id, {
+      actor: actorName,
+      action: "field_changed",
+      meta: {
+        fields: ["actual_launched_at"],
+        values: { actual_launched_at: value },
+      },
     });
     syncTicket();
   };
@@ -601,8 +652,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   const ensureSidebarOpen = () => {
     const panel = sidebarPanelRef.current;
     if (panel?.isCollapsed()) {
-      beginSidebarToggle(true);
-      panel.expand();
+      toggleSidebarPanel();
     }
   };
 
@@ -627,26 +677,41 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
 
   const viewPlanning = () => {
     ensureSidebarOpen();
-    setPlanningOpen(true);
-    window.requestAnimationFrame(() => {
-      document
-        .querySelector('[data-ticket-sidebar-section="planning"]')
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
+    setPlanQuery("");
+    setPlanDialogOpen(true);
   };
 
-  const changeStatus = (next: TicketStatus) => {
+  const changeStatus = (
+    next: TicketStatus,
+    options?: { reason?: string; launchDate?: string },
+  ) => {
     if (!canChangeStatus) return;
     if (next === ticket.status) return;
-    if (next === "launched" && !ticket.actualLaunchedAt) {
-      toast.error(t(($) => $.detail.launch_date_required));
+    const launchDate = options?.launchDate?.trim() ?? "";
+    if (next === "launched" && !ticket.actualLaunchedAt && !launchDate) {
+      setLaunchDate(todayDateOnly());
+      setLaunchDialogOpen(true);
       return;
     }
-    if (next === "deferred" && !ticket.acceptanceFeedback.trim()) {
-      toast.error(t(($) => $.detail.feedback_required));
+    const deferReason = options?.reason?.trim() ?? "";
+    if (
+      next === "deferred" &&
+      !deferReason &&
+      !ticket.acceptanceFeedback.trim()
+    ) {
+      setDeferReason("");
+      setDeferDialogOpen(true);
       return;
     }
-    updateTicket(ticket.id, { status: next });
+    updateTicket(ticket.id, {
+      status: next,
+      ...(next === "launched" && launchDate
+        ? { actualLaunchedAt: launchDate }
+        : {}),
+      ...(next === "deferred" && deferReason
+        ? { acceptanceFeedback: deferReason }
+        : {}),
+    });
     appendTicketEvent(ticket.id, {
       actor: actorName,
       action:
@@ -669,22 +734,61 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
     toast.success(t(($) => $.detail.status_changed, { status: labels.status[next] }));
   };
 
-  const acceptTicket = () => {
-    if (!canChangeStatus) return;
-    updateTicket(ticket.id, { status: "accepted" });
+  const submitDefer = () => {
+    const reason = deferReason.trim();
+    if (!reason) {
+      toast.error(t(($) => $.detail.defer_required));
+      return;
+    }
+    changeStatus("deferred", { reason });
+    setDeferDialogOpen(false);
+    setDeferReason("");
+  };
+
+  const openSurveyDetail = () => {
+    void ticketApi
+      .getTicketSurveyRecord(ticketEventRef)
+      .then((result) => {
+        if (result.item) {
+          setSurveyRecord(result.item);
+          setSurveyDialogOpen(true);
+        } else {
+          toast.error(t(($) => $.detail.survey_not_available));
+        }
+      })
+      .catch(() => {
+        toast.error(t(($) => $.detail.survey_not_available));
+      });
+  };
+
+  const submitLaunch = () => {
+    const date = launchDate.trim();
+    if (!date) return;
+    changeStatus("launched", { launchDate: date });
+    setLaunchDialogOpen(false);
+    setLaunchDate("");
+  };
+
+  const togglePlan = (planId: string) => {
+    const plan = findPlan(planId);
+    const removing = ticket.planIds.includes(planId);
+    if (removing) {
+      removePlanItem(planId, ticket.id);
+    } else {
+      addPlanItem(planId, ticket.id, false);
+    }
     appendTicketEvent(ticket.id, {
       actor: actorName,
-      action: "accepted",
-      detail: ticket.ticketNumber,
-    });
-    addTicketMessage(ticket.id, {
-      author: "support",
-      authorName: actorName,
-      body: t(($) => $.detail.accept_message),
-      at: new Date().toISOString(),
+      action: removing ? "field_changed" : "planned",
+      detail: plan?.name,
+      meta: {
+        fields: removing ? ["plans"] : undefined,
+        plan_id: planId,
+        plan_name: plan?.name,
+        reason: plan?.name,
+      },
     });
     syncTicket();
-    toast.success(t(($) => $.detail.accepted_toast));
   };
 
   const submitComment = () => {
@@ -789,11 +893,9 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   };
 
   const isDeferred = ticket.status === "deferred";
-  const showReviewBar = ticket.status === "pending" && !isBusinessRole;
   const canSplitRequirements =
     !isBusinessRole &&
     ticket.status !== "pending" &&
-    ticket.status !== "needs_info" &&
     ticket.status !== "deferred";
   const surveyDue = ticket.actualLaunchedAt ? addDaysIso(ticket.actualLaunchedAt, 14) : "";
 
@@ -806,11 +908,17 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
           ? t(($) => $.detail.delivery_in_progress)
           : t(($) => $.detail.delivery_not_started);
 
-  const plans = ticket.projectId ? listPlans(ticket.projectId) : [];
+  const plans = listPlans();
   const ticketPlans = ticket.planIds
     .map((planId) => findPlan(planId))
     .filter((plan): plan is NonNullable<typeof plan> => Boolean(plan));
-  const addablePlans = plans.filter((plan) => !ticket.planIds.includes(plan.id));
+  const planSearch = planQuery.trim().toLowerCase();
+  const filteredPlans = plans.filter(
+    (plan) =>
+      !planSearch ||
+      plan.name.toLowerCase().includes(planSearch) ||
+      plan.objective.toLowerCase().includes(planSearch),
+  );
   const relatedTicket = ticket.relatedTicketId
     ? findMockTicket(ticket.relatedTicketId)
     : undefined;
@@ -825,6 +933,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   const showRequirementsSection =
     !isBusinessRole &&
     !isDeferred &&
+    ticket.status !== "pending" &&
     (canSplitRequirements || requirements.length > 0);
   const requirementsDone = requirements.filter(
     (requirement) => getRequirementStatus(requirement) === "done",
@@ -916,12 +1025,12 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   };
   const timelineGroups =
     effectiveTimelineFilter === "all" ? groupTicketTimeline(timelineItems) : [];
-  const lastTimelineGroup =
-    effectiveTimelineFilter === "all"
-      ? timelineGroups[timelineGroups.length - 1]
-      : undefined;
+  const trailingTimelineGroup =
+    effectiveTimelineFilter === "all" ? timelineGroups[0] : undefined;
   const trailingActivityGroupId =
-    lastTimelineGroup?.type === "activities" ? lastTimelineGroup.id : null;
+    trailingTimelineGroup?.type === "activities"
+      ? trailingTimelineGroup.id
+      : null;
 
   const toggleActivityBlock = (id: string, currentlyExpanded: boolean) => {
     if (currentlyExpanded) {
@@ -974,13 +1083,22 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
     : [ticket.type, ...sourceTypes];
 
   const emptySidebarSections = new Set<TicketSidebarSection>();
-  if (ticket.status === "launched") emptySidebarSections.add("workflow");
+  const hideDeliverySections =
+    ticket.status === "pending" ||
+    ticket.status === "accepted" ||
+    ticket.status === "scheduled" ||
+    ticket.status === "in_progress" ||
+    ticket.status === "launched";
+  const stateHiddenSidebarSections: TicketSidebarSection[] =
+    ticket.status === "pending" ||
+    ticket.status === "accepted" ||
+    ticket.status === "scheduled" ||
+    ticket.status === "in_progress" ||
+    ticket.status === "launched"
+      ? ["workflow", "execution", "intake"]
+      : [];
   if (isDeferred) {
     emptySidebarSections.add("execution");
-    emptySidebarSections.add("planning");
-  }
-  if (ticketPlans.length === 0 && addablePlans.length === 0) {
-    emptySidebarSections.add("planning");
   }
 
   const renderCommentCard = (message: TicketMessage) => (
@@ -1010,9 +1128,13 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
     onHiddenChange: sidebar.setHidden,
     onReset: sidebar.reset,
     customized: sidebar.customized,
-    unavailableSections: isBusinessRole
-      ? BUSINESS_HIDDEN_SIDEBAR_SECTIONS
-      : undefined,
+    unavailableSections:
+      isBusinessRole || stateHiddenSidebarSections.length > 0
+        ? [
+            ...(isBusinessRole ? BUSINESS_HIDDEN_SIDEBAR_SECTIONS : []),
+            ...stateHiddenSidebarSections,
+          ]
+        : undefined,
   };
 
   return (
@@ -1071,7 +1193,6 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                   onStatusChange={changeStatus}
                   onPriorityChange={changeTicketPriority}
                   onAssigneeChange={changeTicketAssignee}
-                  onDueDateChange={changeTicketDueDate}
                   onLocateSidebar={locateSidebar}
                   onViewTasks={viewTasks}
                   onViewPlanning={viewPlanning}
@@ -1265,17 +1386,21 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                         {ticket.actualLaunchedAt}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-border bg-surface p-4">
-                      <h2 className="text-caption font-medium text-muted-foreground">
+                    <button
+                      type="button"
+                      onClick={openSurveyDetail}
+                      className="cursor-pointer rounded-lg border border-border bg-surface p-4 text-left transition-colors hover:border-brand/30 hover:bg-accent/30 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    >
+                      <span className="block text-caption font-medium text-muted-foreground">
                         {t(($) => $.detail.survey_due)}
-                      </h2>
-                      <p className="mt-1.5 text-body font-medium tabular-nums text-foreground">
+                      </span>
+                      <span className="mt-1.5 block text-body font-medium tabular-nums text-foreground">
                         {surveyDue}
-                      </p>
-                      <p className="mt-1 text-caption text-muted-foreground">
+                      </span>
+                      <span className="mt-1 block text-caption text-muted-foreground">
                         {t(($) => $.detail.survey_window_hint)}
-                      </p>
-                    </div>
+                      </span>
+                    </button>
                   </section>
                 )}
 
@@ -1366,6 +1491,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                             <RequirementRow
                               key={requirement.id}
                               requirement={requirement}
+                              expectedLaunchedAt={ticket.expectedLaunchedAt}
                               rowProperties={requirementRowProperties}
                               selected={selectedRequirementIds.has(requirement.id)}
                               onToggleSelected={() =>
@@ -1582,15 +1708,19 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
             }
             className="absolute bottom-0 right-3 top-12 hidden @xl:flex"
           />
-          <TicketChatDock
-            ticketId={ticket.id}
-            ticketRef={ticket.ticketNumber || ticket.id}
-            ticketTitle={ticket.title}
-            defaultAgentId={
-              ticket.agentId ||
-              (ticket.assigneeType === "agent" ? ticket.assigneeAgentId : undefined)
-            }
-          />
+          {canUseAgentChat && (
+            <TicketChatDock
+              ticketId={ticket.id}
+              ticketRef={ticket.ticketNumber || ticket.id}
+              ticketTitle={ticket.title}
+              ticketStatus={ticket.status}
+              canReplyToCollection={canEditContent}
+              defaultAgentId={
+                ticket.agentId ||
+                (ticket.assigneeType === "agent" ? ticket.assigneeAgentId : undefined)
+              }
+            />
+          )}
           </div>
           </ResizablePanel>
 
@@ -1598,7 +1728,6 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
           <ResizablePanel
             id="sidebar"
             {...rightSidebarPanelMotionProps}
-            data-right-sidebar-motion={sidebarMotionEnabled ? "enabled" : undefined}
             defaultSize={sidebarOpen ? 320 : 0}
             minSize={260}
             maxSize={420}
@@ -1607,10 +1736,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
             panelRef={sidebarPanelRef}
             onResize={handleSidebarResize}
           >
-            <AnimatedRightSidebar
-              open={sidebarVisualOpen}
-              motionEnabled={sidebarMotionEnabled}
-            >
+            <AnimatedRightSidebar open={sidebarOpen} contentRef={sidebarContentRef}>
               <div data-mc="issue-properties" className="px-2 pt-2.5 pb-4">
               <div className="relative">
                 <TicketSidebarSettings
@@ -1646,8 +1772,15 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                       t(($) => $.common.assignee),
                       t(($) => $.common.priority),
                       t(($) => $.common.type),
-                      ...(isBusinessRole && ticketPlans.length > 0
+                      t(($) => $.detail.core_requirement),
+                      ...((!isBusinessRole &&
+                      !isDeferred &&
+                      ticket.status !== "pending") ||
+                      (isBusinessRole && ticketPlans.length > 0)
                         ? [t(($) => $.detail.planning)]
+                        : []),
+                      ...(ticket.status === "launched"
+                        ? [t(($) => $.detail.actual_launch_time)]
                         : []),
                     ]}
                   >
@@ -1731,6 +1864,58 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                         }}
                       />
                     </PropRow>
+                    <PropRow label={t(($) => $.detail.core_requirement)}>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Star className="size-3.5 shrink-0 text-brand" />
+                        <Switch
+                          size="sm"
+                          aria-label={t(($) => $.detail.core_requirement)}
+                          checked={ticket.isCore}
+                          disabled={!canChangeStatus}
+                          onCheckedChange={(checked) => {
+                            if (!canChangeStatus) return;
+                            patchTicket({ isCore: checked });
+                          }}
+                        />
+                      </span>
+                    </PropRow>
+                    {!isBusinessRole &&
+                      !isDeferred &&
+                      ticket.status !== "pending" && (
+                        <PropRow label={t(($) => $.detail.planning)}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPlanQuery("");
+                              setPlanDialogOpen(true);
+                            }}
+                            className="-mx-1 inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-xs px-1 text-label text-foreground transition-colors outline-none hover:bg-accent/30 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
+                          >
+                            {ticketPlans.length > 0 ? (
+                              <>
+                                <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" />
+                                <span
+                                  className="truncate"
+                                  title={ticketPlans
+                                    .map((plan) => plan.name)
+                                    .join("、")}
+                                >
+                                  {ticketPlans
+                                    .map((plan) => plan.name)
+                                    .join("、")}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="size-3.5 shrink-0 text-muted-foreground" />
+                                <span className="truncate text-muted-foreground">
+                                  {t(($) => $.detail.add_to_plan)}
+                                </span>
+                              </>
+                            )}
+                          </button>
+                        </PropRow>
+                      )}
                     {relatedTicket && (
                       <PropRow label={t(($) => $.detail.related_ticket)}>
                         <AppLink
@@ -1755,20 +1940,6 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                         </span>
                       </PropRow>
                     )}
-                    <PropRow label={t(($) => $.detail.due_date)}>
-                      {canEditContent ? (
-                        <SharedDateOnlyPicker
-                          value={ticket.dueDate || null}
-                          onChange={(value) => changeTicketDueDate(value ?? "")}
-                          icon={<CalendarDays className="h-3.5 w-3.5 text-muted-foreground" />}
-                          placeholder={t(($) => $.detail.no_due_date)}
-                          emptyLabel={t(($) => $.detail.no_due_date)}
-                          highlightOverdue
-                        />
-                      ) : (
-                        readonlyDateLabel(ticket.dueDate || undefined, t(($) => $.detail.no_due_date))
-                      )}
-                    </PropRow>
                     <PropRow label={t(($) => $.detail.expected_launch_time)}>
                       {canEditContent ? (
                         <SharedDateOnlyPicker
@@ -1788,11 +1959,40 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                         )
                       )}
                     </PropRow>
+                    {ticket.status === "launched" && (
+                      <PropRow label={t(($) => $.detail.actual_launch_time)}>
+                        {canChangeStatus ? (
+                          <SharedDateOnlyPicker
+                            value={ticket.actualLaunchedAt || null}
+                            onChange={(value) =>
+                              changeTicketActualLaunchedAt(value ?? "")
+                            }
+                            icon={
+                              <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" />
+                            }
+                            placeholder={t(($) => $.detail.no_launch_date)}
+                            emptyLabel={t(($) => $.detail.no_launch_date)}
+                            showYear
+                          />
+                        ) : (
+                          readonlyDateLabel(
+                            ticket.actualLaunchedAt || undefined,
+                            t(($) => $.detail.no_launch_date),
+                            true,
+                          )
+                        )}
+                      </PropRow>
+                    )}
                   </TicketSidebarPropertyGrid>
                   </TicketSidebarCollapsible>
                 </div>
 
-                {!isBusinessRole && (
+                {!isBusinessRole &&
+                ticket.status !== "pending" &&
+                ticket.status !== "accepted" &&
+                ticket.status !== "scheduled" &&
+                ticket.status !== "in_progress" &&
+                ticket.status !== "launched" && (
                 <div
                   data-ticket-sidebar-section="workflow"
                   style={{ order: sidebar.order.indexOf("workflow") }}
@@ -1805,43 +2005,9 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                   />
                   <TicketSidebarCollapsible open={workflowOpen}>
                   <div className="px-4">
-                  {showReviewBar && (
-                    <p className="mb-2 flex items-start gap-1.5 rounded-md border border-border bg-card/50 px-2 py-1.5 text-caption text-muted-foreground">
-                      <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-info" />
-                      <span>{t(($) => $.detail.review_bar_title)}</span>
-                    </p>
-                  )}
                   <div className="flex flex-wrap gap-1.5">
                     {canChangeStatus && (
                       <>
-                    {ticket.status === "pending" && (
-                      <>
-                        <Button size="xs" onClick={acceptTicket}>
-                          {t(($) => $.detail.action_accept)}
-                        </Button>
-                        <Button size="xs" variant="outline" onClick={() => changeStatus("needs_info")}>
-                          {t(($) => $.detail.action_needs_info)}
-                        </Button>
-                        <Button size="xs" variant="outline" onClick={() => changeStatus("deferred")}>
-                          {t(($) => $.detail.action_defer)}
-                        </Button>
-                      </>
-                    )}
-                    {ticket.status === "needs_info" && (
-                      <>
-                        <Button size="xs" onClick={acceptTicket}>
-                          {t(($) => $.detail.action_accept)}
-                        </Button>
-                        <Button size="xs" variant="outline" onClick={() => changeStatus("deferred")}>
-                          {t(($) => $.detail.action_defer)}
-                        </Button>
-                      </>
-                    )}
-                    {ticket.status === "accepted" && (
-                      <Button size="xs" onClick={() => changeStatus("scheduled")}>
-                        {t(($) => $.detail.action_schedule)}
-                      </Button>
-                    )}
                     {ticket.status === "scheduled" && (
                       <Button size="xs" onClick={() => changeStatus("in_progress")}>
                         {t(($) => $.detail.action_start_delivery)}
@@ -1895,82 +2061,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                 </div>
                 )}
 
-                {!isBusinessRole && !isDeferred && (
-                <div
-                  data-ticket-sidebar-section="planning"
-                  style={{ order: sidebar.order.indexOf("planning") }}
-                  className={cn(TICKET_SECTION_DIVIDER, sidebar.hidden.includes("planning") && "hidden")}
-                >
-                  <TicketSidebarSectionHeader
-                    title={t(($) => $.detail.planning)}
-                    open={planningOpen}
-                    onOpenChange={setPlanningOpen}
-                    count={ticketPlans.length}
-                  />
-                  <TicketSidebarCollapsible open={planningOpen}>
-                  <div className="space-y-1.5 px-4">
-                    {ticketPlans.length === 0 ? (
-                      <p className="text-caption text-muted-foreground">
-                        {t(($) => $.detail.no_plan)}
-                      </p>
-                    ) : (
-                      ticketPlans.map((plan) => {
-                        const item = plan.items.find((entry) => entry.ticketId === ticket.id);
-                        return (
-                          <div
-                            key={plan.id}
-                            className="flex items-center gap-2 rounded-md border border-border bg-surface px-2 py-1.5"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-caption font-medium">{plan.name}</p>
-                              <p className="truncate text-caption text-muted-foreground">
-                                {item?.commitment
-                                  ? t(($) => $.planning.commitment)
-                                  : t(($) => $.planning.candidate)}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              aria-label={t(($) => $.planning.remove_ticket)}
-                              onClick={() => {
-                                removePlanItem(plan.id, ticket.id);
-                                syncTicket();
-                              }}
-                              className="inline-flex size-5 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                            >
-                              <span aria-hidden>×</span>
-                            </button>
-                          </div>
-                        );
-                      })
-                    )}
-                    {addablePlans.length > 0 && (
-                      <SidebarDropdown
-                        trigger={
-                          <>
-                            <Plus className="size-3.5 text-muted-foreground" />
-                            <span className="text-caption text-muted-foreground">
-                              {t(($) => $.detail.add_to_plan)}
-                            </span>
-                          </>
-                        }
-                        options={addablePlans.map((plan) => ({
-                          value: plan.id,
-                          label: plan.name,
-                          selected: false,
-                        }))}
-                        onSelect={(value) => {
-                          addPlanItem(value, ticket.id, false);
-                          syncTicket();
-                        }}
-                      />
-                    )}
-                  </div>
-                  </TicketSidebarCollapsible>
-                </div>
-                )}
-
-                {!isBusinessRole && !isDeferred && (
+                {!isBusinessRole && !isDeferred && !hideDeliverySections && (
                 <div
                   data-ticket-sidebar-section="execution"
                   style={{ order: sidebar.order.indexOf("execution") }}
@@ -2015,6 +2106,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                 </div>
                 )}
 
+                {!hideDeliverySections && (
                 <div
                   data-ticket-sidebar-section="intake"
                   style={{ order: sidebar.order.indexOf("intake") }}
@@ -2027,21 +2119,6 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                   />
                   <TicketSidebarCollapsible open={intakeOpen}>
                   <div className="space-y-3 px-4">
-                    <label className="flex cursor-pointer items-center justify-between gap-2 text-caption">
-                      <span className="flex items-center gap-1.5 text-muted-foreground">
-                        <Star className="size-3.5 text-brand" />
-                        {t(($) => $.detail.core_requirement)}
-                      </span>
-                      <Switch
-                        size="sm"
-                        checked={ticket.isCore}
-                        disabled={!canChangeStatus}
-                        onCheckedChange={(checked) => {
-                          if (!canChangeStatus) return;
-                          patchTicket({ isCore: checked });
-                        }}
-                      />
-                    </label>
                     {!isDeferred && (
                     <div>
                       <span className="text-caption text-muted-foreground">
@@ -2051,10 +2128,9 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                         {canChangeStatus ? (
                           <DateOnlyPicker
                             value={ticket.actualLaunchedAt ?? null}
-                            onChange={(value) => {
-                              if (!canChangeStatus) return;
-                              patchTicket({ actualLaunchedAt: value ?? undefined });
-                            }}
+                            onChange={(value) =>
+                              changeTicketActualLaunchedAt(value ?? "")
+                            }
                             icon={
                               <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" />
                             }
@@ -2078,6 +2154,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                   </div>
                   </TicketSidebarCollapsible>
                 </div>
+                )}
 
                 {!isBusinessRole && (
                 <div
@@ -2086,14 +2163,17 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                   className={cn(TICKET_SECTION_DIVIDER, sidebar.hidden.includes("reporter") && "hidden")}
                 >
                   <TicketSidebarSectionHeader
-                    title={t(($) => $.detail.reporter)}
+                    title={t(($) => $.detail.reporter_info)}
                     open={reporterOpen}
                     onOpenChange={setReporterOpen}
                   />
                   <TicketSidebarCollapsible open={reporterOpen}>
                   <TicketSidebarPropertyGrid>
                     <PropRow label={t(($) => $.detail.reporter)} interactive={false}>
-                      <UserRound className="size-3.5 text-muted-foreground" />
+                      <InitialAvatar
+                        name={ticket.reporterName || "?"}
+                        className="size-5 shrink-0 text-micro"
+                      />
                       <span className="truncate">{ticket.reporterName}</span>
                     </PropRow>
                     {ticket.reporterEmail && (
@@ -2159,6 +2239,68 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
           </ResizablePanel>
         </ResizablePanelGroup>
 
+        <Dialog
+          open={deferDialogOpen}
+          onOpenChange={(open) => {
+            setDeferDialogOpen(open);
+            if (!open) setDeferReason("");
+          }}
+        >
+          <DialogContent
+            showCloseButton={false}
+            className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-md"
+          >
+            <DialogHeader className="border-b border-border/60 px-5 py-4">
+              <DialogTitle className="text-body font-semibold text-foreground">
+                {t(($) => $.detail.defer_dialog_title)}
+              </DialogTitle>
+              <DialogDescription className="text-caption leading-relaxed text-muted-foreground">
+                {t(($) => $.detail.defer_dialog_desc)}
+              </DialogDescription>
+            </DialogHeader>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitDefer();
+              }}
+            >
+              <div className="space-y-2 px-5 py-4">
+                <label
+                  htmlFor="ticket-defer-reason"
+                  className="block text-caption font-medium text-foreground"
+                >
+                  {t(($) => $.detail.defer_reason_label)}
+                </label>
+                <Textarea
+                  id="ticket-defer-reason"
+                  autoFocus
+                  value={deferReason}
+                  onChange={(event) => setDeferReason(event.target.value)}
+                  placeholder={t(($) => $.detail.defer_reason_placeholder)}
+                  aria-label={t(($) => $.detail.defer_reason_label)}
+                  className="min-h-24 resize-y"
+                />
+              </div>
+              <div className="flex justify-end gap-2 border-t border-border/60 px-5 py-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setDeferDialogOpen(false);
+                    setDeferReason("");
+                  }}
+                >
+                  {t(($) => $.common.cancel)}
+                </Button>
+                <Button type="submit" size="sm" disabled={!deferReason.trim()}>
+                  {t(($) => $.detail.defer_confirm)}
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+
         <CreateTicketDialog
           open={fixDialogOpen && canSubmitTicket}
           onOpenChange={setFixDialogOpen}
@@ -2184,6 +2326,228 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
             );
             navigation.push(ticketPaths.ticketDetail(created.id));
           }}
+        />
+
+
+        <Dialog
+          open={planDialogOpen}
+          onOpenChange={(open) => {
+            setPlanDialogOpen(open);
+            if (!open) setPlanQuery("");
+          }}
+        >
+          <DialogContent
+            showCloseButton={false}
+            className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
+          >
+            <DialogHeader className="border-b border-border/60 px-5 py-4">
+              <DialogTitle className="text-body font-semibold text-foreground">
+                {t(($) => $.detail.select_plan_title)}
+              </DialogTitle>
+              <DialogDescription className="text-caption leading-relaxed text-muted-foreground">
+                {t(($) => $.detail.select_plan_desc)}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="border-b border-border/60 px-5 py-3">
+              <div className="flex items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5 focus-within:border-foreground/25">
+                <Search className="size-3.5 shrink-0 text-muted-foreground" />
+                <input
+                  value={planQuery}
+                  onChange={(event) => setPlanQuery(event.target.value)}
+                  placeholder={t(($) => $.detail.select_plan_search)}
+                  aria-label={t(($) => $.detail.select_plan_search)}
+                  autoFocus
+                  className="w-full bg-transparent text-caption text-foreground outline-none placeholder:text-muted-foreground"
+                />
+              </div>
+            </div>
+            <div className="max-h-80 overflow-y-auto p-2">
+              {filteredPlans.length === 0 ? (
+                <p className="px-3 py-8 text-center text-caption text-muted-foreground">
+                  {t(($) => $.planning.empty_list)}
+                </p>
+              ) : (
+                filteredPlans.map((plan) => {
+                  const selected = ticket.planIds.includes(plan.id);
+                  const item = plan.items.find(
+                    (entry) => entry.ticketId === ticket.id,
+                  );
+                  return (
+                    <button
+                      key={plan.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => togglePlan(plan.id)}
+                      className={cn(
+                        "flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
+                        selected
+                          ? "border-brand/40 bg-brand/5"
+                          : "border-transparent hover:bg-accent/50",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-xs border",
+                          selected
+                            ? "border-brand bg-brand text-brand-foreground"
+                            : "border-border bg-background",
+                        )}
+                      >
+                        {selected && <Check className="size-3" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-label font-medium text-foreground">
+                            {plan.name}
+                          </span>
+                          <StatusBadge tone={PLAN_TONE[plan.status]}>
+                            <PlanStatusIcon
+                              status={plan.status}
+                              className="size-3"
+                            />
+                            {labels.planStatus[plan.status]}
+                          </StatusBadge>
+                        </span>
+                        <span className="mt-1 flex items-center gap-1.5 text-caption text-muted-foreground">
+                          <CalendarDays className="size-3.5 shrink-0" />
+                          <span className="truncate">
+                            {plan.startDate || t(($) => $.planning.no_start_date)}
+                            {" – "}
+                            {plan.endDate || t(($) => $.planning.no_end_date)}
+                          </span>
+                        </span>
+                        {plan.objective && (
+                          <span className="mt-1 line-clamp-2 block text-caption text-muted-foreground">
+                            {plan.objective}
+                          </span>
+                        )}
+                      </span>
+                      {selected && item && (
+                        <span className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 text-micro text-muted-foreground">
+                          {item.commitment
+                            ? t(($) => $.planning.commitment)
+                            : t(($) => $.planning.candidate)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+            <div className="flex items-center justify-between gap-3 border-t border-border/60 px-5 py-3">
+              <span className="min-w-0 truncate text-caption text-muted-foreground">
+                {ticketPlans.length > 0
+                  ? ticketPlans.map((plan) => plan.name).join("、")
+                  : t(($) => $.detail.no_plan)}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setPlanDialogOpen(false)}
+              >
+                {t(($) => $.common.done)}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+
+        <Dialog
+          open={launchDialogOpen}
+          onOpenChange={(open) => {
+            setLaunchDialogOpen(open);
+            if (!open) setLaunchDate("");
+          }}
+        >
+          <DialogContent
+            showCloseButton={false}
+            className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-md"
+          >
+            <DialogHeader className="border-b border-border/60 px-5 py-4">
+              <DialogTitle className="text-body font-semibold text-foreground">
+                {t(($) => $.detail.action_launch)}
+              </DialogTitle>
+              <DialogDescription className="text-caption leading-relaxed text-muted-foreground">
+                {t(($) => $.detail.launch_dialog_desc)}
+              </DialogDescription>
+            </DialogHeader>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitLaunch();
+              }}
+            >
+              <div className="space-y-2 px-5 py-4">
+                <span className="block text-caption font-medium text-foreground">
+                  {t(($) => $.detail.actual_launch_time)}
+                </span>
+                <SharedDateOnlyPicker
+                  value={launchDate || null}
+                  onChange={(value) => setLaunchDate(value ?? "")}
+                  icon={
+                    <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" />
+                  }
+                  placeholder={t(($) => $.detail.no_launch_date)}
+                  emptyLabel={t(($) => $.detail.no_launch_date)}
+                  showYear
+                  triggerRender={
+                    <button
+                      type="button"
+                      aria-label={t(($) => $.detail.actual_launch_time)}
+                      className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-3 text-left text-body text-foreground transition-colors outline-none hover:bg-surface-hover focus-visible:border-foreground/25"
+                    />
+                  }
+                  trigger={
+                    <>
+                      <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span
+                        className={
+                          launchDate
+                            ? "truncate"
+                            : "truncate text-muted-foreground"
+                        }
+                      >
+                        {launchDate
+                          ? formatDateOnly(
+                              launchDate,
+                              {
+                                year: "numeric",
+                                month: "short",
+                                day: "numeric",
+                              },
+                              locale,
+                            ) || launchDate
+                          : t(($) => $.detail.no_launch_date)}
+                      </span>
+                    </>
+                  }
+                />
+              </div>
+              <div className="flex justify-end gap-2 border-t border-border/60 px-5 py-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setLaunchDialogOpen(false);
+                    setLaunchDate("");
+                  }}
+                >
+                  {t(($) => $.common.cancel)}
+                </Button>
+                <Button type="submit" size="sm" disabled={!launchDate.trim()}>
+                  {t(($) => $.common.confirm)}
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+
+        <SurveyDetailDialog
+          record={surveyRecord}
+          open={surveyDialogOpen}
+          onOpenChange={setSurveyDialogOpen}
         />
 
         <AddRequirementDialog
@@ -2232,13 +2596,13 @@ function RequirementDisplayPopover({
   onToggle: (property: RequirementRowProperty) => void;
 }) {
   const { t } = useT("tickets");
-  const keys: RequirementRowProperty[] = ["priority", "dueDate", "assignee"];
+  const keys: RequirementRowProperty[] = ["priority", "expectedLaunch", "assignee"];
   const labelKey: Record<
     RequirementRowProperty,
-    "card_priority" | "card_due_date" | "card_assignee"
+    "card_priority" | "card_expected_launch" | "card_assignee"
   > = {
     priority: "card_priority",
-    dueDate: "card_due_date",
+    expectedLaunch: "card_expected_launch",
     assignee: "card_assignee",
   };
   return (
@@ -2284,12 +2648,14 @@ function RequirementDisplayPopover({
 
 function RequirementRow({
   requirement,
+  expectedLaunchedAt,
   rowProperties,
   selected,
   onToggleSelected,
   onRemove,
 }: {
   requirement: Requirement;
+  expectedLaunchedAt?: string;
   rowProperties: RequirementRowProperties;
   selected: boolean;
   onToggleSelected: () => void;
@@ -2380,10 +2746,12 @@ function RequirementRow({
           </span>
         )}
       </AppLink>
-      {rowProperties.dueDate && requirement.dueDate && (
+      {rowProperties.expectedLaunch && (
         <span className="flex shrink-0 items-center gap-1 text-caption tabular-nums text-muted-foreground">
           <CalendarDays className="size-3" />
-          {requirement.dueDate.slice(5)}
+          {expectedLaunchedAt
+            ? expectedLaunchedAt.slice(5)
+            : t(($) => $.detail.no_expected_launch_time)}
         </span>
       )}
       {rowProperties.assignee && (

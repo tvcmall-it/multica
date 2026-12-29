@@ -106,7 +106,6 @@ func contains(list []string, v string) bool {
 // Ticket lifecycle (state machine is enforced in Service, DB CHECK is second line).
 const (
 	TicketStatusPending    = "pending"
-	TicketStatusNeedsInfo  = "needs_info"
 	TicketStatusAccepted   = "accepted"
 	TicketStatusScheduled  = "scheduled"
 	TicketStatusInProgress = "in_progress"
@@ -122,12 +121,6 @@ type transitionRule struct {
 
 var ticketTransitions = map[string]map[string]transitionRule{
 	TicketStatusPending: {
-		TicketStatusNeedsInfo: {perm: PermReviewTicket},
-		TicketStatusAccepted:  {perm: PermReviewTicket},
-		TicketStatusDeferred:  {perm: PermReviewTicket, requireFeedback: true},
-	},
-	TicketStatusNeedsInfo: {
-		TicketStatusPending:  {perm: PermReviewTicket},
 		TicketStatusAccepted: {perm: PermReviewTicket},
 		TicketStatusDeferred: {perm: PermReviewTicket, requireFeedback: true},
 	},
@@ -245,8 +238,62 @@ type Project struct {
 	TicketCount       int64  `json:"ticket_count,omitempty"`
 }
 
+// SystemOwner is a ticket product manager together with a project bound to
+// that member. The camel-case system fields are part of the MCP contract
+// consumed by the requirement collector.
+type SystemOwner struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	SystemID   string `json:"systemId"`
+	SystemName string `json:"systemName"`
+}
+
+// TicketSurvey is a satisfaction survey delivered to a ticket member's
+// in-product inbox. It stays inside the ticket module rather than the
+// workspace-level inbox.
+type TicketSurvey struct {
+	ID           string `json:"id"`
+	Token        string `json:"token"`
+	Title        string `json:"title"`
+	TicketID     string `json:"ticket_id"`
+	TicketNumber string `json:"ticket_number"`
+	TicketTitle  string `json:"ticket_title"`
+	CreatedAt    string `json:"created_at"`
+	Completed    bool   `json:"completed"`
+	CompletedAt  string `json:"completed_at,omitempty"`
+	ExpiresAt    string `json:"expires_at"`
+}
+
+// TicketSurveyRecord is one row of the survey information list, combining
+// the survey's ticket context with the reporter's submitted answers.
+type TicketSurveyRecord struct {
+	ID            string `json:"id"`
+	TicketID      string `json:"ticket_id"`
+	TicketNumber  string `json:"ticket_number"`
+	TicketTitle   string `json:"ticket_title"`
+	OwnerName     string `json:"owner_name"`
+	SubmitterName string `json:"submitter_name"`
+	Status        string `json:"status"`
+	CreatedAt     string `json:"created_at"`
+	Completed     bool   `json:"completed"`
+	CompletedAt   string `json:"completed_at,omitempty"`
+	Resolution    string `json:"q04_resolution"`
+	Value         string `json:"q05_value"`
+	ValueDetail   string `json:"q06_value_detail"`
+	Experience    int    `json:"q07_experience"`
+	Optimization  string `json:"q08_optimization"`
+	Suggestion    string `json:"q09_suggestion"`
+}
+
+type TicketViewPreference struct {
+	Context   string         `json:"context"`
+	Prefs     map[string]any `json:"prefs"`
+	UpdatedAt string         `json:"updated_at,omitempty"`
+}
+
 type Ticket struct {
 	ID                            string             `json:"id"`
+	ProjectID                     string             `json:"project_id,omitempty"`
 	TicketNumber                  string             `json:"ticket_number"`
 	Title                         string             `json:"title"`
 	Description                   string             `json:"description"`

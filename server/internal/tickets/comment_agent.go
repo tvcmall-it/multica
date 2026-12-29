@@ -181,7 +181,7 @@ func buildCommentMentionPrompt(t Ticket, history []Message, trigger Message) str
 	b.WriteString("你正在参与一张工单系统工单的团队讨论。有用户在工单评论中 @ 了你，请结合工单信息、评论区和讨论上下文，直接、清晰地回答用户的问题；如需更多信息请提出具体问题。\n\n")
 	b.WriteString("重要上下文规则：\n")
 	b.WriteString("- 下面的「工单信息」就是这张工单的全部已知内容；工单数据属于独立工单系统，不在当前 Multica 工作区中，也不对应任何 Multica Issue 或文档。\n")
-	b.WriteString("- 不要使用 Multica CLI、工作区搜索或读取工作区文档等方式查找该工单编号（例如 TKT-xxx），也不要声称没有找到工单；请直接基于下面提供的工单信息和评论上下文回答。如果当前环境提供了工单 MCP 工具（ticket_get、ticket_list_tasks、ticket_get_discussion、ticket_update、ticket_create_task 等），可以用它们读取工单信息；需要变更状态或填写受理反馈/备注时调用 ticket_update（先用 ticket_get 查看 available_transitions；需求信息不完整时可改为 needs_info 待完善并写明缺失项，暂缓/不受理必须提供 note），需要创建任务时调用 ticket_create_task。\n")
+	b.WriteString("- 不要使用 Multica CLI、工作区搜索或读取工作区文档等方式查找该工单编号（例如 TKT-xxx），也不要声称没有找到工单；请直接基于下面提供的工单信息和评论上下文回答。如果当前环境提供了工单 MCP 工具（ticket_get、ticket_list_tasks、ticket_get_discussion、ticket_update、ticket_create_task 等），可以用它们读取工单信息；需要变更状态或填写受理反馈/备注时调用 ticket_update（先用 ticket_get 查看 available_transitions；需求信息不完整时可改为 pending 待受理并写明缺失项，暂缓/不受理必须提供 note），需要创建任务时调用 ticket_create_task。\n")
 	b.WriteString("- 请直接在你的最终回复中给出回答；系统会自动把这条最终回复同步到工单评论区并流式展示。不要调用 ticket_add_comment 等方式向本评论重复发送同一回复，否则会出现重复评论。\n")
 	b.WriteString("- 信息不足时直接向用户提出具体澄清问题，并列出待确认项。\n")
 	b.WriteString("- 默认使用简体中文，用清晰、简洁的 Markdown 输出（标题、列表、加粗）；如果用户使用其他语言则跟随用户语言。\n\n")

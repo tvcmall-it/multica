@@ -11,10 +11,11 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { useReducedMotion } from "@multica/core/appearance";
-import { Button } from "@multica/ui/components/ui/button";
-import { Send } from "@multica/ui/icons";
+import { SubmitButton } from "@multica/ui/components/common/submit-button";
+import { Paperclip, X } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { ContentEditor, ReadonlyContent, type ContentEditorRef } from "../../editor";
+import { ChatAddMenu } from "../../chat/components/chat-add-menu";
 import { useT, useTimeAgo } from "../../i18n";
 import { LINE_SCROLL_PX } from "../../common/task-transcript/transcript-follow";
 import {
@@ -42,6 +43,14 @@ const EMPTY_STATE: TicketDiscussionState = {
   configured: false,
 };
 
+interface DiscussionAttachment {
+  id: string;
+  filename: string;
+  link: string;
+  contentType: string;
+  previewUrl?: string;
+}
+
 /**
  * Ticket-scoped shared discussion thread. Human messages live in tk and every
  * viewer of the ticket can read them; inviting an agent starts a ticket-scoped
@@ -65,10 +74,15 @@ export function TicketDiscussionThread({
   onStreamingMessageId?: (messageId: string) => void;
 }) {
   const { t } = useT("tickets");
+  const { t: tEditor } = useT("editor");
   const [state, setState] = useState<TicketDiscussionState>(EMPTY_STATE);
   const [body, setBody] = useState("");
   const [agentId, setAgentId] = useState("");
   const [sending, setSending] = useState(false);
+  const [attachments, setAttachments] = useState<DiscussionAttachment[]>([]);
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const agentTouchedRef = useRef(false);
@@ -107,6 +121,11 @@ export function TicketDiscussionThread({
       const preferred = preferredAgentRef.current;
       if (preferred && mapped.agents.some((agent) => agent.id === preferred)) {
         setAgentId(preferred);
+      } else if (
+        mapped.defaultAgentId &&
+        mapped.agents.some((agent) => agent.id === mapped.defaultAgentId)
+      ) {
+        setAgentId(mapped.defaultAgentId);
       }
     }
   }, []);
@@ -136,6 +155,13 @@ export function TicketDiscussionThread({
     }
   }, [applyLoadedState, ticketRef]);
 
+  const clearAttachments = useCallback(() => {
+    for (const attachment of attachmentsRef.current) {
+      if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
+    }
+    setAttachments([]);
+  }, []);
+
   useEffect(() => {
     agentTouchedRef.current = false;
     follow.reset();
@@ -146,9 +172,62 @@ export function TicketDiscussionThread({
     setLoadFailed(false);
     setAgentId("");
     setBody("");
+    setUploadingCount(0);
+    clearAttachments();
     editorRef.current?.clearContent();
     void load();
-  }, [follow, load]);
+  }, [clearAttachments, follow, load]);
+
+  useEffect(
+    () => () => {
+      for (const attachment of attachmentsRef.current) {
+        if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
+      }
+    },
+    [],
+  );
+
+  const handleUploadFile = useCallback(
+    async (file: File, uploadId: string) => {
+      setUploadingCount((count) => count + 1);
+      try {
+        const result = await uploadTicketEditorFile(file, uploadId);
+        if (result) {
+          const previewUrl = file.type.startsWith("image/")
+            ? URL.createObjectURL(file)
+            : undefined;
+          setAttachments((current) => [
+            ...current,
+            {
+              id: result.id || uploadId,
+              filename: result.filename || file.name,
+              link: result.markdownLink || result.link || result.url || "",
+              contentType: result.content_type || file.type,
+              previewUrl,
+            },
+          ]);
+        }
+      } catch {
+        toast.error(
+          tEditor(($) => $.upload.failed_label, { filename: file.name }),
+        );
+      } finally {
+        setUploadingCount((count) => Math.max(0, count - 1));
+      }
+      // The composer shows staged attachments as preview cards instead of
+      // inline editor nodes, so drop the placeholder node ContentEditor added.
+      return null;
+    },
+    [tEditor],
+  );
+
+  const removeAttachment = (id: string) => {
+    setAttachments((current) => {
+      const target = current.find((attachment) => attachment.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return current.filter((attachment) => attachment.id !== id);
+    });
+  };
 
   // Pin to the latest message when the thread first loads (or while the user
   // is already reading the live end), matching the main Chat list. Layout
@@ -410,17 +489,28 @@ export function TicketDiscussionThread({
       editorRef.current?.getMarkdown() ??
       body
     ).trim();
-    if (!markdown || sending) return;
+    const attachmentMarkdown = attachments
+      .map((attachment) =>
+        attachment.contentType.startsWith("image/")
+          ? `![${attachment.filename}](${attachment.link})`
+          : `!file[${attachment.filename}](${attachment.link})`,
+      )
+      .join("\n");
+    const content = [markdown, attachmentMarkdown]
+      .filter(Boolean)
+      .join("\n\n");
+    if (!content || sending || uploadingCount > 0) return;
     setSending(true);
     try {
       const dto = await ticketApi.postDiscussionMessage(ticketRef, {
-        body: markdown,
+        body: content,
         ...(agentId ? { agent_id: agentId } : {}),
       });
       follow.reset();
       setState(mapDiscussionState(dto));
       editorRef.current?.clearContent();
       setBody("");
+      clearAttachments();
     } catch {
       toast.error(t(($) => $.discussion.send_failed));
       void load();
@@ -482,11 +572,43 @@ export function TicketDiscussionThread({
       <div className="shrink-0 border-t border-border/60 bg-surface-raised p-3">
         <div
           data-mc="ticket-discussion-composer"
-          className="mx-auto w-full max-w-3xl rounded-xl border border-border/70 bg-background/70 px-3 pt-2.5 pb-2 transition-colors focus-within:border-foreground/20"
+          className="mx-auto flex max-h-96 w-full max-w-3xl flex-col rounded-2xl border border-surface-border bg-surface shadow-surface transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus-within:border-foreground/25"
         >
+          {attachments.length > 0 && (
+            <div
+              data-mc="ticket-discussion-attachments"
+              className="flex flex-wrap items-center gap-2 px-3 pt-2.5"
+            >
+              {attachments.map((attachment) => (
+                <div key={attachment.id} className="relative">
+                  {attachment.previewUrl ? (
+                    <img
+                      src={attachment.previewUrl}
+                      alt={attachment.filename}
+                      title={attachment.filename}
+                      className="size-14 rounded-lg border border-border object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-14 max-w-44 items-center gap-2 rounded-lg border border-border bg-surface-raised px-2.5 text-caption text-foreground">
+                      <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{attachment.filename}</span>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`${tEditor(($) => $.attachment.remove)} ${attachment.filename}`}
+                    onClick={() => removeAttachment(attachment.id)}
+                    className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-md bg-background text-foreground shadow-surface ring-1 ring-border transition-colors hover:bg-surface-hover"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <div
             className={cn(
-              "max-h-[32vh] overflow-y-auto",
+              "min-h-0 flex-1 overflow-y-auto px-3 py-1.5",
               sending && "pointer-events-none opacity-60",
             )}
           >
@@ -498,49 +620,47 @@ export function TicketDiscussionThread({
               onUpdate={setBody}
               onSubmit={() => void submit()}
               onEnter={() => void submit()}
-              onUploadFile={uploadTicketEditorFile}
+              onUploadFile={handleUploadFile}
               disableMentions
               debounceMs={100}
-              className="min-h-14 text-body leading-relaxed text-foreground"
+              className="min-h-9 text-body leading-relaxed text-foreground"
             />
           </div>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <select
-                value={agentId}
-                onChange={(event) => {
-                  agentTouchedRef.current = true;
-                  setAgentId(event.target.value);
-                }}
-                aria-label={t(($) => $.discussion.agent_label)}
-                disabled={sending || state.agents.length === 0}
-                className="h-8 max-w-56 rounded-md border border-border bg-surface px-2 text-caption text-foreground outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
-              >
-                <option value="">{t(($) => $.discussion.agent_none)}</option>
-                {state.agents.map((agent) => (
-                  <option key={agent.id} value={agent.id}>
-                    {agent.name}
-                  </option>
-                ))}
-              </select>
-              <span className="hidden truncate text-caption text-muted-foreground sm:inline">
-                {state.configured && state.agents.length > 0
-                  ? t(($) => $.discussion.agent_hint)
-                  : t(($) => $.discussion.agent_not_configured)}
-              </span>
+          <div className="relative flex items-center justify-between gap-1 px-2 pb-1.5 pt-0">
+            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+              <div className="shrink-0">
+                <ChatAddMenu
+                  onSelectFile={(file) => editorRef.current?.uploadFile(file)}
+                  disabled={sending || uploadingCount > 0}
+                />
+              </div>
+              {(!state.configured || state.agents.length === 0) && (
+                <span className="min-w-0 truncate text-caption text-muted-foreground">
+                  {t(($) => $.discussion.agent_not_configured)}
+                </span>
+              )}
             </div>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => void submit()}
-              disabled={!body.trim() || sending}
-              className="shrink-0"
-            >
-              <Send className="size-3.5" />
-              {sending
-                ? t(($) => $.discussion.sending)
-                : t(($) => $.discussion.send)}
-            </Button>
+            <div className="flex shrink-0 items-center gap-1">
+              {(sending || uploadingCount > 0) && (
+                <span className="text-caption text-muted-foreground">
+                  {uploadingCount > 0
+                    ? tEditor(($) => $.upload.in_progress)
+                    : t(($) => $.discussion.sending)}
+                </span>
+              )}
+              <SubmitButton
+                onClick={() => void submit()}
+                disabled={
+                  (!body.trim() && attachments.length === 0) ||
+                  sending ||
+                  uploadingCount > 0
+                }
+                loading={sending}
+                busy={uploadingCount > 0}
+                ariaLabel={t(($) => $.discussion.send)}
+                tooltip={t(($) => $.discussion.send)}
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -575,6 +695,7 @@ const DiscussionMessageRow = memo(function DiscussionMessageRow({
     >
       <InitialAvatar
         name={item.authorName}
+        avatarUrl={item.authorAvatarUrl}
         size="md"
         kind={isAgent ? "agent" : "member"}
         className="mt-0.5 shrink-0"

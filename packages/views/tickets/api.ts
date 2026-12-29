@@ -4,8 +4,8 @@ import { api } from "@multica/core/api";
 // All DTO field names stay snake_case at the network boundary; React pages map
 // them into the camelCase view models in ./types.ts.
 
-function request<T>(path: string, init?: RequestInit): Promise<T> {
-  return api.request(`/api/tickets/v1${path}`, init) as Promise<T>;
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await api.request(`/api/tickets/v1${path}`, init)) as T;
 }
 
 function jsonRequest<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
@@ -23,6 +23,31 @@ function withQuery(path: string, query: Record<string, string | number | undefin
   }
   const qs = params.toString();
   return qs ? `${path}?${qs}` : path;
+}
+
+export interface TicketViewPreferenceDTO {
+  context: string;
+  prefs: Record<string, unknown>;
+  updated_at?: string;
+}
+
+export async function getTicketViewPreference(context: string): Promise<TicketViewPreferenceDTO> {
+  try {
+    return await request<TicketViewPreferenceDTO>(withQuery("/view-preferences", { context }));
+  } catch {
+    return { context, prefs: {} };
+  }
+}
+
+export async function putTicketViewPreference(
+  context: string,
+  prefs: Record<string, unknown>,
+): Promise<TicketViewPreferenceDTO> {
+  try {
+    return await jsonRequest<TicketViewPreferenceDTO>("PUT", "/view-preferences", { context, prefs });
+  } catch {
+    return { context, prefs };
+  }
 }
 
 export interface TicketMemberDTO {
@@ -105,6 +130,7 @@ export interface DiscussionMessageDTO {
   author_type: string;
   author_member_id?: string;
   author_agent_id?: string;
+  author_avatar_url?: string;
   author_name: string;
   body: string;
   status: string;
@@ -122,6 +148,7 @@ export interface DiscussionAgentDTO {
 export interface DiscussionStateDTO {
   items: DiscussionMessageDTO[];
   agents: DiscussionAgentDTO[];
+  default_agent_id?: string;
   configured: boolean;
 }
 
@@ -217,6 +244,7 @@ export interface TicketSubscriberDTO {
 
 export interface TicketDTO {
   id: string;
+  project_id?: string;
   ticket_number: string;
   title: string;
   description: string;
@@ -358,6 +386,7 @@ export interface TicketMeDTO {
 }
 
 export interface CreateTicketPayload {
+  project_id?: string;
   title: string;
   description?: string;
   type?: string;
@@ -396,6 +425,40 @@ export interface TicketSummaryDTO {
   projects?: Record<string, number>;
 }
 
+export interface TicketSurveyDTO {
+  id: string;
+  token: string;
+  title: string;
+  ticket_id: string;
+  ticket_number: string;
+  ticket_title: string;
+  created_at: string;
+  completed: boolean;
+  completed_at?: string;
+  expires_at?: string;
+}
+
+export type TicketSurveyStatus = "collecting" | "collected" | "archived";
+
+export interface TicketSurveyRecordDTO {
+  id: string;
+  ticket_id: string;
+  ticket_number: string;
+  ticket_title: string;
+  owner_name: string;
+  submitter_name?: string;
+  status?: TicketSurveyStatus;
+  created_at: string;
+  completed: boolean;
+  completed_at?: string;
+  q04_resolution: string;
+  q05_value: string;
+  q06_value_detail: string;
+  q07_experience: number;
+  q08_optimization: string;
+  q09_suggestion: string;
+}
+
 export interface TicketAttachmentUploadDTO {
   id: string;
   filename: string;
@@ -411,6 +474,15 @@ export const ticketApi = {
   me: () => request<TicketMeDTO>("/me"),
 
   getTicketSummary: () => request<TicketSummaryDTO>("/tickets/summary"),
+
+  listSurveys: () => listItems<TicketSurveyDTO>("/surveys"),
+  listSurveyRecords: () => listItems<TicketSurveyRecordDTO>("/survey-records"),
+  archiveSurveyRecord: (id: string) =>
+    jsonRequest<{ status: string }>(
+      "POST",
+      `/survey-records/${encodeURIComponent(id)}/archive`,
+      {},
+    ),
 
   uploadAttachment: (file: File) => {
     const formData = new FormData();
@@ -450,10 +522,18 @@ export const ticketApi = {
     jsonRequest<TicketDTO>("PATCH", `/tickets/${encodeURIComponent(ref)}`, body),
   transitionTicket: (ref: string, body: { to: string; acceptance_feedback?: string; actual_launched_at?: string; reason?: string }) =>
     jsonRequest<TicketDTO>("POST", `/tickets/${encodeURIComponent(ref)}/transitions`, body),
+  getTicketSurveyRecord: (ref: string) =>
+    request<{ item: TicketSurveyRecordDTO | null }>(
+      `/tickets/${encodeURIComponent(ref)}/survey-record`,
+    ),
   getTimeline: (ref: string, kind?: "all" | "comments" | "activity") =>
     request<{ messages: TicketMessageDTO[]; activities: TicketActivityDTO[] }>(withQuery(`/tickets/${encodeURIComponent(ref)}/timeline`, { kind })),
   getDiscussion: (ref: string) =>
     request<DiscussionStateDTO>(`/tickets/${encodeURIComponent(ref)}/discussion`),
+  getTicketCollectionSession: (ref: string) =>
+    request<CollectionStateDTO>(
+      `/tickets/${encodeURIComponent(ref)}/collection-session`,
+    ),
   postDiscussionMessage: (ref: string, body: { body: string; agent_id?: string }) =>
     jsonRequest<DiscussionStateDTO>(
       "POST",
@@ -544,6 +624,7 @@ export const ticketApi = {
 };
 
 export type TicketStreamEvent =
+  | { event: "ticket:updated"; data: { ticket_id: string; changed: string[]; emitted_at?: string } }
   | { event: "ticket_task:updated"; data: { ticket_id: string; task_id: string; issue_id: string; changed: string[]; activity_created: boolean; task: TicketTaskDTO } }
   | { event: "ticket_task:issue_deleted"; data: { ticket_id: string; task_id: string; issue_id: string; workspace_id: string } }
   | { event: "ticket_discussion:updated"; data: { ticket_id: string; message_id?: string; emitted_at?: string } }
@@ -567,6 +648,13 @@ export function subscribeTicketEvents(
   // proxy buffers events and leaves viewers stuck until a manual refresh.
   const baseUrl = api.getBaseUrl().replace(/\/+$/, "");
   const source = new EventSource(`${baseUrl}/api/tickets/v1/events`, { withCredentials: true });
+  const onTicketUpdated = (e: MessageEvent) => {
+    try {
+      handlers.onEvent?.({ event: "ticket:updated", data: JSON.parse(e.data) });
+    } catch {
+      // Ignore malformed frames; the next refresh will catch up.
+    }
+  };
   const onUpdated = (e: MessageEvent) => {
     try {
       handlers.onEvent?.({ event: "ticket_task:updated", data: JSON.parse(e.data) });
@@ -624,6 +712,7 @@ export function subscribeTicketEvents(
     }
   };
   source.addEventListener("connected", () => handlers.onConnected?.());
+  source.addEventListener("ticket:updated", onTicketUpdated as EventListener);
   source.addEventListener("ticket_task:updated", onUpdated as EventListener);
   source.addEventListener("ticket_task:issue_deleted", onDeleted as EventListener);
   source.addEventListener("ticket_discussion:updated", onDiscussionUpdated as EventListener);

@@ -224,6 +224,24 @@ func (s *Service) sweepStaleTasks(ctx context.Context) {
 	}
 }
 
+// publishTicketUpdated broadcasts ticket-level changes (status transitions,
+// field updates) so open detail and list views can refresh without a reload.
+func (s *Service) publishTicketUpdated(ticketID string, changed []string) {
+	if s.hub == nil || ticketID == "" {
+		return
+	}
+	payload := map[string]any{
+		"ticket_id":  ticketID,
+		"changed":    changed,
+		"emitted_at": s.now().UTC().Format(time.RFC3339),
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	s.hub.publish(sseMessage{Event: "ticket:updated", TicketID: ticketID, Data: raw})
+}
+
 // publishTaskCreated broadcasts a newly linked/created ticket task so viewers
 // refresh the ticket timeline without waiting for a manual reload.
 func (s *Service) publishTaskCreated(task Task) {

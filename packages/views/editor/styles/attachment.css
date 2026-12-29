@@ -508,3 +508,26 @@
   max-width: 100%;
   max-height: 7.5rem;
 }
+
+/* Ticket discussion messages keep image attachments as compact, clickable
+   thumbnails so screenshots do not dominate the conversation thread. */
+[data-mc="ticket-discussion"] .image-figure {
+  max-width: min(100%, 16rem);
+}
+
+[data-mc="ticket-discussion"] .image-figure[data-sized] {
+  width: min(var(--image-width), 16rem);
+  max-width: min(100%, 16rem);
+}
+
+[data-mc="ticket-discussion"] .image-figure .image-content {
+  width: auto;
+  max-width: 100%;
+  max-height: 10rem;
+}
+
+[data-mc="ticket-discussion"] .image-figure[data-boxed],
+[data-mc="ticket-discussion"] .image-figure[data-pending] {
+  width: 16rem;
+  max-width: 100%;
+}

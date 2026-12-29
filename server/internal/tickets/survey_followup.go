@@ -19,11 +19,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/dingtalklogin"
-	"github.com/multica-ai/multica/server/internal/inbox"
 	dingtalk "github.com/multica-ai/multica/server/internal/integrations/dingtalk"
 	"github.com/multica-ai/multica/server/internal/util"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 const (
@@ -281,13 +278,10 @@ func (s *surveyFollowupService) deliver(ctx context.Context) {
 	if !ok {
 		return
 	}
-	err = s.sendInbox(ctx, f, "/api/tickets/v1/surveys/"+token)
-	if err != nil {
-		_, _ = s.pool.Exec(ctx, `INSERT INTO tk.survey_send_audit(followup_id,channel,attempt,status,error_message) VALUES($1,'inbox',$2,'failed',$3)`, f.ID, f.Attempts, err.Error())
-		_, _ = s.pool.Exec(ctx, `UPDATE tk.survey_followups SET status='failed',error_message=$2,next_attempt_at=$3,updated_at=now() WHERE id=$1 AND status='sending'`, f.ID, err.Error(), s.now().UTC().Add(surveyRetryDelay(f.Attempts)))
-		return
-	}
-	_, _ = s.pool.Exec(ctx, `INSERT INTO tk.survey_send_audit(followup_id,channel,attempt,status,error_message) VALUES($1,'inbox',$2,'sent','')`, f.ID, f.Attempts)
+	// Delivery is stored in the ticket module itself (tk.survey_followups),
+	// so the ticket sidebar can list it without writing to the workspace
+	// issues inbox.
+	_, _ = s.pool.Exec(ctx, `INSERT INTO tk.survey_send_audit(followup_id,channel,attempt,status,error_message) VALUES($1,'ticket',$2,'sent','')`, f.ID, f.Attempts)
 	dingTalkContent := "工单已上线（" + util.UUIDToString(f.TicketID) + "）\n填写问卷：/api/tickets/v1/surveys/" + token
 	dingTalkUserID, resolveErr := s.resolveDingTalkRecipient(ctx, f)
 	var dingTalkErr error
@@ -375,7 +369,7 @@ func (s *surveyFollowupService) claimDue(ctx context.Context) (surveyFollowup, s
 	}
 	f.Attempts++
 	hash := surveyTokenHash(token)
-	if _, err := tx.Exec(ctx, `UPDATE tk.survey_followups SET status='sending',attempts=$2,token_hash=$3,updated_at=now() WHERE id=$1`, f.ID, f.Attempts, hash); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE tk.survey_followups SET status='sending',attempts=$2,token_hash=$3,token=$4,updated_at=now() WHERE id=$1`, f.ID, f.Attempts, hash, token); err != nil {
 		return surveyFollowup{}, "", false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -397,32 +391,6 @@ func surveyTokenHash(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *surveyFollowupService) sendInbox(ctx context.Context, f surveyFollowup, surveyURL string) error {
-	var userID, workspaceID string
-	err := s.pool.QueryRow(ctx, `SELECT tm.user_id::text,COALESCE((SELECT tt.workspace_id::text FROM tk.ticket_task tt WHERE tt.ticket_id=$1 ORDER BY tt.created_at ASC LIMIT 1),'') FROM tk.ticket_member tm WHERE tm.id=$2`, f.TicketID, f.ReporterMemberID).Scan(&userID, &workspaceID)
-	if err != nil {
-		return fmt.Errorf("resolve reporter inbox recipient: %w", err)
-	}
-	if workspaceID == "" {
-		return errors.New("ticket has no linked workspace for inbox delivery")
-	}
-	recipient, err := util.ParseUUID(userID)
-	if err != nil {
-		return fmt.Errorf("invalid reporter user id: %w", err)
-	}
-	workspace, err := util.ParseUUID(workspaceID)
-	if err != nil {
-		return fmt.Errorf("invalid ticket workspace id: %w", err)
-	}
-	details, _ := json.Marshal(map[string]any{"followup_id": util.UUIDToString(f.ID), "ticket_id": util.UUIDToString(f.TicketID), "survey_url": surveyURL})
-	_, _, err = inbox.Deliver(ctx, db.New(s.pool), nil, inbox.Notification{Params: db.CreateInboxItemParams{
-		ID: dbid.NewV7(), WorkspaceID: workspace, RecipientType: "member", RecipientID: recipient,
-		Type: "issue_subscribed", Severity: "info", Title: "上线回访问卷",
-		Body: pgtype.Text{String: "工单已上线，填写 14 天回访问卷：" + surveyURL, Valid: true}, Details: details,
-	}})
-	return err
-}
-
 func (s *surveyFollowupService) findByToken(ctx context.Context, token string, out *surveyFollowup) error {
 	hash := surveyTokenHash(token)
 	return s.pool.QueryRow(ctx, `SELECT id,ticket_id,transition_id,reporter_member_id,reporter_email,due_at,status,attempts,token_expires_at FROM tk.survey_followups WHERE token_hash=$1 AND token_expires_at>now() AND status<>'cancelled'`, hash).Scan(
@@ -439,10 +407,36 @@ func (h *Handler) handleSurvey(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "survey unavailable", http.StatusInternalServerError)
 		return
 	}
-	var ticketNumber, ticketTitle, tbpName string
+	var ticketNumber, ticketTitle, tbpName, tbpAvatarURL, launchedAt string
 	if err := h.svc.pool.QueryRow(r.Context(), `
-		SELECT ticket_number, title, COALESCE(assignee_name, '')
-		FROM tk.ticket WHERE id = $1`, f.TicketID).Scan(&ticketNumber, &ticketTitle, &tbpName); err != nil {
+		SELECT t.ticket_number, t.title,
+		       COALESCE(
+		           NULLIF(t.assignee_name, ''),
+		           (
+		               SELECT COALESCE(NULLIF(u.name, ''), u.email, '')
+		               FROM tk.ticket_member m
+		               JOIN public."user" u ON u.id = m.user_id
+		               WHERE m.id = t.assignee_member_id
+		           ),
+		           ''
+		       ),
+		       COALESCE(
+		           (
+		               SELECT COALESCE(u.avatar_url, '')
+		               FROM tk.ticket_member m
+		               JOIN public."user" u ON u.id = m.user_id
+		               WHERE m.id = t.assignee_member_id
+		           ),
+		           (SELECT COALESCE(a.avatar_url, '') FROM agent a WHERE a.id = t.assignee_agent_id),
+		           ''
+		       ),
+		       COALESCE(to_char(t.actual_launched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), '')
+		FROM tk.ticket t WHERE t.id = $1`, f.TicketID).Scan(&ticketNumber, &ticketTitle, &tbpName, &tbpAvatarURL, &launchedAt); err != nil {
+		http.Error(w, "survey unavailable", http.StatusInternalServerError)
+		return
+	}
+	status, completedAt, err := h.svc.survey.responseStatus(r.Context(), f.ID)
+	if err != nil {
 		http.Error(w, "survey unavailable", http.StatusInternalServerError)
 		return
 	}
@@ -452,8 +446,12 @@ func (h *Handler) handleSurvey(w http.ResponseWriter, r *http.Request) {
 		"ticket_number":    ticketNumber,
 		"ticket_title":     ticketTitle,
 		"tbp_name":         tbpName,
+		"tbp_avatar_url":   tbpAvatarURL,
+		"launched_at":      launchedAt,
 		"template_version": surveyTemplateVersion,
 		"expires_at":       f.TokenExpiresAt,
+		"status":           status,
+		"completed_at":     completedAt,
 	})
 }
 
@@ -478,10 +476,250 @@ func (h *Handler) handleSurveyResponse(w http.ResponseWriter, r *http.Request) {
 		delete(answers, key)
 	}
 	raw, _ := json.Marshal(answers)
-	_, err := h.svc.pool.Exec(r.Context(), `INSERT INTO tk.survey_responses(followup_id,answers,respondent_ip) VALUES($1,$2::jsonb,$3)`, f.ID, raw, r.RemoteAddr)
+	tx, err := h.svc.pool.Begin(r.Context())
 	if err != nil {
 		http.Error(w, "save response failed", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]string{"status": "received"})
+	defer func() { _ = tx.Rollback(r.Context()) }()
+	var lockedID pgtype.UUID
+	if err := tx.QueryRow(r.Context(), `SELECT id FROM tk.survey_followups WHERE id=$1 FOR UPDATE`, f.ID).Scan(&lockedID); err != nil {
+		http.Error(w, "survey unavailable", http.StatusInternalServerError)
+		return
+	}
+	var completedAt time.Time
+	err = tx.QueryRow(r.Context(), `SELECT submitted_at FROM tk.survey_responses WHERE followup_id=$1 ORDER BY submitted_at ASC LIMIT 1`, f.ID).Scan(&completedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, err = tx.Exec(r.Context(), `INSERT INTO tk.survey_responses(followup_id,answers,respondent_ip) VALUES($1,$2::jsonb,$3)`, f.ID, raw, r.RemoteAddr); err != nil {
+			http.Error(w, "save response failed", http.StatusInternalServerError)
+			return
+		}
+		completedAt = h.svc.survey.now().UTC()
+	} else if err != nil {
+		http.Error(w, "save response failed", http.StatusInternalServerError)
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		http.Error(w, "save response failed", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"status": "completed", "completed_at": completedAt})
+}
+
+func (s *Service) ListSurveys(ctx context.Context, p Principal) ([]TicketSurvey, error) {
+	if err := s.require(ctx, p, PermViewAllTickets, ""); err != nil {
+		return nil, err
+	}
+	return s.store.ListMemberSurveys(ctx, p.Member.ID)
+}
+
+func (s *Store) ListMemberSurveys(ctx context.Context, memberID string) ([]TicketSurvey, error) {
+	var out []TicketSurvey
+	err := s.listJSON(ctx, &out, `SELECT row_to_json(t) FROM (
+		SELECT f.id::text AS id,
+		       f.token,
+		       COALESCE(NULLIF(t.ticket_number, ''), '需求') || ' 回访' AS title,
+		       f.ticket_id::text AS ticket_id,
+		       t.ticket_number,
+		       t.title AS ticket_title,
+		       COALESCE(to_char(COALESCE(f.sent_at, f.created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS created_at,
+		       (r.submitted_at IS NOT NULL) AS completed,
+		       COALESCE(to_char(r.submitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS completed_at,
+		       COALESCE(to_char(f.token_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS expires_at
+		FROM tk.survey_followups f
+		JOIN tk.ticket t ON t.id = f.ticket_id
+		LEFT JOIN LATERAL (
+			SELECT submitted_at FROM tk.survey_responses
+			WHERE followup_id = f.id
+			ORDER BY submitted_at ASC
+			LIMIT 1
+		) r ON true
+		WHERE f.reporter_member_id = $1::uuid
+		  AND f.status = 'sent'
+		  AND f.token <> ''
+		  AND f.token_expires_at > now()
+		  AND r.submitted_at IS NULL
+		ORDER BY COALESCE(f.sent_at, f.created_at) DESC, f.id DESC
+	) t`, memberID)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []TicketSurvey{}
+	}
+	return out, nil
+}
+
+// ListSurveyRecords returns all sent surveys with their ticket context and
+// submitted answers for the survey information page.
+func (s *Service) ListSurveyRecords(ctx context.Context, p Principal) ([]TicketSurveyRecord, error) {
+	if err := s.require(ctx, p, PermViewAllTickets, ""); err != nil {
+		return nil, err
+	}
+	return s.store.ListSurveyRecords(ctx)
+}
+
+const surveyRecordSelectSQL = `SELECT row_to_json(t) FROM (
+		SELECT f.id::text AS id,
+		       f.ticket_id::text AS ticket_id,
+		       t.ticket_number,
+		       t.title AS ticket_title,
+		       COALESCE(
+		           NULLIF(t.assignee_name, ''),
+		           (
+		               SELECT COALESCE(NULLIF(u.name, ''), u.email, '')
+		               FROM tk.ticket_member m
+		               JOIN public."user" u ON u.id = m.user_id
+		               WHERE m.id = t.assignee_member_id
+		           ),
+		           ''
+		       ) AS owner_name,
+		       COALESCE(
+		           NULLIF(t.reporter_name, ''),
+		           (
+		               SELECT COALESCE(NULLIF(u.name, ''), u.email, '')
+		               FROM tk.ticket_member m
+		               JOIN public."user" u ON u.id = m.user_id
+		               WHERE m.id = t.reporter_member_id
+		           ),
+		           ''
+		       ) AS submitter_name,
+		       CASE
+		           WHEN f.archived_at IS NOT NULL THEN 'archived'
+		           WHEN r.submitted_at IS NOT NULL THEN 'collected'
+		           WHEN f.token_expires_at <= now() THEN 'archived'
+		           ELSE 'collecting'
+		       END AS status,
+		       COALESCE(to_char(COALESCE(f.sent_at, f.created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS created_at,
+		       (r.submitted_at IS NOT NULL) AS completed,
+		       COALESCE(to_char(r.submitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS completed_at,
+		       COALESCE(r.answers->>'q04_resolution', '') AS q04_resolution,
+		       COALESCE(r.answers->>'q05_value', '') AS q05_value,
+		       COALESCE(r.answers->>'q06_value_detail', '') AS q06_value_detail,
+		       COALESCE(
+		           CASE
+		               WHEN (r.answers->>'q07_experience') ~ '^[0-9]{1,2}$'
+		               THEN (r.answers->>'q07_experience')::int
+		               ELSE 0
+		           END,
+		           0
+		       ) AS q07_experience,
+		       COALESCE(r.answers->>'q08_optimization', '') AS q08_optimization,
+		       COALESCE(r.answers->>'q09_suggestion', '') AS q09_suggestion
+		FROM tk.survey_followups f
+		JOIN tk.ticket t ON t.id = f.ticket_id
+		LEFT JOIN LATERAL (
+			SELECT submitted_at, answers FROM tk.survey_responses
+			WHERE followup_id = f.id
+			ORDER BY submitted_at ASC
+			LIMIT 1
+		) r ON true`
+
+func (s *Store) ListSurveyRecords(ctx context.Context) ([]TicketSurveyRecord, error) {
+	var out []TicketSurveyRecord
+	err := s.listJSON(ctx, &out, surveyRecordSelectSQL+`
+		WHERE f.status = 'sent'
+		ORDER BY COALESCE(f.sent_at, f.created_at) DESC, f.id DESC
+	) t`)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []TicketSurveyRecord{}
+	}
+	return out, nil
+}
+
+func (s *Store) GetSurveyRecordByTicket(ctx context.Context, ticketID string) (*TicketSurveyRecord, error) {
+	var out TicketSurveyRecord
+	err := s.rowJSON(ctx, &out, surveyRecordSelectSQL+`
+		WHERE f.ticket_id = $1::uuid AND f.status = 'sent'
+		ORDER BY COALESCE(f.sent_at, f.created_at) DESC, f.id DESC
+		LIMIT 1
+	) t`, ticketID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *Service) GetTicketSurveyRecord(ctx context.Context, p Principal, ref string) (*TicketSurveyRecord, error) {
+	t, err := s.GetTicket(ctx, p, ref)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.GetSurveyRecordByTicket(ctx, t.ID)
+}
+
+func (h *Handler) handleGetTicketSurveyRecord(w http.ResponseWriter, r *http.Request) {
+	item, err := h.svc.GetTicketSurveyRecord(r.Context(), principalFrom(r.Context()), chi.URLParam(r, "ref"))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"item": item})
+}
+
+func (h *Handler) handleListSurveys(w http.ResponseWriter, r *http.Request) {
+	items, err := h.svc.ListSurveys(r.Context(), principalFrom(r.Context()))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) handleListSurveyRecords(w http.ResponseWriter, r *http.Request) {
+	items, err := h.svc.ListSurveyRecords(r.Context(), principalFrom(r.Context()))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Service) ArchiveSurveyRecord(ctx context.Context, p Principal, id string) error {
+	if err := s.require(ctx, p, PermReviewTicket, ""); err != nil {
+		return err
+	}
+	if !looksLikeUUID(id) {
+		return badRequest("invalid_survey_id", "invalid survey id")
+	}
+	return s.store.ArchiveSurveyRecord(ctx, id)
+}
+
+func (s *Store) ArchiveSurveyRecord(ctx context.Context, id string) error {
+	tag, err := s.q.Exec(ctx, `UPDATE tk.survey_followups
+		SET archived_at = COALESCE(archived_at, now()), updated_at = now()
+		WHERE id = $1::uuid AND status = 'sent'`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return notFound("survey_not_found", "survey not found")
+	}
+	return nil
+}
+
+func (h *Handler) handleArchiveSurveyRecord(w http.ResponseWriter, r *http.Request) {
+	if err := h.svc.ArchiveSurveyRecord(r.Context(), principalFrom(r.Context()), chi.URLParam(r, "id")); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "archived"})
+}
+
+func (s *surveyFollowupService) responseStatus(ctx context.Context, followupID pgtype.UUID) (string, *time.Time, error) {
+	var completedAt time.Time
+	err := s.pool.QueryRow(ctx, `SELECT submitted_at FROM tk.survey_responses WHERE followup_id=$1 ORDER BY submitted_at ASC LIMIT 1`, followupID).Scan(&completedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "pending", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return "completed", &completedAt, nil
 }

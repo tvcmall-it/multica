@@ -32,7 +32,6 @@ import { useT } from "../../i18n";
 export type TicketSidebarSection =
   | "properties"
   | "workflow"
-  | "planning"
   | "execution"
   | "intake"
   | "reporter";
@@ -40,7 +39,6 @@ export type TicketSidebarSection =
 const TICKET_SIDEBAR_DEFAULT_ORDER: TicketSidebarSection[] = [
   "properties",
   "workflow",
-  "planning",
   "execution",
   "intake",
   "reporter",
@@ -150,10 +148,9 @@ function useTicketSidebarSectionLabels(): Record<TicketSidebarSection, string> {
   return {
     properties: t(($) => $.detail.properties),
     workflow: t(($) => $.detail.workflow_actions),
-    planning: t(($) => $.detail.planning),
     execution: t(($) => $.detail.execution),
     intake: t(($) => $.detail.intake_info),
-    reporter: t(($) => $.detail.reporter),
+    reporter: t(($) => $.detail.reporter_info),
   };
 }
 

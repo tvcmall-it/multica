@@ -33,7 +33,9 @@ import {
   type TicketViewMode,
 } from "./components/view-config";
 import { TicketWorkbenchShell } from "./workbench-shell";
-import { invalidateTicketScopeCache, loadTicketScope } from "./api-sync";
+import { invalidateTicketScopeCache, loadTicketScope, refreshTicketFromApi } from "./api-sync";
+import { subscribeTicketEvents } from "./api";
+import { getTicketViewPreference, putTicketViewPreference } from "./api";
 import {
   TicketFilterChipsBar,
   TicketFilterMenu,
@@ -61,6 +63,82 @@ import {
 
 type TicketScope = "all" | "mine" | "submitted";
 
+const TICKET_VIEW_MODES: TicketViewMode[] = ["board", "list", "table", "swimlane"];
+const TICKET_SORTS: TicketSortBy[] = ["updated", "created", "priority", "expected_launch", "title"];
+const TICKET_DIRECTIONS: TicketSortDirection[] = ["asc", "desc"];
+const TICKET_CARD_KEYS: (keyof TicketCardProperties)[] = [
+  "priority", "description", "assignee", "expectedLaunch", "project", "type", "source", "version", "linkedIssues", "core",
+];
+
+function preferenceString(value: unknown, allowed: readonly string[]): string | undefined {
+  return typeof value === "string" && allowed.includes(value) ? value : undefined;
+}
+
+function preferenceContext(scope: TicketScope, projectId: string): string {
+  return projectId ? `tickets:project:${projectId}` : `tickets:${scope}`;
+}
+
+function readTicketPreferenceCache(key: string): Record<string, unknown> | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    const value = JSON.parse(window.localStorage.getItem(key) ?? "null");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+interface TicketViewPreferences {
+  view: TicketViewMode;
+  sortBy: TicketSortBy;
+  sortDirection: TicketSortDirection;
+  showLinkedIssues: boolean;
+  swimlaneGrouping: TicketSwimlaneGrouping;
+  tableGrouping: TicketTableGrouping;
+  hiddenStatuses: TicketStatus[];
+  cardProperties: TicketCardProperties;
+}
+
+function parseTicketViewPreferences(
+  prefs: Record<string, unknown>,
+  viewOverride?: TicketViewMode,
+): TicketViewPreferences {
+  const remoteView = preferenceString(prefs.viewMode, TICKET_VIEW_MODES) as TicketViewMode | undefined;
+  const remoteSort = preferenceString(prefs.sortBy, TICKET_SORTS) as TicketSortBy | undefined;
+  const remoteDirection = preferenceString(prefs.sortDirection, TICKET_DIRECTIONS) as TicketSortDirection | undefined;
+  const swimlane = preferenceString(prefs.swimlaneGrouping, ["status", "source", "assignee"]) as TicketSwimlaneGrouping | undefined;
+  const table = preferenceString(prefs.tableGrouping, ["none", "status", "source"]) as TicketTableGrouping | undefined;
+  const visibleColumns = Array.isArray(prefs.visibleColumns)
+    ? new Set(prefs.visibleColumns.filter((value): value is string => typeof value === "string"))
+    : null;
+  // cardProperties carries defaults for columns added after the preference
+  // was saved (e.g. expectedLaunch), so prefer it over the legacy
+  // visibleColumns key list.
+  let cardProperties: TicketCardProperties;
+  if (prefs.cardProperties && typeof prefs.cardProperties === "object" && !Array.isArray(prefs.cardProperties)) {
+    cardProperties = { ...DEFAULT_CARD_PROPERTIES, ...(prefs.cardProperties as Partial<TicketCardProperties>) };
+  } else if (visibleColumns) {
+    cardProperties = Object.fromEntries(
+      TICKET_CARD_KEYS.map((key) => [key, visibleColumns.has(key)]),
+    ) as TicketCardProperties;
+  } else {
+    cardProperties = DEFAULT_CARD_PROPERTIES;
+  }
+  return {
+    view: viewOverride ?? remoteView ?? "table",
+    sortBy: remoteSort ?? "updated",
+    sortDirection: remoteDirection ?? "desc",
+    showLinkedIssues:
+      typeof prefs.showLinkedIssues === "boolean" ? prefs.showLinkedIssues : true,
+    swimlaneGrouping: swimlane ?? "status",
+    tableGrouping: table ?? "none",
+    hiddenStatuses: Array.isArray(prefs.hiddenStatuses)
+      ? prefs.hiddenStatuses.filter((value): value is TicketStatus => typeof value === "string")
+      : [],
+    cardProperties,
+  };
+}
+
 function initialTicketFilter(projectParam: string): TicketFilterState {
   const state = createEmptyTicketFilterState();
   if (projectParam === "__none__") return { ...state, includeNoProject: true };
@@ -87,24 +165,115 @@ export function TicketsWorkbenchPage() {
   const scope: TicketScope =
     scopeParam === "mine" ? "mine" : scopeParam === "submitted" ? "submitted" : "all";
   const projectParam = searchParams.get("project") ?? "";
+  const requestedView = preferenceString(searchParams.get("view"), TICKET_VIEW_MODES) as TicketViewMode | undefined;
+  const preferenceScope = preferenceContext(scope, projectParam);
+  const preferenceCacheKey = `tickets.view.${user?.id ?? "anonymous"}.${preferenceScope}`;
+  const cachedPreference = useMemo(
+    () => readTicketPreferenceCache(preferenceCacheKey) ?? {},
+    [preferenceCacheKey],
+  );
+  const initialPreferences = useMemo(
+    () => parseTicketViewPreferences(cachedPreference, requestedView),
+    [cachedPreference, requestedView],
+  );
 
   const [tickets, setTickets] = useState<Ticket[]>(() => listTickets());
   const loadedScopeRef = useRef<TicketScope>(scope);
-  const [view, setView] = useState<TicketViewMode>("table");
-  const [sortBy, setSortBy] = useState<TicketSortBy>("updated");
-  const [sortDirection, setSortDirection] = useState<TicketSortDirection>("desc");
-  const [showLinkedIssues, setShowLinkedIssues] = useState(true);
-  const [swimlaneGrouping, setSwimlaneGrouping] = useState<TicketSwimlaneGrouping>("status");
-  const [tableGrouping, setTableGrouping] = useState<TicketTableGrouping>("none");
-  const [hiddenStatuses, setHiddenStatuses] = useState<TicketStatus[]>([]);
-  const [cardProperties, setCardProperties] = useState<TicketCardProperties>(DEFAULT_CARD_PROPERTIES);
+  const [appliedPreferenceKey, setAppliedPreferenceKey] = useState(preferenceCacheKey);
+  const [preferenceReadyKey, setPreferenceReadyKey] = useState<string | null>(null);
+  const requestedViewRef = useRef(requestedView);
+  requestedViewRef.current = requestedView;
+  const [view, setView] = useState<TicketViewMode>(initialPreferences.view);
+  const [sortBy, setSortBy] = useState<TicketSortBy>(initialPreferences.sortBy);
+  const [sortDirection, setSortDirection] = useState<TicketSortDirection>(initialPreferences.sortDirection);
+  const [showLinkedIssues, setShowLinkedIssues] = useState(initialPreferences.showLinkedIssues);
+  const [swimlaneGrouping, setSwimlaneGrouping] = useState<TicketSwimlaneGrouping>(initialPreferences.swimlaneGrouping);
+  const [tableGrouping, setTableGrouping] = useState<TicketTableGrouping>(initialPreferences.tableGrouping);
+  const [hiddenStatuses, setHiddenStatuses] = useState<TicketStatus[]>(initialPreferences.hiddenStatuses);
+  const [cardProperties, setCardProperties] = useState<TicketCardProperties>(initialPreferences.cardProperties);
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<TicketFilterState>(() =>
     initialTicketFilter(projectParam),
   );
   const [createOpen, setCreateOpen] = useState(false);
   const [createDefaults, setCreateDefaults] = useState<CreateTicketDialogDefaults>({});
+  const preferenceGeneration = useRef(0);
   const filterContext = useTicketFilterContext();
+  const preferenceReady = preferenceReadyKey === preferenceCacheKey;
+
+  // Switching scope/view context must not paint the previous scope's view
+  // while the new scope's preference loads. Apply the local cache for the new
+  // context synchronously before the next commit.
+  if (appliedPreferenceKey !== preferenceCacheKey) {
+    setAppliedPreferenceKey(preferenceCacheKey);
+    setPreferenceReadyKey(null);
+    const next = parseTicketViewPreferences(cachedPreference, requestedView);
+    setView(next.view);
+    setSortBy(next.sortBy);
+    setSortDirection(next.sortDirection);
+    setShowLinkedIssues(next.showLinkedIssues);
+    setSwimlaneGrouping(next.swimlaneGrouping);
+    setTableGrouping(next.tableGrouping);
+    setHiddenStatuses(next.hiddenStatuses);
+    setCardProperties(next.cardProperties);
+  }
+
+  useEffect(() => {
+    const generation = ++preferenceGeneration.current;
+    setPreferenceReadyKey(null);
+    const apply = (prefs: Record<string, unknown>) => {
+      if (generation !== preferenceGeneration.current) return;
+      const next = parseTicketViewPreferences(prefs, requestedViewRef.current);
+      setView(next.view);
+      setSortBy(next.sortBy);
+      setSortDirection(next.sortDirection);
+      setShowLinkedIssues(next.showLinkedIssues);
+      setSwimlaneGrouping(next.swimlaneGrouping);
+      setTableGrouping(next.tableGrouping);
+      setHiddenStatuses(next.hiddenStatuses);
+      setCardProperties(next.cardProperties);
+      setPreferenceReadyKey(preferenceCacheKey);
+    };
+    const cached = readTicketPreferenceCache(preferenceCacheKey) ?? {};
+    void getTicketViewPreference(preferenceScope)
+      .then((response) => {
+        const remotePrefs = response.prefs ?? {};
+        apply(Object.keys(remotePrefs).length > 0 ? remotePrefs : cached);
+      })
+      .catch(() => apply(cached));
+  }, [preferenceCacheKey, preferenceScope]);
+
+  useEffect(() => {
+    if (requestedView) {
+      setView(requestedView);
+      return;
+    }
+    const cached = readTicketPreferenceCache(preferenceCacheKey);
+    if (cached) {
+      setView(parseTicketViewPreferences(cached).view);
+    }
+  }, [preferenceCacheKey, requestedView]);
+
+  useEffect(() => {
+    if (!preferenceReady || typeof window === "undefined") return;
+    const prefs: Record<string, unknown> = {
+      viewMode: view,
+      sortBy,
+      sortDirection,
+      groupBy: view === "swimlane" ? swimlaneGrouping : tableGrouping,
+      swimlaneGrouping,
+      tableGrouping,
+      showLinkedIssues,
+      hiddenStatuses,
+      cardProperties,
+      visibleColumns: TICKET_CARD_KEYS.filter((key) => cardProperties[key]),
+    };
+    window.localStorage.setItem(preferenceCacheKey, JSON.stringify(prefs));
+    const timer = window.setTimeout(() => {
+      void putTicketViewPreference(preferenceScope, prefs).catch(() => {});
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [cardProperties, hiddenStatuses, preferenceCacheKey, preferenceReady, preferenceScope, showLinkedIssues, sortBy, sortDirection, swimlaneGrouping, tableGrouping, view]);
 
   useEffect(() => {
     setFilters((current) => {
@@ -131,6 +300,33 @@ export function TicketsWorkbenchPage() {
     return () =>
       window.removeEventListener("multica:ticket-created", handleTicketCreated);
   }, [scope]);
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = subscribeTicketEvents({
+      onEvent: (event) => {
+        if (event.event !== "ticket:updated") return;
+        void refreshTicketFromApi(event.data.ticket_id).then((updated) => {
+          if (!active || !updated) return;
+          setTickets((current) => {
+            const index = current.findIndex(
+              (item) =>
+                item.id === updated.id ||
+                item.ticketNumber === updated.ticketNumber,
+            );
+            if (index === -1) return current;
+            const next = [...current];
+            next[index] = updated;
+            return next;
+          });
+        });
+      },
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     if (loadedScopeRef.current === scope) return;
@@ -285,7 +481,12 @@ export function TicketsWorkbenchPage() {
             <>
               <TicketDisplayControls
                 viewMode={view}
-                onViewModeChange={setView}
+                onViewModeChange={(mode) => {
+                  setView(mode);
+                  const params = new URLSearchParams(searchParams.toString());
+                  params.set("view", mode);
+                  push(`${paths.tickets()}?${params.toString()}`);
+                }}
                 sortBy={sortBy}
                 onSortByChange={setSortBy}
                 sortDirection={sortDirection}

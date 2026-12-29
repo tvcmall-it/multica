@@ -40,6 +40,15 @@ describe("locale routing", () => {
     ).toBe("zh-Hans");
   });
 
+  it("defaults English browsers to Chinese without an explicit choice", () => {
+    expect(
+      resolveLocaleFromSignals({
+        acceptLanguage: "en-US,en;q=0.9",
+      }),
+    ).toBe("zh-Hans");
+    expect(resolveLocaleFromSignals({})).toBe("zh-Hans");
+  });
+
   it("matches Korean browser language signals", () => {
     expect(
       resolveLocaleFromSignals({

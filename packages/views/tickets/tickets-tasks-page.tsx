@@ -156,9 +156,9 @@ function sortTaskRows(
           (a.issue.priority ? PRIORITY_RANK[a.issue.priority] : 4) -
           (b.issue.priority ? PRIORITY_RANK[b.issue.priority] : 4);
         break;
-      case "due_date":
-        diff = (a.ticket.dueDate || "9999-12-31").localeCompare(
-          b.ticket.dueDate || "9999-12-31",
+      case "expected_launch":
+        diff = (a.ticket.expectedLaunchedAt || "9999-12-31").localeCompare(
+          b.ticket.expectedLaunchedAt || "9999-12-31",
         );
         break;
       case "title":
@@ -418,6 +418,7 @@ export function TicketsTasksPage() {
             rows={visibleRows}
             hiddenStatuses={hiddenStatuses}
             showLinkedIssues={showLinkedIssues}
+            cardProperties={cardProperties}
           />
         ) : view === "table" ? (
           <TaskTableView
@@ -528,8 +529,12 @@ function TaskBoardCard({
   const timeAgo = useTimeAgo();
   const locale = useLocale();
   const openPreview = useContext(TaskPreviewContext);
-  const dueDateLabel = ticket.dueDate
-    ? formatDateOnly(ticket.dueDate, { month: "short", day: "numeric" }, locale)
+  const expectedLaunchLabel = ticket.expectedLaunchedAt
+    ? formatDateOnly(
+        ticket.expectedLaunchedAt,
+        { month: "short", day: "numeric" },
+        locale,
+      )
     : "";
 
   return (
@@ -589,10 +594,10 @@ function TaskBoardCard({
             <span className="truncate">{issue.versionName}</span>
           </CardChip>
         )}
-        {cardProperties.dueDate && dueDateLabel && (
+        {cardProperties.expectedLaunch && expectedLaunchLabel && (
           <CardChip>
             <CalendarDays className="size-3" />
-            <span className="truncate tabular-nums">{dueDateLabel}</span>
+            <span className="truncate tabular-nums">{expectedLaunchLabel}</span>
           </CardChip>
         )}
       </div>
@@ -620,10 +625,12 @@ function TaskListView({
   rows,
   hiddenStatuses = [],
   showLinkedIssues = true,
+  cardProperties = DEFAULT_TASK_CARD_PROPERTIES,
 }: {
   rows: TaskRow[];
   hiddenStatuses?: IssueStatus[];
   showLinkedIssues?: boolean;
+  cardProperties?: TaskCardProperties;
 }) {
   const labels = useTicketLabels();
   const [collapsed, setCollapsed] = useState<Set<IssueStatus>>(new Set());
@@ -679,6 +686,7 @@ function TaskListView({
                       row={row}
                       parity={index % 2 === 0 ? "even" : "odd"}
                       showLinkedIssues={showLinkedIssues}
+                      cardProperties={cardProperties}
                     />
                   ))}
                 </div>
@@ -695,11 +703,14 @@ function TaskListRow({
   row,
   parity,
   showLinkedIssues = true,
+  cardProperties = DEFAULT_TASK_CARD_PROPERTIES,
 }: {
   row: TaskRow;
   parity: "even" | "odd";
   showLinkedIssues?: boolean;
+  cardProperties?: TaskCardProperties;
 }) {
+  const { t } = useT("tickets");
   const { ticket, issue } = row;
   const timeAgo = useTimeAgo();
   const openPreview = useContext(TaskPreviewContext);
@@ -735,6 +746,13 @@ function TaskListRow({
         <FolderKanban className="size-3" />
         {issue.projectName}
       </span>
+      {cardProperties.expectedLaunch && (
+        <span className="hidden shrink-0 items-center gap-1 text-caption tabular-nums text-muted-foreground xl:inline-flex">
+          <CalendarDays className="size-3" />
+          {ticket.expectedLaunchedAt ||
+            t(($) => $.detail.no_expected_launch_time)}
+        </span>
+      )}
       <span className="inline-flex max-w-32 shrink-0 items-center gap-1.5 text-caption text-muted-foreground">
         <InitialAvatar name={issue.assignee} size="sm" />
         <span className="truncate">{issue.assignee}</span>
@@ -812,7 +830,7 @@ function TaskTableView({
     (cardProperties.project ? 1 : 0) +
     (cardProperties.planning ? 1 : 0) +
     (cardProperties.version ? 1 : 0) +
-    (cardProperties.dueDate ? 1 : 0);
+    (cardProperties.expectedLaunch ? 1 : 0);
 
   return (
     <div className="min-h-0 flex-1 overflow-auto px-2 pb-6">
@@ -837,8 +855,10 @@ function TaskTableView({
               {cardProperties.version && (
                 <th className="w-28 px-3 font-medium">{t(($) => $.common.version)}</th>
               )}
-              {cardProperties.dueDate && (
-                <th className="w-28 px-3 font-medium">{t(($) => $.detail.due_date)}</th>
+              {cardProperties.expectedLaunch && (
+                <th className="w-32 px-3 font-medium">
+                  {t(($) => $.table.expected_launch)}
+                </th>
               )}
             </tr>
           </thead>
@@ -953,11 +973,14 @@ function TaskTableView({
                           </span>
                         </td>
                       )}
-                      {cardProperties.dueDate && (
+                      {cardProperties.expectedLaunch && (
                         <td className="px-3">
                           <span className="inline-flex min-w-0 items-center gap-1.5 tabular-nums text-muted-foreground">
                             <CalendarDays className="size-3.5 shrink-0" />
-                            <span className="truncate">{ticket.dueDate || "—"}</span>
+                            <span className="truncate">
+                              {ticket.expectedLaunchedAt ||
+                                t(($) => $.detail.no_expected_launch_time)}
+                            </span>
                           </span>
                         </td>
                       )}

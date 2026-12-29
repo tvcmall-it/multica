@@ -360,6 +360,8 @@ const seedTickets: Ticket[] = [
     reporterName: "王敏",
     reporterEmail: "wangmin@example.com",
     dueDate: "2026-12-24",
+
+    expectedLaunchedAt: "2026-12-24",
     estimatedPoints: 5,
     createdAt: "12/08 10:30",
     updatedAt: "12/22 10:20",
@@ -410,6 +412,8 @@ const seedTickets: Ticket[] = [
     reporterName: "刘洋",
     reporterEmail: "liuyang@customer.example.com",
     dueDate: "2026-12-19",
+
+    expectedLaunchedAt: "2026-12-19",
     estimatedPoints: 3,
     createdAt: "12/16 09:10",
     updatedAt: "12/21 15:10",
@@ -446,6 +450,8 @@ const seedTickets: Ticket[] = [
     assignee: "周远",
     reporterName: "监控系统",
     dueDate: "2026-12-05",
+
+    expectedLaunchedAt: "2026-12-05",
     estimatedPoints: 3,
     createdAt: "12/02 08:40",
     updatedAt: "12/05 18:20",
@@ -484,6 +490,8 @@ const seedTickets: Ticket[] = [
     reporterName: "孙悦",
     reporterEmail: "sunyue@example.com",
     dueDate: "2026-12-28",
+
+    expectedLaunchedAt: "2026-12-28",
     estimatedPoints: 2,
     createdAt: "12/16 11:00",
     updatedAt: "12/22 11:10",
@@ -521,6 +529,8 @@ const seedTickets: Ticket[] = [
     reporterName: "周远",
     reporterEmail: "zhouyuan@example.com",
     dueDate: "2026-12-29",
+
+    expectedLaunchedAt: "2026-12-29",
     estimatedPoints: 5,
     createdAt: "12/12 14:00",
     updatedAt: "12/21 15:25",
@@ -557,6 +567,8 @@ const seedTickets: Ticket[] = [
     reporterName: "孙悦",
     reporterEmail: "sunyue@example.com",
     dueDate: "2026-12-30",
+
+    expectedLaunchedAt: "2026-12-30",
     estimatedPoints: 5,
     createdAt: "12/18 09:30",
     updatedAt: "12/18 09:30",
@@ -588,6 +600,8 @@ const seedTickets: Ticket[] = [
     reporterName: "周远",
     reporterEmail: "zhouyuan@example.com",
     dueDate: "2027-01-15",
+
+    expectedLaunchedAt: "2027-01-15",
     estimatedPoints: 3,
     createdAt: "12/14 10:00",
     updatedAt: "12/17 16:20",
@@ -621,6 +635,8 @@ const seedTickets: Ticket[] = [
     reporterName: "周远",
     reporterEmail: "zhouyuan@example.com",
     dueDate: "2027-01-10",
+
+    expectedLaunchedAt: "2027-01-10",
     estimatedPoints: 3,
     createdAt: "12/17 11:20",
     updatedAt: "12/18 10:10",
@@ -655,6 +671,8 @@ const seedTickets: Ticket[] = [
     reporterName: "林可",
     reporterEmail: "linke@example.com",
     dueDate: "2026-12-28",
+
+    expectedLaunchedAt: "2026-12-28",
     estimatedPoints: 5,
     createdAt: "12/11 10:00",
     updatedAt: "12/18 09:50",
@@ -691,6 +709,8 @@ const seedTickets: Ticket[] = [
     reporterName: "陈安",
     reporterEmail: "chenan@example.com",
     dueDate: "2026-12-29",
+
+    expectedLaunchedAt: "2026-12-29",
     estimatedPoints: 5,
     createdAt: "12/12 16:00",
     updatedAt: "12/18 09:45",
@@ -726,6 +746,8 @@ const seedTickets: Ticket[] = [
     reporterName: "赵磊",
     reporterEmail: "zhaolei@example.com",
     dueDate: "2026-12-23",
+
+    expectedLaunchedAt: "2026-12-23",
     estimatedPoints: 2,
     createdAt: "12/19 09:40",
     updatedAt: "12/19 09:40",
@@ -756,6 +778,8 @@ const seedTickets: Ticket[] = [
     reporterName: "周远",
     reporterEmail: "zhouyuan@example.com",
     dueDate: "2026-12-26",
+
+    expectedLaunchedAt: "2026-12-26",
     estimatedPoints: 3,
     createdAt: "12/20 14:10",
     updatedAt: "12/21 10:20",
@@ -791,6 +815,8 @@ const seedTickets: Ticket[] = [
     reporterName: "孙悦",
     reporterEmail: "sunyue@example.com",
     dueDate: "2027-01-08",
+
+    expectedLaunchedAt: "2027-01-08",
     estimatedPoints: 5,
     createdAt: "12/21 10:05",
     updatedAt: "12/22 09:30",
@@ -826,6 +852,8 @@ const seedTickets: Ticket[] = [
     reporterName: "刘洋",
     reporterEmail: "liuyang@customer.example.com",
     dueDate: "2026-12-22",
+
+    expectedLaunchedAt: "2026-12-22",
     estimatedPoints: 3,
     createdAt: "12/22 09:15",
     updatedAt: "12/22 11:05",
@@ -862,6 +890,8 @@ const seedTickets: Ticket[] = [
     reporterName: "林可",
     reporterEmail: "linke@example.com",
     dueDate: "2026-12-29",
+
+    expectedLaunchedAt: "2026-12-29",
     estimatedPoints: 2,
     createdAt: "12/21 15:30",
     updatedAt: "12/22 10:40",
@@ -1387,7 +1417,7 @@ function extraSeedTicket(input: {
     isCore: input.isCore ?? false,
     acceptanceFeedback: input.acceptanceFeedback ?? "",
     actualLaunchedAt: input.actualLaunchedAt,
-    expectedLaunchedAt: input.expectedLaunchedAt,
+    expectedLaunchedAt: input.expectedLaunchedAt ?? input.dueDate,
     source: input.source,
     businessImpact: input.businessImpact,
     expectedOutcome: input.expectedOutcome,
@@ -1424,6 +1454,8 @@ seedTickets.push(
     reporterName: "孙悦",
     reporterEmail: "sunyue@example.com",
     dueDate: "2027-01-22",
+
+    expectedLaunchedAt: "2027-01-22",
     estimatedPoints: 5,
     createdAt: "12/19 10:00",
     updatedAt: "12/20 09:30",
@@ -1447,6 +1479,8 @@ seedTickets.push(
     reporterName: "林可",
     reporterEmail: "linke@example.com",
     dueDate: "2027-01-18",
+
+    expectedLaunchedAt: "2027-01-18",
     estimatedPoints: 2,
     createdAt: "12/20 11:30",
     updatedAt: "12/21 14:00",
@@ -1469,6 +1503,8 @@ seedTickets.push(
     reporterName: "陈安",
     reporterEmail: "chenan@example.com",
     dueDate: "2026-12-29",
+
+    expectedLaunchedAt: "2026-12-29",
     estimatedPoints: 5,
     createdAt: "12/09 10:00",
     updatedAt: "12/18 14:00",
@@ -1492,6 +1528,8 @@ seedTickets.push(
     reporterName: "孙悦",
     reporterEmail: "sunyue@example.com",
     dueDate: "2026-12-12",
+
+    expectedLaunchedAt: "2026-12-12",
     estimatedPoints: 3,
     createdAt: "11/28 09:30",
     updatedAt: "12/10 17:20",
@@ -1516,6 +1554,8 @@ seedTickets.push(
     reporterName: "王敏",
     reporterEmail: "wangmin@example.com",
     dueDate: "2026-12-28",
+
+    expectedLaunchedAt: "2026-12-28",
     estimatedPoints: 5,
     createdAt: "12/05 10:00",
     updatedAt: "12/18 09:30",
@@ -1539,6 +1579,8 @@ seedTickets.push(
     reporterName: "孙悦",
     reporterEmail: "sunyue@example.com",
     dueDate: "2027-01-05",
+
+    expectedLaunchedAt: "2027-01-05",
     estimatedPoints: 5,
     createdAt: "12/12 14:30",
     updatedAt: "12/16 10:20",
@@ -1562,6 +1604,8 @@ seedTickets.push(
     reporterName: "刘洋",
     reporterEmail: "liuyang@customer.example.com",
     dueDate: "2026-12-30",
+
+    expectedLaunchedAt: "2026-12-30",
     estimatedPoints: 2,
     createdAt: "12/20 09:40",
     updatedAt: "12/20 09:40",
@@ -1583,6 +1627,8 @@ seedTickets.push(
     reporterName: "王敏",
     reporterEmail: "wangmin@example.com",
     dueDate: "2026-12-27",
+
+    expectedLaunchedAt: "2026-12-27",
     estimatedPoints: 8,
     createdAt: "12/04 10:15",
     updatedAt: "12/17 16:00",
@@ -1606,6 +1652,8 @@ seedTickets.push(
     reporterName: "周远",
     reporterEmail: "zhouyuan@example.com",
     dueDate: "2027-01-12",
+
+    expectedLaunchedAt: "2027-01-12",
     estimatedPoints: 5,
     createdAt: "12/15 11:00",
     updatedAt: "12/18 15:30",
@@ -1629,6 +1677,8 @@ seedTickets.push(
     reporterName: "王敏",
     reporterEmail: "wangmin@example.com",
     dueDate: "2026-11-20",
+
+    expectedLaunchedAt: "2026-11-20",
     estimatedPoints: 3,
     createdAt: "11/05 09:20",
     updatedAt: "11/20 17:30",
@@ -1653,6 +1703,8 @@ seedTickets.push(
     reporterName: "孙悦",
     reporterEmail: "sunyue@example.com",
     dueDate: "2026-11-28",
+
+    expectedLaunchedAt: "2026-11-28",
     estimatedPoints: 8,
     createdAt: "11/10 10:00",
     updatedAt: "11/28 15:20",
@@ -1677,6 +1729,8 @@ seedTickets.push(
     reporterName: "林可",
     reporterEmail: "linke@example.com",
     dueDate: "2026-12-29",
+
+    expectedLaunchedAt: "2026-12-29",
     estimatedPoints: 5,
     createdAt: "12/08 10:30",
     updatedAt: "12/18 16:00",
@@ -1700,6 +1754,8 @@ seedTickets.push(
     reporterName: "周远",
     reporterEmail: "zhouyuan@example.com",
     dueDate: "2026-12-30",
+
+    expectedLaunchedAt: "2026-12-30",
     estimatedPoints: 5,
     createdAt: "12/06 09:20",
     updatedAt: "12/18 11:00",
@@ -1723,6 +1779,8 @@ seedTickets.push(
     reporterName: "陈安",
     reporterEmail: "chenan@example.com",
     dueDate: "2026-11-15",
+
+    expectedLaunchedAt: "2026-11-15",
     estimatedPoints: 3,
     createdAt: "10/28 10:00",
     updatedAt: "11/15 16:10",
@@ -1747,6 +1805,8 @@ seedTickets.push(
     reporterName: "陈安",
     reporterEmail: "chenan@example.com",
     dueDate: "2026-12-29",
+
+    expectedLaunchedAt: "2026-12-29",
     estimatedPoints: 5,
     createdAt: "12/03 09:40",
     updatedAt: "12/18 10:00",
@@ -1770,6 +1830,8 @@ seedTickets.push(
     reporterName: "孙悦",
     reporterEmail: "sunyue@example.com",
     dueDate: "2027-01-08",
+
+    expectedLaunchedAt: "2027-01-08",
     estimatedPoints: 3,
     createdAt: "12/19 14:00",
     updatedAt: "12/19 14:00",
@@ -1791,6 +1853,8 @@ seedTickets.push(
     reporterName: "王敏",
     reporterEmail: "wangmin@example.com",
     dueDate: "2026-11-25",
+
+    expectedLaunchedAt: "2026-11-25",
     estimatedPoints: 3,
     createdAt: "11/02 11:00",
     updatedAt: "11/25 17:45",
@@ -2923,13 +2987,12 @@ export function applyTicketMessageDelta(
 ): Ticket | undefined {
   const existing = findMockTicket(ticketId);
   if (!existing) return undefined;
-  let changed = false;
-  const messages = existing.messages.map((message) => {
-    if (message.id !== messageId || message.body === body) return message;
-    changed = true;
-    return { ...message, body };
-  });
-  if (!changed) return existing;
+  const target = existing.messages.find((message) => message.id === messageId);
+  if (!target) return undefined;
+  if (target.body === body) return existing;
+  const messages = existing.messages.map((message) =>
+    message.id === messageId ? { ...message, body } : message,
+  );
   const next: Ticket = { ...existing, messages };
   ticketStore.set(existing.ticketNumber.toUpperCase(), next);
   return next;

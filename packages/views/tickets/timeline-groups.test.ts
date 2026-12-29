@@ -163,10 +163,10 @@ describe("resolveTicketActivityGroupDisplay", () => {
       hiddenOlderCount: 2,
     });
     expect(windowed.visibleActivities.map((entry) => entry.id)).toEqual([
+      "a1",
+      "a2",
       "a3",
       "a4",
-      "a5",
-      "a6",
     ]);
 
     const revealed = resolveTicketActivityGroupDisplay({
@@ -248,7 +248,7 @@ describe("summarizeTicketActivityGroup", () => {
 
 
 describe("buildTicketActivityStream", () => {
-  it("merges activities and comments in chronological order", () => {
+  it("merges activities and comments in reverse chronological order", () => {
     const rows = buildTicketActivityStream(
       [
         activity("a2", { at: "2026-12-01T12:00:00Z" }),
@@ -262,12 +262,12 @@ describe("buildTicketActivityStream", () => {
         }),
       ],
     );
-    expect(rows.map((row) => row.id)).toEqual(["a1", "m1", "a2", "m2"]);
+    expect(rows.map((row) => row.id)).toEqual(["m2", "a2", "m1", "a1"]);
     expect(rows.map((row) => row.kind)).toEqual([
-      "activity",
       "comment",
       "activity",
       "comment",
+      "activity",
     ]);
   });
 
@@ -282,7 +282,7 @@ describe("buildTicketActivityStream", () => {
         message("m2", { deletedAt: "2026-12-01T12:00:00Z" }),
       ],
     );
-    expect(rows.map((row) => row.id)).toEqual(["a1", "m1"]);
+    expect(rows.map((row) => row.id)).toEqual(["m1", "a1"]);
   });
 
   it("sorts legacy MM/DD HH:MM timestamps alongside ISO timestamps", () => {
@@ -301,6 +301,6 @@ describe("buildTicketActivityStream", () => {
         activity: activity("legacy", { at: "12/08 10:00" }),
       },
     ]);
-    expect(rows.map((row) => row.id)).toEqual(["legacy", "iso"]);
+    expect(rows.map((row) => row.id)).toEqual(["iso", "legacy"]);
   });
 });

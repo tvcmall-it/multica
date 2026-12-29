@@ -22,10 +22,9 @@ import (
 
 const agentRunTargetCollection = "collection"
 
-// collectionConfirmMarker is emitted by the requirement collector only after the
-// reporter explicitly confirms ticket creation. The backend strips it from the
-// transcript and uses it to auto-create the ticket, so the dialog needs no
-// "confirm create" button.
+// collectionConfirmMarker is emitted by the requirement collector when it has
+// enough information to create the ticket. The backend strips it from the
+// transcript and uses it to auto-create the ticket.
 const collectionConfirmMarker = "[[TICKET_CONFIRMED]]"
 
 func stripCollectionConfirmMarker(body string) string {
@@ -182,13 +181,13 @@ func collectionSetupErrorState(err error) (CollectionState, bool) {
 }
 
 func (s *Service) collectionStateForSession(ctx context.Context, session CollectionSession, agent *db.Agent, configured bool) (CollectionState, error) {
-	if session.Status == "active" {
+	if session.Status == "active" || session.Status == "committed" {
 		if _, err := s.reconcileCollectionRuns(ctx, session.ID); err != nil {
 			slog.Warn("ticket collection reconcile failed", "session_id", session.ID, "error", err)
 		}
 		if updated, err := s.store.GetCollectionSessionByID(ctx, session.ID); err == nil {
 			session = updated
-			configured = session.Status == "active"
+			configured = session.Status == "active" || session.Status == "committed"
 		}
 	}
 	items, err := s.store.ListCollectionMessages(ctx, session.ID, 200)
@@ -305,6 +304,33 @@ func (s *Service) loadOwnedCollectionSession(ctx context.Context, p Principal, s
 	return session, nil
 }
 
+func (s *Service) GetTicketCollectionSession(ctx context.Context, p Principal, ref string) (CollectionState, error) {
+	t, err := s.resolveTicket(ctx, ref)
+	if err != nil {
+		return CollectionState{}, err
+	}
+	if err := s.mustViewTicket(ctx, p, t); err != nil {
+		return CollectionState{}, err
+	}
+	session, err := s.store.GetCommittedCollectionSessionByTicket(ctx, t.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CollectionState{Items: []CollectionMessage{}, Configured: true}, nil
+	}
+	if err != nil {
+		return CollectionState{}, err
+	}
+	return s.collectionStateForSession(ctx, session, nil, true)
+}
+
+func (h *Handler) handleGetTicketCollectionSession(w http.ResponseWriter, r *http.Request) {
+	state, err := h.svc.GetTicketCollectionSession(r.Context(), principalFrom(r.Context()), chiURLParam(r, "ref"))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
 func (s *Service) GetCollectionSession(ctx context.Context, p Principal, sessionID string) (CollectionState, error) {
 	if err := s.require(ctx, p, PermSubmitTicket, ""); err != nil {
 		return CollectionState{}, err
@@ -313,7 +339,7 @@ func (s *Service) GetCollectionSession(ctx context.Context, p Principal, session
 	if err != nil {
 		return CollectionState{}, err
 	}
-	configured := session.Status == "active"
+	configured := session.Status == "active" || session.Status == "committed"
 	return s.collectionStateForSession(ctx, session, nil, configured)
 }
 
@@ -354,6 +380,39 @@ func buildCollectionPrompt(memberName string, history []CollectionMessage, lates
 	return b.String()
 }
 
+// buildAutomaticCollectionPrompt lets the collector decide when the request is
+// complete. The marker is emitted immediately once the required fields are
+// available, so the reporter does not need to send a separate confirmation.
+func buildAutomaticCollectionPrompt(memberName string, history []CollectionMessage, latest, existingTicketNumber string) string {
+	var b strings.Builder
+	if existingTicketNumber != "" {
+		fmt.Fprintf(&b, "You are the ticket requirement collection agent. Ticket %s has already been created from this conversation; keep helping the reporter refine it. Respond in Simplified Chinese unless the reporter uses another language.\n\n", existingTicketNumber)
+		b.WriteString("If the reporter asks to change the ticket, confirm the details and output the complete updated ticket summary covering these fields: 标题, 所属系统, 核心诉求, 期望达成效果, 影响范围, 优先级, 期望上线时间, 补充备注. Follow the ticket collection agent's required template: plain 标题/所属系统/优先级/期望上线时间 lines followed by Markdown sections, with no Markdown tables. Then output [[TICKET_CONFIRMED]] on its own final line. The system will update the existing ticket instead of creating a new one.\n")
+		b.WriteString("If the reporter is only asking a question or adding context without changing the ticket, answer normally and do not output the summary or [[TICKET_CONFIRMED]].\n")
+		b.WriteString("Never mention the marker, a confirmation button, or a required confirmation reply. Do not call ticket tools.\n\n")
+	} else {
+		b.WriteString("You are the ticket requirement collection agent. Help the reporter turn the request into a complete ticket. Respond in Simplified Chinese unless the reporter uses another language.\n\n")
+		b.WriteString("Do not ask the reporter to confirm ticket creation. Ask focused follow-up questions only when information is missing. The minimum complete request has a clear title or core request, expected outcome or acceptance criteria, impact scope, and priority. The expected launch date may be inferred or defaulted by the system.\n")
+		b.WriteString("When the minimum information is complete, output the final summary following the ticket collection agent's required template (plain 标题/所属系统/优先级/期望上线时间 lines followed by Markdown sections, with no Markdown tables) covering these fields: 标题, 所属系统, 核心诉求, 期望达成效果, 影响范围, 优先级, 期望上线时间, 补充备注. Then output [[TICKET_CONFIRMED]] on its own final line. The system will create the ticket immediately.\n")
+		b.WriteString("Never mention the marker, a confirmation button, or a required confirmation reply. Do not call ticket tools.\n\n")
+	}
+	b.WriteString("Recent conversation:\n")
+	count := 0
+	for _, message := range history {
+		body := strings.TrimSpace(message.Body)
+		if message.Status != "complete" || body == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "- %s: %s\n", message.AuthorName, truncateText(body, 1200))
+		count++
+	}
+	if count == 0 {
+		b.WriteString("(no previous messages)\n")
+	}
+	fmt.Fprintf(&b, "\nReporter %s says:\n%s", memberName, truncateText(strings.TrimSpace(latest), 6000))
+	return b.String()
+}
+
 func (s *Service) PostCollectionMessage(ctx context.Context, p Principal, sessionID string, in CollectionMessageInput) (CollectionState, error) {
 	if err := s.require(ctx, p, PermSubmitTicket, ""); err != nil {
 		return CollectionState{}, err
@@ -362,7 +421,7 @@ func (s *Service) PostCollectionMessage(ctx context.Context, p Principal, sessio
 	if err != nil {
 		return CollectionState{}, err
 	}
-	if session.Status != "active" {
+	if session.Status != "active" && session.Status != "committed" {
 		return CollectionState{}, conflict("collection_session_closed", "collection session is no longer active")
 	}
 	body := strings.TrimSpace(in.Body)
@@ -403,7 +462,13 @@ func (s *Service) PostCollectionMessage(ctx context.Context, p Principal, sessio
 	if err != nil {
 		return CollectionState{}, err
 	}
-	prompt := buildCollectionPrompt(p.Member.Name, history, body)
+	existingTicketNumber := ""
+	if session.Status == "committed" && session.TicketID != "" {
+		if ticket, ticketErr := s.store.GetTicketByID(ctx, session.TicketID); ticketErr == nil {
+			existingTicketNumber = ticket.TicketNumber
+		}
+	}
+	prompt := buildAutomaticCollectionPrompt(p.Member.Name, history, body, existingTicketNumber)
 	triggerID, err := s.store.CreateCollectionMessage(ctx, session.ID, "member", p.Member.ID, "", p.Member.Name, p.Member.AvatarURL, body, "complete", "")
 	if err != nil {
 		return CollectionState{}, err
@@ -533,6 +598,13 @@ func collectionContainsAny(value string, terms ...string) bool {
 }
 
 func collectionPriorityFromSummary(summary string) string {
+	if priority := collectionPriorityValueFromSummary(summary); priority != "" {
+		return priority
+	}
+	return "p2"
+}
+
+func collectionPriorityValueFromSummary(summary string) string {
 	for _, raw := range strings.Split(summary, "\n") {
 		line := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(raw), "#>-*• \t`"))
 		for _, prefix := range []string{"优先级：", "优先级:", "priority:", "priority："} {
@@ -551,7 +623,7 @@ func collectionPriorityFromSummary(summary string) string {
 			}
 		}
 	}
-	return "p2"
+	return ""
 }
 
 // autoCommitCollectionSession creates the ticket from the collector's confirmed
@@ -560,6 +632,9 @@ func (s *Service) autoCommitCollectionSession(ctx context.Context, sessionID, su
 	session, err := s.store.GetCollectionSessionByID(ctx, sessionID)
 	if err != nil {
 		return err
+	}
+	if session.Status == "committed" && session.TicketID != "" {
+		return s.autoUpdateCollectionTicket(ctx, session, summary)
 	}
 	if session.Status != "active" {
 		return nil
@@ -584,14 +659,71 @@ func (s *Service) autoCommitCollectionSession(ctx context.Context, sessionID, su
 	if expectedLaunch == "" {
 		expectedLaunch = s.now().AddDate(0, 0, 14).Format("2006-01-02")
 	}
-	_, err = s.CommitCollectionSession(ctx, Principal{UserID: member.UserID, Member: member}, sessionID, CreateTicketInput{
+	createInput := CreateTicketInput{
 		Title:              title,
 		Description:        collectionDescriptionFromSummary(summary),
 		Type:               ticketType,
 		Priority:           collectionPriorityFromSummary(summary),
 		Source:             collectionSourceForType(ticketType),
 		ExpectedLaunchedAt: expectedLaunch,
-	})
+	}
+	// Confirmed summaries identify the target system so the ticket never lands
+	// unassigned. Legacy summaries without a system label keep their existing
+	// behavior; when a label is present, a missing product owner blocks creation
+	// rather than producing an unowned ticket.
+	if systemName := collectionSystemFromSummary(summary); systemName != "" {
+		owners, ownerErr := s.store.ListSystemOwners(ctx, "", systemName)
+		if ownerErr != nil {
+			return ownerErr
+		}
+		if len(owners) == 0 {
+			return badRequest("system_owner_not_found", "no active product manager is assigned to the requested system")
+		}
+		createInput.ProjectID = owners[0].SystemID
+		createInput.AssigneeType = "member"
+		createInput.AssigneeMemberID = owners[0].ID
+	}
+	_, err = s.CommitCollectionSession(ctx, Principal{UserID: member.UserID, Member: member}, sessionID, createInput)
+	return err
+}
+
+// autoUpdateCollectionTicket applies a post-creation summary from the collector
+// agent to the ticket already linked to the session. Only fields present in the
+// summary are updated; the ticket stays pending and editable by its reporter.
+func (s *Service) autoUpdateCollectionTicket(ctx context.Context, session CollectionSession, summary string) error {
+	member, err := s.store.GetMemberByID(ctx, session.MemberID)
+	if err != nil {
+		return err
+	}
+	in := UpdateTicketInput{}
+	if title := collectionTitleFromAgentSummary(summary); title != "" {
+		in.Title = &title
+	}
+	if description := collectionDescriptionFromSummary(summary); description != "" {
+		in.Description = &description
+	}
+	if priority := collectionPriorityValueFromSummary(summary); priority != "" {
+		in.Priority = &priority
+	}
+	if expectedLaunch := collectionExpectedLaunchDate(summary, s.now()); expectedLaunch != "" {
+		in.ExpectedLaunchedAt = &expectedLaunch
+	}
+	if systemName := collectionSystemFromSummary(summary); systemName != "" {
+		owners, ownerErr := s.store.ListSystemOwners(ctx, "", systemName)
+		if ownerErr != nil {
+			return ownerErr
+		}
+		if len(owners) == 0 {
+			return badRequest("system_owner_not_found", "no active product manager is assigned to the requested system")
+		}
+		projectID := owners[0].SystemID
+		assigneeType := "member"
+		assigneeMemberID := owners[0].ID
+		in.ProjectID = &projectID
+		in.AssigneeType = &assigneeType
+		in.AssigneeMemberID = &assigneeMemberID
+	}
+	_, err = s.UpdateTicket(ctx, Principal{UserID: member.UserID, Member: member}, session.TicketID, in)
 	return err
 }
 

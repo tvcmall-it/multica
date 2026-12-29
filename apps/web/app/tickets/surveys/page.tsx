@@ -1,10 +1,10 @@
-import { TicketsInboxPage } from "@multica/views/tickets";
+import { TicketsSurveysPage } from "@multica/views/tickets";
 import { ErrorBoundary } from "@multica/ui/components/common/error-boundary";
 
 export default function Page() {
   return (
     <ErrorBoundary>
-      <TicketsInboxPage />
+      <TicketsSurveysPage />
     </ErrorBoundary>
   );
 }

@@ -1,4 +1,5 @@
 import {
+  DEFAULT_LOCALE,
   matchLocale,
   SUPPORTED_LOCALES,
   type SupportedLocale,
@@ -30,5 +31,8 @@ export function resolveLocaleFromSignals({
     if (tag) candidates.push(tag);
   }
 
-  return matchLocale(candidates);
+  const matched = matchLocale(candidates);
+  // English browsers should still get the Chinese product default on first
+  // launch; an explicit cookie or another supported browser locale wins.
+  return matched === "en" && !cookieLocale ? DEFAULT_LOCALE : matched;
 }
