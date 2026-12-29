@@ -43,6 +43,7 @@ import {
   CircleAlert,
   EyeOff,
   FileText,
+  FolderKanban,
   GitPullRequest,
   Link2,
   Plus,
@@ -161,6 +162,7 @@ import {
   removePlanItem,
   removeRequirement,
   replaceTicketTimeline,
+  setTicketArchived,
   setTicketSubscription,
   updateTicket,
 } from "./mock-data";
@@ -769,6 +771,36 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
     setLaunchDate("");
   };
 
+  const archiveCurrentTicket = () => {
+    if (!ticket || !canChangeStatus) return;
+    const updated = setTicketArchived(ticket.id, true, currentTicketMember?.id);
+    if (!updated) return;
+    appendTicketEvent(ticket.id, {
+      actor: actorName,
+      action: "field_changed",
+      meta: {
+        fields: ["archived_at"],
+        values: { archived_at: updated.archivedAt ?? "" },
+      },
+    });
+    syncTicket();
+    toast.success(t(($) => $.actions.archived_toast));
+    navigation.push(ticketPaths.tickets());
+  };
+
+  const unarchiveCurrentTicket = () => {
+    if (!ticket || !canChangeStatus) return;
+    const updated = setTicketArchived(ticket.id, false, currentTicketMember?.id);
+    if (!updated) return;
+    appendTicketEvent(ticket.id, {
+      actor: actorName,
+      action: "field_changed",
+      meta: { fields: ["archived_at"], values: { archived_at: "" } },
+    });
+    syncTicket();
+    toast.success(t(($) => $.actions.unarchived_toast));
+  };
+
   const togglePlan = (planId: string) => {
     const plan = findPlan(planId);
     const removing = ticket.planIds.includes(planId);
@@ -1201,6 +1233,16 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                       ? () => setFixDialogOpen(true)
                       : undefined
                   }
+                  onArchive={
+                    canChangeStatus && !ticket.archivedAt
+                      ? archiveCurrentTicket
+                      : undefined
+                  }
+                  onUnarchive={
+                    canChangeStatus && ticket.archivedAt
+                      ? unarchiveCurrentTicket
+                      : undefined
+                  }
                   canEditContent={canEditContent}
                   canChangeStatus={canChangeStatus}
                 />
@@ -1264,6 +1306,25 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                     )}
                   </div>
                 </div>
+
+                {ticket.archivedAt && (
+                  <div
+                    data-mc="ticket-archived-banner"
+                    className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-4 py-3 text-caption text-muted-foreground"
+                  >
+                    <span>{t(($) => $.detail.archived_banner)}</span>
+                    {canChangeStatus && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={unarchiveCurrentTicket}
+                      >
+                        {t(($) => $.detail.unarchive)}
+                      </Button>
+                    )}
+                  </div>
+                )}
 
                 {descriptionEditing && canEditContent ? (
                   <div className="relative mt-5 flex min-h-16 flex-col">
@@ -1769,6 +1830,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                   <TicketSidebarPropertyGrid
                     sizerLabels={[
                       t(($) => $.common.status),
+                      t(($) => $.detail.related_project),
                       t(($) => $.common.assignee),
                       t(($) => $.common.priority),
                       t(($) => $.common.type),
@@ -1809,6 +1871,17 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                           <span className="truncate">{labels.status[ticket.status]}</span>
                         </span>
                       )}
+                    </PropRow>
+                    <PropRow label={t(($) => $.detail.related_project)}>
+                      <span
+                        className="inline-flex min-w-0 max-w-full items-center gap-1.5"
+                        title={project?.name ?? t(($) => $.common.no_project)}
+                      >
+                        <FolderKanban className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate text-label text-foreground">
+                          {project?.name ?? t(($) => $.common.no_project)}
+                        </span>
+                      </span>
                     </PropRow>
                     <PropRow label={t(($) => $.common.assignee)}>
                       <TicketAssigneePicker

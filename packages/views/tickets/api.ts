@@ -275,6 +275,7 @@ export interface TicketDTO {
   revision: number;
   created_at: string;
   updated_at: string;
+  archived_at?: string;
   project_ids: string[];
   available_transitions: string[];
   tasks?: TicketTaskDTO[];
@@ -423,6 +424,9 @@ export interface TicketSummaryDTO {
   total: number;
   no_project: number;
   projects?: Record<string, number>;
+  survey_count?: number;
+  assigned_count?: number;
+  submitted_count?: number;
 }
 
 export interface TicketSurveyDTO {
@@ -445,6 +449,8 @@ export interface TicketSurveyRecordDTO {
   ticket_id: string;
   ticket_number: string;
   ticket_title: string;
+  project_id?: string;
+  project_name?: string;
   owner_name: string;
   submitter_name?: string;
   status?: TicketSurveyStatus;
@@ -513,7 +519,7 @@ export const ticketApi = {
 
   listProjects: () => listItems<ProjectDTO>("/projects"),
 
-  listTickets: (query: { status?: string; priority?: string; source?: string; project_id?: string; q?: string; scope?: string; sort?: string; dir?: string; limit?: number; offset?: number } = {}) =>
+  listTickets: (query: { status?: string; priority?: string; source?: string; project_id?: string; q?: string; scope?: string; archived?: "only" | "all"; sort?: string; dir?: string; limit?: number; offset?: number } = {}) =>
     request<{ items: TicketDTO[]; total: number; next_cursor: string }>(withQuery("/tickets", query)),
   createTicket: (body: CreateTicketPayload, idempotencyKey?: string) =>
     jsonRequest<TicketDTO>("POST", "/tickets", body, idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined),
@@ -522,6 +528,12 @@ export const ticketApi = {
     jsonRequest<TicketDTO>("PATCH", `/tickets/${encodeURIComponent(ref)}`, body),
   transitionTicket: (ref: string, body: { to: string; acceptance_feedback?: string; actual_launched_at?: string; reason?: string }) =>
     jsonRequest<TicketDTO>("POST", `/tickets/${encodeURIComponent(ref)}/transitions`, body),
+  setTicketArchived: (ref: string, archived: boolean) =>
+    jsonRequest<TicketDTO>(
+      "POST",
+      `/tickets/${encodeURIComponent(ref)}/${archived ? "archive" : "unarchive"}`,
+      {},
+    ),
   getTicketSurveyRecord: (ref: string) =>
     request<{ item: TicketSurveyRecordDTO | null }>(
       `/tickets/${encodeURIComponent(ref)}/survey-record`,

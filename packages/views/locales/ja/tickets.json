@@ -388,7 +388,11 @@
     "requirement_choose_existing_title": "Choose an existing task",
     "requirement_pick_existing": "Choose from existing tasks",
     "requirement_workspace": "Workspace",
-    "pinned_comments": "ピン留めされたコメント"
+    "pinned_comments": "ピン留めされたコメント",
+    "archived_banner": "この依頼はアーカイブされています。作業を続けるには復元してください。",
+    "unarchive": "復元",
+    "archived_label": "アーカイブ済み",
+    "related_project": "関連プロジェクト"
   },
   "convert": {
     "title": "Create Multica issue",
@@ -573,7 +577,11 @@
     "expected_launch_set": "Expected launch time set to {{date}}",
     "expected_launch_removed": "Expected launch time removed",
     "actual_launch_set": "実際のリリース日を {{date}} に設定",
-    "actual_launch_removed": "実際のリリース日を削除"
+    "actual_launch_removed": "実際のリリース日を削除",
+    "ticket_archived": "依頼をアーカイブしました",
+    "ticket_unarchived": "依頼をアーカイブから復元しました",
+    "survey_sent": "満足度アンケートを送信しました",
+    "survey_submitted": "満足度アンケートを提出しました"
   },
   "settings": {
     "search": "設定を検索",
@@ -683,7 +691,10 @@
     "value_expected": "期待どおり",
     "value_below": "期待未満",
     "optimization_yes": "あり",
-    "optimization_no": "なし"
+    "optimization_no": "なし",
+    "search_placeholder": "チケット番号、タイトル、システム、担当者を検索...",
+    "filter_project": "システム",
+    "filter_owner": "担当者"
   },
   "discussion": {
     "title": "Discussion",
@@ -1030,7 +1041,11 @@
     "title_link_copied": "タイトル付きリンクをコピーしました",
     "identifier_copied": "番号をコピーしました",
     "pinned": "サイドバーに固定しました",
-    "unpinned": "固定を解除しました"
+    "unpinned": "固定を解除しました",
+    "archive": "アーカイブ",
+    "unarchive": "アーカイブから復元",
+    "archived_toast": "依頼をアーカイブしました",
+    "unarchived_toast": "依頼を復元しました"
   },
   "filters": {
     "tooltip": "Filter",
@@ -1128,7 +1143,10 @@
     "advanced_group_match_trailing": "of these",
     "advanced_group_hint": "Conditions in this group are joined with “{{word}}”",
     "advanced_add_to_group": "Add to group",
-    "advanced_turn_into_group": "Turn into group"
+    "advanced_turn_into_group": "Turn into group",
+    "include_archived": "アーカイブを含む",
+    "archived_section": "アーカイブ",
+    "only_archived": "アーカイブ済みのみ"
   },
   "search": {
     "title": "Ticket search",

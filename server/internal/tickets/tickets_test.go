@@ -1807,6 +1807,66 @@ func TestPlanningVersionReleaseFlow(t *testing.T) {
 	}
 }
 
+func TestArchiveTicketFlow(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{Title: "Archive ticket", Type: "feature", Priority: "p2", Source: "product"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := env.svc.ArchiveTicket(ctx, env.owner, ticket.ID, true)
+	if err != nil {
+		t.Fatalf("archive ticket: %v", err)
+	}
+	if archived.ArchivedAt == "" {
+		t.Fatal("expected archived_at to be set")
+	}
+	active, _, err := env.svc.ListTickets(ctx, env.owner, TicketFilters{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range active {
+		if item.ID == ticket.ID {
+			t.Fatalf("archived ticket %s should not appear in default list", ticket.TicketNumber)
+		}
+	}
+	all, _, err := env.svc.ListTickets(ctx, env.owner, TicketFilters{Archived: "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range all {
+		if item.ID == ticket.ID && item.ArchivedAt != "" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("archived ticket %s should appear when archived=all", ticket.TicketNumber)
+	}
+	only, _, err := env.svc.ListTickets(ctx, env.owner, TicketFilters{Archived: "only"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundOnly := false
+	for _, item := range only {
+		if item.ID == ticket.ID {
+			foundOnly = true
+			break
+		}
+	}
+	if !foundOnly {
+		t.Fatalf("archived ticket %s should appear in archived-only list", ticket.TicketNumber)
+	}
+	restored, err := env.svc.ArchiveTicket(ctx, env.owner, ticket.ID, false)
+	if err != nil {
+		t.Fatalf("unarchive ticket: %v", err)
+	}
+	if restored.ArchivedAt != "" {
+		t.Fatalf("expected archived_at cleared, got %q", restored.ArchivedAt)
+	}
+}
+
 func TestViewerCannotSubmitTicket(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()

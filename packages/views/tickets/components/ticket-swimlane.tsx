@@ -28,12 +28,16 @@ interface Swimlane {
 export function TicketSwimlaneView({
   tickets,
   grouping = "status",
+  onArchive,
+  onUnarchive,
   hiddenStatuses = [],
   showLinkedIssues = true,
   cardProperties = DEFAULT_CARD_PROPERTIES,
 }: {
   tickets: Ticket[];
   grouping?: TicketSwimlaneGrouping;
+  onArchive?: (ticketId: string) => void;
+  onUnarchive?: (ticketId: string) => void;
   hiddenStatuses?: TicketStatus[];
   showLinkedIssues?: boolean;
   cardProperties?: TicketCardProperties;
@@ -111,6 +115,8 @@ export function TicketSwimlaneView({
                   >
                     <TicketBoardCard
                       ticket={ticket}
+                      onArchive={onArchive}
+                      onUnarchive={onUnarchive}
                       showLinkedIssues={showLinkedIssues}
                       cardProperties={cardProperties}
                     />

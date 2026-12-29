@@ -49,6 +49,7 @@ import {
 } from "@multica/ui/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import {
+  Archive,
   BellRing,
   Bot,
   BotOff,
@@ -1622,6 +1623,8 @@ export function TicketFilterMenu({
     onChange({
       ...createEmptyTicketFilterState(),
       dateFilter: filters.dateFilter,
+      includeArchived: filters.includeArchived,
+      onlyArchived: filters.onlyArchived,
       advancedFilter,
     });
     setPanelOpen(true);
@@ -1633,6 +1636,8 @@ export function TicketFilterMenu({
       ...createEmptyTicketFilterState(),
       ...simple,
       dateFilter: filters.dateFilter,
+      includeArchived: filters.includeArchived,
+      onlyArchived: filters.onlyArchived,
       advancedFilter: null,
     });
     setPanelOpen(false);
@@ -1798,6 +1803,39 @@ export function TicketFilterMenu({
                   <DropdownMenuSeparator />
                 </>
               )}
+              <DropdownMenuCheckboxItem
+                checked={Boolean(filters.includeArchived || filters.onlyArchived)}
+                onCheckedChange={(checked) =>
+                  onChange({
+                    ...filters,
+                    includeArchived: checked === true,
+                    onlyArchived:
+                      checked === true ? Boolean(filters.onlyArchived) : false,
+                  })
+                }
+                className={FILTER_ITEM_CLASS}
+              >
+                <HoverCheck checked={Boolean(filters.includeArchived || filters.onlyArchived)} />
+                <Archive className="size-3.5 text-muted-foreground" />
+                {t(($) => $.filters.include_archived)}
+              </DropdownMenuCheckboxItem>
+              {(filters.includeArchived || filters.onlyArchived) && (
+                <DropdownMenuCheckboxItem
+                  checked={Boolean(filters.onlyArchived)}
+                  onCheckedChange={(checked) =>
+                    onChange({
+                      ...filters,
+                      includeArchived: true,
+                      onlyArchived: checked === true,
+                    })
+                  }
+                  className={cn(FILTER_ITEM_CLASS, "pl-6")}
+                >
+                  <HoverCheck checked={Boolean(filters.onlyArchived)} />
+                  {t(($) => $.filters.only_archived)}
+                </DropdownMenuCheckboxItem>
+              )}
+              <DropdownMenuSeparator />
               {renderSections("rest")}
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={openAdvanced}>
@@ -1953,6 +1991,20 @@ export function TicketFilterChipsBar({
       value: summarize(labels),
       negated: negated.has(dimension),
       onRemove: () => onChange(clearTicketFilterDimension(filters, dimension)),
+    });
+  }
+  if (filters.includeArchived || filters.onlyArchived) {
+    chips.push({
+      key: "archived",
+      icon: <Archive className={CHIP_ICON_CLASS} />,
+      label: t(($) => $.filters.archived_section),
+      value: t(($) =>
+        filters.onlyArchived
+          ? $.filters.only_archived
+          : $.detail.archived_label,
+      ),
+      onRemove: () =>
+        onChange({ ...filters, includeArchived: false, onlyArchived: false }),
     });
   }
   if (filters.advancedFilter !== null) {

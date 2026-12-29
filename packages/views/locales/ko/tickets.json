@@ -388,7 +388,11 @@
     "requirement_choose_existing_title": "Choose an existing task",
     "requirement_pick_existing": "Choose from existing tasks",
     "requirement_workspace": "Workspace",
-    "pinned_comments": "고정된 댓글"
+    "pinned_comments": "고정된 댓글",
+    "archived_banner": "이 요청은 보관되었습니다. 계속 작업하려면 복원하세요.",
+    "unarchive": "복원",
+    "archived_label": "보관됨",
+    "related_project": "관련 프로젝트"
   },
   "convert": {
     "title": "Create Multica issue",
@@ -573,7 +577,11 @@
     "expected_launch_set": "Expected launch time set to {{date}}",
     "expected_launch_removed": "Expected launch time removed",
     "actual_launch_set": "실제 배포 시간을 {{date}}로 설정",
-    "actual_launch_removed": "실제 배포 시간 제거"
+    "actual_launch_removed": "실제 배포 시간 제거",
+    "ticket_archived": "요청을 보관했습니다",
+    "ticket_unarchived": "요청을 보관에서 복원했습니다",
+    "survey_sent": "만족도 설문을 보냈습니다",
+    "survey_submitted": "만족도 설문을 제출했습니다"
   },
   "settings": {
     "search": "설정 검색",
@@ -683,7 +691,10 @@
     "value_expected": "기대 충족",
     "value_below": "기대 미달",
     "optimization_yes": "있음",
-    "optimization_no": "없음"
+    "optimization_no": "없음",
+    "search_placeholder": "요청 번호, 제목, 시스템 또는 담당자 검색...",
+    "filter_project": "시스템",
+    "filter_owner": "담당자"
   },
   "discussion": {
     "title": "Discussion",
@@ -1030,7 +1041,11 @@
     "title_link_copied": "제목 링크를 복사했습니다",
     "identifier_copied": "번호를 복사했습니다",
     "pinned": "사이드바에 고정했습니다",
-    "unpinned": "고정을 해제했습니다"
+    "unpinned": "고정을 해제했습니다",
+    "archive": "보관",
+    "unarchive": "보관에서 복원",
+    "archived_toast": "요청이 보관되었습니다",
+    "unarchived_toast": "요청이 복원되었습니다"
   },
   "filters": {
     "tooltip": "Filter",
@@ -1128,7 +1143,10 @@
     "advanced_group_match_trailing": "of these",
     "advanced_group_hint": "Conditions in this group are joined with “{{word}}”",
     "advanced_add_to_group": "Add to group",
-    "advanced_turn_into_group": "Turn into group"
+    "advanced_turn_into_group": "Turn into group",
+    "include_archived": "보관된 요청 포함",
+    "archived_section": "보관",
+    "only_archived": "보관된 항목만"
   },
   "search": {
     "title": "Ticket search",

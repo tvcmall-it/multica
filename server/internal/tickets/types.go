@@ -271,6 +271,8 @@ type TicketSurveyRecord struct {
 	TicketID      string `json:"ticket_id"`
 	TicketNumber  string `json:"ticket_number"`
 	TicketTitle   string `json:"ticket_title"`
+	ProjectID     string `json:"project_id"`
+	ProjectName   string `json:"project_name"`
 	OwnerName     string `json:"owner_name"`
 	SubmitterName string `json:"submitter_name"`
 	Status        string `json:"status"`
@@ -326,6 +328,7 @@ type Ticket struct {
 	Revision                      int64              `json:"revision"`
 	CreatedAt                     string             `json:"created_at"`
 	UpdatedAt                     string             `json:"updated_at"`
+	ArchivedAt                    string             `json:"archived_at,omitempty"`
 	ProjectIDs                    []string           `json:"project_ids"`
 	AvailableTransitions          []string           `json:"available_transitions"`
 	Tasks                         []Task             `json:"tasks,omitempty"`
@@ -550,7 +553,10 @@ type TicketAttachmentUpload struct {
 }
 
 type TicketSummary struct {
-	Total     int64            `json:"total"`
-	NoProject int64            `json:"no_project"`
-	Projects  map[string]int64 `json:"projects"`
+	Total          int64            `json:"total"`
+	NoProject      int64            `json:"no_project"`
+	Projects       map[string]int64 `json:"projects"`
+	SurveyCount    int64            `json:"survey_count"`
+	AssignedCount  int64            `json:"assigned_count"`
+	SubmittedCount int64            `json:"submitted_count"`
 }

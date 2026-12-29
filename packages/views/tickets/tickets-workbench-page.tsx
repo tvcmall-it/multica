@@ -52,6 +52,7 @@ import {
   listProjects,
   listTickets,
   MOCK_CURRENT_USER,
+  setTicketArchived,
   updateTicket,
 } from "./mock-data";
 import type { Ticket, TicketStatus } from "./types";
@@ -418,6 +419,40 @@ export function TicketsWorkbenchPage() {
     setCreateOpen(true);
   };
 
+  const canArchiveTicket = roleHasPermission(
+    currentMember?.role,
+    "review_ticket",
+  );
+
+  const handleArchiveTicket = (ticketId: string) => {
+    if (!canArchiveTicket) return;
+    const updated = setTicketArchived(ticketId, true, currentMember?.id);
+    if (!updated) return;
+    appendTicketEvent(ticketId, {
+      actor: currentUserName,
+      action: "field_changed",
+      meta: {
+        fields: ["archived_at"],
+        values: { archived_at: updated.archivedAt ?? "" },
+      },
+    });
+    setTickets(listTickets());
+    toast.success(t(($) => $.actions.archived_toast));
+  };
+
+  const handleUnarchiveTicket = (ticketId: string) => {
+    if (!canArchiveTicket) return;
+    const updated = setTicketArchived(ticketId, false, currentMember?.id);
+    if (!updated) return;
+    appendTicketEvent(ticketId, {
+      actor: currentUserName,
+      action: "field_changed",
+      meta: { fields: ["archived_at"], values: { archived_at: "" } },
+    });
+    setTickets(listTickets());
+    toast.success(t(($) => $.actions.unarchived_toast));
+  };
+
   const handleMoveTicket = (ticketId: string, status: TicketStatus) => {
     const ticket = tickets.find((item) => item.id === ticketId);
     if (!ticket || ticket.status === status) return;
@@ -545,6 +580,8 @@ export function TicketsWorkbenchPage() {
             tickets={sortedTickets}
             onCreate={canSubmitTicket ? () => openCreate() : undefined}
             onMoveTicket={handleMoveTicket}
+            onArchive={canArchiveTicket ? handleArchiveTicket : undefined}
+            onUnarchive={canArchiveTicket ? handleUnarchiveTicket : undefined}
             hiddenStatuses={hiddenStatuses}
             showLinkedIssues={showLinkedIssues}
             cardProperties={cardProperties}
@@ -561,6 +598,8 @@ export function TicketsWorkbenchPage() {
           <TicketSwimlaneView
             tickets={sortedTickets}
             grouping={swimlaneGrouping}
+            onArchive={canArchiveTicket ? handleArchiveTicket : undefined}
+            onUnarchive={canArchiveTicket ? handleUnarchiveTicket : undefined}
             hiddenStatuses={hiddenStatuses}
             showLinkedIssues={showLinkedIssues}
             cardProperties={cardProperties}
@@ -568,6 +607,8 @@ export function TicketsWorkbenchPage() {
         ) : (
           <TicketListView
             tickets={sortedTickets}
+            onArchive={canArchiveTicket ? handleArchiveTicket : undefined}
+            onUnarchive={canArchiveTicket ? handleUnarchiveTicket : undefined}
             hiddenStatuses={hiddenStatuses}
             showLinkedIssues={showLinkedIssues}
             cardProperties={cardProperties}

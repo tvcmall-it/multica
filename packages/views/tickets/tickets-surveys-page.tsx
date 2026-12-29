@@ -13,8 +13,10 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleDot,
+  CircleUser,
   Eye,
   FileText,
+  FolderKanban,
   Star,
   X,
 } from "@multica/ui/icons";
@@ -28,6 +30,7 @@ import { useT } from "../i18n";
 import {
   CollectionPageHeader,
   CollectionPageState,
+  CollectionSearch,
 } from "../layout/collection-page";
 import { ticketApi, type TicketSurveyRecordDTO, type TicketSurveyStatus } from "./api";
 import { InitialAvatar } from "./labels";
@@ -68,6 +71,9 @@ export function TicketsSurveysPage() {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [statusFilters, setStatusFilters] = useState<TicketSurveyStatus[]>([]);
+  const [projectFilters, setProjectFilters] = useState<string[]>([]);
+  const [ownerFilters, setOwnerFilters] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
   const [pageIndex, setPageIndex] = useState(0);
   const [archivingId, setArchivingId] = useState<string | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -86,12 +92,57 @@ export function TicketsSurveysPage() {
     }
   };
 
+  const projectValueOf = (record: TicketSurveyRecordDTO): string =>
+    record.project_id?.trim() ||
+    record.project_name?.trim() ||
+    "__none__";
+  const projectLabelOf = (record: TicketSurveyRecordDTO): string =>
+    record.project_name?.trim() ||
+    record.project_id?.trim() ||
+    t(($) => $.common.no_project);
+  const ownerValueOf = (record: TicketSurveyRecordDTO): string =>
+    record.owner_name?.trim() || "__none__";
+  const ownerLabelOf = (record: TicketSurveyRecordDTO): string =>
+    record.owner_name?.trim() || t(($) => $.common.unassigned);
+
   const visibleRecords = useMemo(() => {
-    if (statusFilters.length === 0) return records;
-    return records.filter((record) =>
-      statusFilters.includes(surveyRecordStatus(record)),
-    );
-  }, [records, statusFilters]);
+    const needle = query.trim().toLowerCase();
+    return records.filter((record) => {
+      if (
+        statusFilters.length > 0 &&
+        !statusFilters.includes(surveyRecordStatus(record))
+      ) {
+        return false;
+      }
+      if (
+        projectFilters.length > 0 &&
+        !projectFilters.includes(projectValueOf(record))
+      ) {
+        return false;
+      }
+      if (
+        ownerFilters.length > 0 &&
+        !ownerFilters.includes(ownerValueOf(record))
+      ) {
+        return false;
+      }
+      if (!needle) return true;
+      const haystack = [
+        record.ticket_number,
+        record.ticket_title,
+        record.project_name,
+        record.project_id,
+        record.owner_name,
+        record.submitter_name,
+        statusLabel(surveyRecordStatus(record)),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(needle);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ownerFilters, projectFilters, query, records, statusFilters]);
   const pageCount = Math.max(
     1,
     Math.ceil(visibleRecords.length / SURVEY_PAGE_SIZE),
@@ -109,7 +160,7 @@ export function TicketsSurveysPage() {
 
   useEffect(() => {
     setPageIndex(0);
-  }, [statusFilters]);
+  }, [ownerFilters, projectFilters, query, statusFilters]);
 
   useEffect(() => {
     if (pageIndex > pageCount - 1) {
@@ -420,39 +471,114 @@ export function TicketsSurveysPage() {
           icon={FileText}
           title={t(($) => $.survey_info.title)}
           tools={
-            <SurveyStatusFilterMenu
-              records={records}
-              value={statusFilters}
-              onChange={setStatusFilters}
-            />
+            <>
+              <SurveyStatusFilterMenu
+                records={records}
+                value={statusFilters}
+                onChange={setStatusFilters}
+                projectValue={projectFilters}
+                onProjectChange={setProjectFilters}
+                ownerValue={ownerFilters}
+                onOwnerChange={setOwnerFilters}
+              />
+              <CollectionSearch
+                value={query}
+                onChange={setQuery}
+                label={t(($) => $.survey_info.search_placeholder)}
+              />
+            </>
           }
         />
-        {statusFilters.length > 0 && (
+        {(statusFilters.length > 0 ||
+          projectFilters.length > 0 ||
+          ownerFilters.length > 0) && (
           <div className="mx-4 mb-2 flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-2 py-1.5">
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-0.5 text-caption text-foreground">
-              <CircleDot className="size-3 shrink-0 text-muted-foreground" />
-              <span className="text-muted-foreground">
-                {t(($) => $.survey_info.filter_status)}
+            {statusFilters.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-0.5 text-caption text-foreground">
+                <CircleDot className="size-3 shrink-0 text-muted-foreground" />
+                <span className="text-muted-foreground">
+                  {t(($) => $.survey_info.filter_status)}
+                </span>
+                <span className="font-medium">
+                  {statusFilters.map(statusLabel).join("、")}
+                </span>
+                <button
+                  type="button"
+                  aria-label={t(($) => $.filters.chip_remove, {
+                    name: t(($) => $.survey_info.filter_status),
+                  })}
+                  onClick={() => setStatusFilters([])}
+                  className="ml-0.5 inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
               </span>
-              <span className="font-medium">
-                {statusFilters.map(statusLabel).join("、")}
+            )}
+            {projectFilters.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-0.5 text-caption text-foreground">
+                <FolderKanban className="size-3 shrink-0 text-muted-foreground" />
+                <span className="text-muted-foreground">
+                  {t(($) => $.survey_info.filter_project)}
+                </span>
+                <span className="font-medium">
+                  {projectFilters
+                    .map((value) => {
+                      const record = records.find(
+                        (item) => projectValueOf(item) === value,
+                      );
+                      return record ? projectLabelOf(record) : value;
+                    })
+                    .join("、")}
+                </span>
+                <button
+                  type="button"
+                  aria-label={t(($) => $.filters.chip_remove, {
+                    name: t(($) => $.survey_info.filter_project),
+                  })}
+                  onClick={() => setProjectFilters([])}
+                  className="ml-0.5 inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
               </span>
-              <button
-                type="button"
-                aria-label={t(($) => $.filters.chip_remove, {
-                  name: t(($) => $.survey_info.filter_status),
-                })}
-                onClick={() => setStatusFilters([])}
-                className="ml-0.5 inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                <X className="size-3" />
-              </button>
-            </span>
+            )}
+            {ownerFilters.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-0.5 text-caption text-foreground">
+                <CircleUser className="size-3 shrink-0 text-muted-foreground" />
+                <span className="text-muted-foreground">
+                  {t(($) => $.survey_info.filter_owner)}
+                </span>
+                <span className="font-medium">
+                  {ownerFilters
+                    .map((value) => {
+                      const record = records.find(
+                        (item) => ownerValueOf(item) === value,
+                      );
+                      return record ? ownerLabelOf(record) : value;
+                    })
+                    .join("、")}
+                </span>
+                <button
+                  type="button"
+                  aria-label={t(($) => $.filters.chip_remove, {
+                    name: t(($) => $.survey_info.filter_owner),
+                  })}
+                  onClick={() => setOwnerFilters([])}
+                  className="ml-0.5 inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            )}
             <span className="ml-auto flex items-center gap-1.5">
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => setStatusFilters([])}
+                onClick={() => {
+                  setStatusFilters([]);
+                  setProjectFilters([]);
+                  setOwnerFilters([]);
+                }}
                 className="h-6 px-2 text-caption text-muted-foreground"
               >
                 {t(($) => $.filters.chip_clear)}
@@ -477,7 +603,10 @@ export function TicketsSurveysPage() {
               <DataTable
                 table={table}
                 emptyMessage={
-                  statusFilters.length > 0
+                  statusFilters.length > 0 ||
+                  projectFilters.length > 0 ||
+                  ownerFilters.length > 0 ||
+                  query.trim() !== ""
                     ? t(($) => $.filters.no_results)
                     : t(($) => $.survey_info.empty_title)
                 }

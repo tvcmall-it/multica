@@ -136,6 +136,10 @@ export function TicketActivityRow({
         return t(($) => $.activity.requirement_removed);
       case "online_fix_created":
         return t(($) => $.activity.online_fix_created);
+      case "survey_sent":
+        return t(($) => $.activity.survey_sent);
+      case "survey_submitted":
+        return t(($) => $.activity.survey_submitted);
       case "comment":
         return t(($) => $.activity.comment);
       default:
@@ -185,6 +189,12 @@ export function TicketActivityRow({
             date: formatDateOnly(raw, { month: "short", day: "numeric" }, locale) || raw,
           })
         : t(($) => $.activity.expected_launch_removed);
+      detail = "";
+    } else if (field === "archived_at") {
+      const raw = readString(values.archived_at) ?? "";
+      text = raw
+        ? t(($) => $.activity.ticket_archived)
+        : t(($) => $.activity.ticket_unarchived);
       detail = "";
     } else if (field === "actual_launched_at") {
       const raw = readString(values.actual_launched_at) ?? "";

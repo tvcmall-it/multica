@@ -35,6 +35,7 @@ SELECT row_to_json(t) FROM (
            project_id,
            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
            to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at,
+           COALESCE(to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS archived_at,
            CASE
                WHEN project_id IS NOT NULL THEN (
                    SELECT json_agg(pid ORDER BY ord, pid)
@@ -114,6 +115,7 @@ type TicketFilters struct {
 	ProjectID string
 	Query     string
 	Scope     string
+	Archived  string
 	Limit     int
 	Offset    int
 	Sort      string
@@ -152,6 +154,13 @@ func ticketScopeCondition(member Member, args *[]any) string {
 func (s *Store) ListTickets(ctx context.Context, member Member, f TicketFilters) ([]Ticket, int64, error) {
 	args := make([]any, 0, 8)
 	conds := []string{ticketScopeCondition(member, &args)}
+	switch strings.ToLower(strings.TrimSpace(f.Archived)) {
+	case "all":
+	case "only", "archived":
+		conds = append(conds, "t.archived_at IS NOT NULL")
+	default:
+		conds = append(conds, "t.archived_at IS NULL")
+	}
 	if f.Status != "" {
 		conds = append(conds, "t.status = "+appendArg(&args, f.Status))
 	}
@@ -211,6 +220,21 @@ func (s *Store) ListTickets(ctx context.Context, member Member, f TicketFilters)
 	var out []Ticket
 	err := s.listJSON(ctx, &out, query, args...)
 	return out, total, err
+}
+
+func (s *Store) SetTicketArchived(ctx context.Context, id string, archived bool) (Ticket, error) {
+	tag, err := s.q.Exec(ctx, `UPDATE tk.ticket
+		SET archived_at = CASE WHEN $2 THEN now() ELSE NULL END,
+		    updated_at = now(),
+		    revision = revision + 1
+		WHERE id = $1::uuid`, id, archived)
+	if err != nil {
+		return Ticket{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return Ticket{}, pgx.ErrNoRows
+	}
+	return s.GetTicketByID(ctx, id)
 }
 
 func (s *Store) GetTicketByID(ctx context.Context, id string) (Ticket, error) {
@@ -751,8 +775,9 @@ func (s *Store) SaveIdempotency(ctx context.Context, userID, key, endpoint, hash
 }
 
 func (s *Store) GetTicketSummary(ctx context.Context, member Member) (TicketSummary, error) {
-	args := make([]any, 0, 1)
-	cond := ticketScopeCondition(member, &args)
+	args := make([]any, 0, 3)
+	cond := ticketScopeCondition(member, &args) + " AND t.archived_at IS NULL"
+	memberParam := appendArg(&args, member.ID)
 	query := fmt.Sprintf(`WITH visible AS (
 		SELECT t.id,
 		       COALESCE(
@@ -771,10 +796,14 @@ func (s *Store) GetTicketSummary(ctx context.Context, member Member) (TicketSumm
 	SELECT
 		(SELECT count(*)::bigint FROM visible) AS total,
 		(SELECT count(*)::bigint FROM visible WHERE project_id IS NULL) AS no_project,
-		COALESCE((SELECT json_object_agg(project_id, cnt) FROM project_counts), '{}'::json) AS projects`, cond)
+		COALESCE((SELECT json_object_agg(project_id, cnt) FROM project_counts), '{}'::json) AS projects,
+		(SELECT count(*)::bigint FROM tk.survey_followups WHERE status = 'sent') AS survey_count,
+		(SELECT count(*)::bigint FROM tk.ticket t WHERE t.assignee_member_id = %s::uuid AND t.archived_at IS NULL) AS assigned_count,
+		(SELECT count(*)::bigint FROM tk.ticket t WHERE t.reporter_member_id = %s::uuid AND t.archived_at IS NULL) AS submitted_count`,
+		cond, memberParam, memberParam)
 	var summary TicketSummary
 	var projectsRaw []byte
-	if err := s.q.QueryRow(ctx, query, args...).Scan(&summary.Total, &summary.NoProject, &projectsRaw); err != nil {
+	if err := s.q.QueryRow(ctx, query, args...).Scan(&summary.Total, &summary.NoProject, &projectsRaw, &summary.SurveyCount, &summary.AssignedCount, &summary.SubmittedCount); err != nil {
 		return TicketSummary{}, err
 	}
 	summary.Projects = map[string]int64{}

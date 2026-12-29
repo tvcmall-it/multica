@@ -18,6 +18,8 @@ import {
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import {
+  Archive,
+  ArchiveRestore,
   Check,
   CircleUser,
   ExternalLink,
@@ -81,6 +83,8 @@ export function TicketActionsMenu({
   onViewTasks,
   onViewPlanning,
   onOpenFixTicket,
+  onArchive,
+  onUnarchive,
   canEditContent = true,
   canChangeStatus = true,
 }: {
@@ -99,6 +103,8 @@ export function TicketActionsMenu({
   onViewTasks: () => void;
   onViewPlanning: () => void;
   onOpenFixTicket?: () => void;
+  onArchive?: () => void;
+  onUnarchive?: () => void;
 }) {
   const { t } = useT("tickets");
   const labels = useTicketLabels();
@@ -351,6 +357,22 @@ export function TicketActionsMenu({
           <Hash className="size-3.5" />
           {t(($) => $.actions.copy_identifier)}
         </DropdownMenuItem>
+        {canChangeStatus && (ticket.archivedAt ? onUnarchive : onArchive) && (
+          <>
+            <DropdownMenuSeparator />
+            {ticket.archivedAt ? (
+              <DropdownMenuItem onClick={onUnarchive}>
+                <ArchiveRestore className="size-3.5" />
+                {t(($) => $.actions.unarchive)}
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem onClick={onArchive}>
+                <Archive className="size-3.5" />
+                {t(($) => $.actions.archive)}
+              </DropdownMenuItem>
+            )}
+          </>
+        )}
 
         <DropdownMenuSeparator />
 

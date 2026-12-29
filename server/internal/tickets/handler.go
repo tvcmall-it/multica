@@ -131,6 +131,8 @@ func RegisterAuthenticatedRoutes(r chi.Router, h *Handler) {
 		r.Get("/tickets/{ref}", h.handleGetTicket)
 		r.Patch("/tickets/{ref}", h.handleUpdateTicket)
 		r.Post("/tickets/{ref}/transitions", h.handleTransitionTicket)
+		r.Post("/tickets/{ref}/archive", h.handleArchiveTicket)
+		r.Post("/tickets/{ref}/unarchive", h.handleUnarchiveTicket)
 		r.Get("/tickets/{ref}/timeline", h.handleTimeline)
 		r.Get("/tickets/{ref}/survey-record", h.handleGetTicketSurveyRecord)
 		r.Get("/tickets/{ref}/discussion", h.handleGetDiscussion)
@@ -456,7 +458,8 @@ func (h *Handler) handleListTickets(w http.ResponseWriter, r *http.Request) {
 	items, total, err := h.svc.ListTickets(r.Context(), principalFrom(r.Context()), TicketFilters{
 		Status: q.Get("status"), Priority: q.Get("priority"), Source: q.Get("source"),
 		ProjectID: q.Get("project_id"), Query: q.Get("q"), Scope: q.Get("scope"),
-		Limit: limit, Offset: offset, Sort: q.Get("sort"), Dir: q.Get("dir"),
+		Archived: q.Get("archived"),
+		Limit:    limit, Offset: offset, Sort: q.Get("sort"), Dir: q.Get("dir"),
 	})
 	if err != nil {
 		writeAPIError(w, err)
@@ -522,6 +525,24 @@ func (h *Handler) handleTransitionTicket(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	t, err := h.svc.TransitionTicket(r.Context(), principalFrom(r.Context()), chi.URLParam(r, "ref"), in)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func (h *Handler) handleArchiveTicket(w http.ResponseWriter, r *http.Request) {
+	t, err := h.svc.ArchiveTicket(r.Context(), principalFrom(r.Context()), chi.URLParam(r, "ref"), true)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func (h *Handler) handleUnarchiveTicket(w http.ResponseWriter, r *http.Request) {
+	t, err := h.svc.ArchiveTicket(r.Context(), principalFrom(r.Context()), chi.URLParam(r, "ref"), false)
 	if err != nil {
 		writeAPIError(w, err)
 		return

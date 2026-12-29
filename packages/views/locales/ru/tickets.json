@@ -388,7 +388,11 @@
     "requirement_choose_existing_title": "Choose an existing task",
     "requirement_pick_existing": "Choose from existing tasks",
     "requirement_workspace": "Workspace",
-    "pinned_comments": "Закреплённые комментарии"
+    "pinned_comments": "Закреплённые комментарии",
+    "archived_banner": "Этот запрос находится в архиве. Восстановите его, чтобы продолжить работу.",
+    "unarchive": "Восстановить",
+    "archived_label": "В архиве",
+    "related_project": "Связанный проект"
   },
   "convert": {
     "title": "Create Multica issue",
@@ -579,7 +583,11 @@
     "expected_launch_set": "Expected launch time set to {{date}}",
     "expected_launch_removed": "Expected launch time removed",
     "actual_launch_set": "Фактическая дата запуска установлена на {{date}}",
-    "actual_launch_removed": "Фактическая дата запуска удалена"
+    "actual_launch_removed": "Фактическая дата запуска удалена",
+    "ticket_archived": "архивировал запрос",
+    "ticket_unarchived": "восстановил запрос из архива",
+    "survey_sent": "отправил(а) опрос удовлетворённости",
+    "survey_submitted": "отправил(а) ответы на опрос удовлетворённости"
   },
   "settings": {
     "search": "Поиск настроек",
@@ -692,7 +700,10 @@
     "value_expected": "Ожидаемо",
     "value_below": "Ниже ожиданий",
     "optimization_yes": "Да",
-    "optimization_no": "Нет"
+    "optimization_no": "Нет",
+    "search_placeholder": "Поиск по номеру, названию, системе или ответственному...",
+    "filter_project": "Система",
+    "filter_owner": "Ответственный"
   },
   "discussion": {
     "title": "Discussion",
@@ -1039,7 +1050,11 @@
     "title_link_copied": "Ссылка с заголовком скопирована",
     "identifier_copied": "Номер скопирован",
     "pinned": "Закреплено в боковой панели",
-    "unpinned": "Откреплено"
+    "unpinned": "Откреплено",
+    "archive": "Архивировать",
+    "unarchive": "Восстановить из архива",
+    "archived_toast": "Запрос архивирован",
+    "unarchived_toast": "Запрос восстановлен"
   },
   "filters": {
     "tooltip": "Filter",
@@ -1152,7 +1167,10 @@
     "active_count_few": "{{count}} filters",
     "active_count_many": "{{count}} filters",
     "advanced_conditions_few": "{{count}} conditions",
-    "advanced_conditions_many": "{{count}} conditions"
+    "advanced_conditions_many": "{{count}} conditions",
+    "include_archived": "Включить архивные",
+    "archived_section": "Архив",
+    "only_archived": "Только архивные"
   },
   "search": {
     "title": "Ticket search",

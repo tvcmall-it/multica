@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, type KeyboardEvent } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   Archive,
   CheckCircle2,
   CircleDot,
+  CircleUser,
+  FolderKanban,
   Search,
   X,
 } from "@multica/ui/icons";
@@ -65,21 +67,44 @@ function SurveyStatusIcon({ status }: { status: TicketSurveyStatus }) {
   return <CircleDot className="size-3.5 shrink-0 text-warning" />;
 }
 
+const NONE_VALUE = "__none__";
+
+type FilterDimension = {
+  key: "status" | "project" | "owner";
+  label: string;
+  icon: ReactNode;
+  options: Array<{
+    value: string;
+    label: string;
+    count: number;
+    icon?: ReactNode;
+  }>;
+  selected: readonly string[];
+  toggle: (value: string) => void;
+};
+
 export function SurveyStatusFilterMenu({
   records,
   value,
   onChange,
+  projectValue = [],
+  onProjectChange,
+  ownerValue = [],
+  onOwnerChange,
 }: {
   records: readonly TicketSurveyRecordDTO[];
   value: readonly TicketSurveyStatus[];
   onChange: (next: TicketSurveyStatus[]) => void;
+  projectValue?: readonly string[];
+  onProjectChange?: (next: string[]) => void;
+  ownerValue?: readonly string[];
+  onOwnerChange?: (next: string[]) => void;
 }) {
   const { t } = useT("tickets");
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
-  const fieldLabel = t(($) => $.survey_info.filter_status);
 
-  const labelFor = (status: TicketSurveyStatus): string => {
+  const labelForStatus = (status: TicketSurveyStatus): string => {
     switch (status) {
       case "collected":
         return t(($) => $.survey_info.status_collected);
@@ -90,77 +115,174 @@ export function SurveyStatusFilterMenu({
     }
   };
 
-  const options = SURVEY_STATUS_VALUES.map((status) => ({
-    value: status,
-    label: labelFor(status),
-    count: records.filter((record) => surveyRecordStatus(record) === status).length,
-  }));
-  const selectedLabels = value.map(labelFor);
-  const toggle = (status: TicketSurveyStatus) => {
-    onChange(
-      value.includes(status)
-        ? value.filter((item) => item !== status)
-        : [...value, status],
+  const projectValueOf = (record: TicketSurveyRecordDTO): string =>
+    record.project_id?.trim() ||
+    record.project_name?.trim() ||
+    NONE_VALUE;
+  const projectLabelOf = (record: TicketSurveyRecordDTO): string =>
+    record.project_name?.trim() ||
+    record.project_id?.trim() ||
+    t(($) => $.common.no_project);
+  const ownerValueOf = (record: TicketSurveyRecordDTO): string =>
+    record.owner_name?.trim() || NONE_VALUE;
+  const ownerLabelOf = (record: TicketSurveyRecordDTO): string =>
+    record.owner_name?.trim() || t(($) => $.common.unassigned);
+
+  const toggle = <T extends string>(
+    current: readonly T[],
+    item: T,
+    commit: (next: T[]) => void,
+  ) => {
+    commit(
+      current.includes(item)
+        ? current.filter((entry) => entry !== item)
+        : [...current, item],
     );
   };
 
-  const fieldMatches = !query || fieldLabel.toLowerCase().includes(query);
+  const projectRecords = new Map<string, string>();
+  for (const record of records) {
+    const key = projectValueOf(record);
+    if (!projectRecords.has(key)) projectRecords.set(key, projectLabelOf(record));
+  }
+  const ownerRecords = new Map<string, string>();
+  for (const record of records) {
+    const key = ownerValueOf(record);
+    if (!ownerRecords.has(key)) ownerRecords.set(key, ownerLabelOf(record));
+  }
+
+  const dimensions: FilterDimension[] = [
+    {
+      key: "status",
+      label: t(($) => $.survey_info.filter_status),
+      icon: <CircleDot className="size-3.5" />,
+      options: SURVEY_STATUS_VALUES.map((status) => ({
+        value: status,
+        label: labelForStatus(status),
+        count: records.filter(
+          (record) => surveyRecordStatus(record) === status,
+        ).length,
+        icon: <SurveyStatusIcon status={status} />,
+      })),
+      selected: value,
+      toggle: (status) =>
+        toggle(value, status as TicketSurveyStatus, onChange),
+    },
+  ];
+
+  if (onProjectChange) {
+    dimensions.push({
+      key: "project",
+      label: t(($) => $.survey_info.filter_project),
+      icon: <FolderKanban className="size-3.5" />,
+      options: Array.from(projectRecords.entries()).map(([project, label]) => ({
+        value: project,
+        label,
+        count: records.filter(
+          (record) => projectValueOf(record) === project,
+        ).length,
+      })),
+      selected: projectValue,
+      toggle: (project) => toggle(projectValue, project, onProjectChange),
+    });
+  }
+  if (onOwnerChange) {
+    dimensions.push({
+      key: "owner",
+      label: t(($) => $.survey_info.filter_owner),
+      icon: <CircleUser className="size-3.5" />,
+      options: Array.from(ownerRecords.entries()).map(([owner, label]) => ({
+        value: owner,
+        label,
+        count: records.filter((record) => ownerValueOf(record) === owner).length,
+      })),
+      selected: ownerValue,
+      toggle: (owner) => toggle(ownerValue, owner, onOwnerChange),
+    });
+  }
+
+  const activeCount =
+    value.length + projectValue.length + ownerValue.length;
+  const renderFieldSubmenu = (dimension: FilterDimension) => {
+    const selectedLabels = dimension.selected.map(
+      (selected) =>
+        dimension.options.find((option) => option.value === selected)?.label ??
+        selected,
+    );
+    return (
+      <DropdownMenuSub key={dimension.key}>
+        <DropdownMenuSubTrigger>
+          {dimension.icon}
+          <span className="flex-1">{dimension.label}</span>
+          {selectedLabels.length > 0 && (
+            <span className="ml-3 flex min-w-0 items-center gap-1 text-caption">
+              <span className="shrink-0 text-muted-foreground">
+                {t(($) => $.filters.operator_is)}
+              </span>
+              <span className="max-w-40 truncate font-medium text-primary">
+                {selectedLabels.join("、")}
+              </span>
+            </span>
+          )}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="w-auto min-w-52 p-1">
+          {dimension.options.length === 0 ? (
+            <div className="px-2 py-3 text-center text-body text-muted-foreground">
+              {t(($) => $.filters.no_results)}
+            </div>
+          ) : (
+            dimension.options.map((option) => {
+              const checked = dimension.selected.includes(option.value);
+              return (
+                <DropdownMenuCheckboxItem
+                  key={option.value}
+                  checked={checked}
+                  onCheckedChange={() => dimension.toggle(option.value)}
+                  className={FILTER_ITEM_CLASS}
+                >
+                  <HoverCheck checked={checked} />
+                  {option.icon}
+                  <span className="truncate">{option.label}</span>
+                  {option.count > 0 && (
+                    <span className="ml-auto text-caption text-muted-foreground">
+                      {option.count}
+                    </span>
+                  )}
+                </DropdownMenuCheckboxItem>
+              );
+            })
+          )}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+    );
+  };
+
+  const matchedFields = dimensions.filter(
+    (dimension) =>
+      !query || dimension.label.toLowerCase().includes(query),
+  );
   const valueHits = query
-    ? options.filter(
-        (option) =>
-          option.label.toLowerCase().includes(query) ||
-          option.value.toLowerCase().includes(query),
+    ? dimensions.flatMap((dimension) =>
+        dimension.options
+          .filter(
+            (option) =>
+              option.label.toLowerCase().includes(query) ||
+              option.value.toLowerCase().includes(query),
+          )
+          .map((option) => ({ dimension, option })),
       )
     : [];
-
-  const fieldSubmenu = (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger>
-        <CircleDot className="size-3.5" />
-        <span className="flex-1">{fieldLabel}</span>
-        {selectedLabels.length > 0 && (
-          <span className="ml-3 flex min-w-0 items-center gap-1 text-caption">
-            <span className="shrink-0 text-muted-foreground">
-              {t(($) => $.filters.operator_is)}
-            </span>
-            <span className="max-w-40 truncate font-medium text-primary">
-              {selectedLabels.join("、")}
-            </span>
-          </span>
-        )}
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="w-auto min-w-52 p-1">
-        {options.map((option) => {
-          const checked = value.includes(option.value);
-          return (
-            <DropdownMenuCheckboxItem
-              key={option.value}
-              checked={checked}
-              onCheckedChange={() => toggle(option.value)}
-              className={FILTER_ITEM_CLASS}
-            >
-              <HoverCheck checked={checked} />
-              <SurveyStatusIcon status={option.value} />
-              <span className="truncate">{option.label}</span>
-              {option.count > 0 && (
-                <span className="ml-auto text-caption text-muted-foreground">
-                  {option.count}
-                </span>
-              )}
-            </DropdownMenuCheckboxItem>
-          );
-        })}
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
+  const activeDimensions = dimensions.filter(
+    (dimension) => dimension.selected.length > 0,
   );
 
   const triggerLabel =
-    value.length > 0
-      ? t(($) => $.filters.active_count, { count: value.length })
+    activeCount > 0
+      ? t(($) => $.filters.active_count, { count: activeCount })
       : t(($) => $.filters.tooltip);
   const trigger = (
     <CollectionFilterButton
-      count={value.length}
+      count={activeCount}
       label={triggerLabel}
       aria-label={triggerLabel}
     />
@@ -193,44 +315,46 @@ export function SurveyStatusFilterMenu({
         <div className="max-h-[min(70vh,36rem)] overflow-x-hidden overflow-y-auto p-1">
           {query ? (
             <>
-              {fieldMatches && (
+              {matchedFields.length > 0 && (
                 <DropdownMenuGroup>
                   <DropdownMenuLabel>
                     {t(($) => $.filters.search_fields)}
                   </DropdownMenuLabel>
-                  {fieldSubmenu}
+                  {matchedFields.map(renderFieldSubmenu)}
                 </DropdownMenuGroup>
               )}
-              {fieldMatches && valueHits.length > 0 && <DropdownMenuSeparator />}
+              {matchedFields.length > 0 && valueHits.length > 0 && (
+                <DropdownMenuSeparator />
+              )}
               {valueHits.length > 0 && (
                 <DropdownMenuGroup>
                   <DropdownMenuLabel>
                     {t(($) => $.filters.search_values)}
                   </DropdownMenuLabel>
-                  {valueHits.map((option) => {
-                    const checked = value.includes(option.value);
+                  {valueHits.map(({ dimension, option }) => {
+                    const checked = dimension.selected.includes(option.value);
                     return (
                       <DropdownMenuCheckboxItem
-                        key={option.value}
+                        key={`${dimension.key}:${option.value}`}
                         checked={checked}
-                        onCheckedChange={() => toggle(option.value)}
+                        onCheckedChange={() => dimension.toggle(option.value)}
                         className={FILTER_ITEM_CLASS}
                       >
                         <HoverCheck checked={checked} />
                         <span className="shrink-0 text-muted-foreground">
-                          {fieldLabel}
+                          {dimension.label}
                         </span>
                         <span className="shrink-0 text-muted-foreground">
                           {t(($) => $.filters.operator_is)}
                         </span>
-                        <SurveyStatusIcon status={option.value} />
+                        {option.icon}
                         <span className="truncate">{option.label}</span>
                       </DropdownMenuCheckboxItem>
                     );
                   })}
                 </DropdownMenuGroup>
               )}
-              {!fieldMatches && valueHits.length === 0 && (
+              {matchedFields.length === 0 && valueHits.length === 0 && (
                 <div className="px-2 py-3 text-center text-body text-muted-foreground">
                   {t(($) => $.filters.no_results)}
                 </div>
@@ -238,22 +362,28 @@ export function SurveyStatusFilterMenu({
             </>
           ) : (
             <>
-              {value.length > 0 ? (
+              {activeDimensions.length > 0 ? (
                 <>
                   <DropdownMenuGroup>
                     <DropdownMenuLabel>
                       {t(($) => $.filters.active_section)}
                     </DropdownMenuLabel>
-                    {fieldSubmenu}
+                    {activeDimensions.map(renderFieldSubmenu)}
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => onChange([])}>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      onChange([]);
+                      onProjectChange?.([]);
+                      onOwnerChange?.([]);
+                    }}
+                  >
                     <X className="size-3.5" />
                     {t(($) => $.filters.reset)}
                   </DropdownMenuItem>
                 </>
               ) : (
-                fieldSubmenu
+                dimensions.map(renderFieldSubmenu)
               )}
             </>
           )}

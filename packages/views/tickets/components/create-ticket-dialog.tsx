@@ -50,7 +50,7 @@ import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { PriorityIcon, useTicketLabels } from "../labels";
 import { toast } from "sonner";
 import { ticketApi } from "../api";
-import { importCreatedTicket } from "../api-sync";
+import { importCreatedTicket, refreshTicketProjectsFromApi } from "../api-sync";
 import {
   buildCollectionDescription,
   collectionErrorMessage,
@@ -145,6 +145,16 @@ function parseCollectionFormType(summary: string): TicketType | undefined {
   return "feature";
 }
 
+function descriptionTemplateSignature(value: string): string {
+  return value
+    .replace(/\r\n/g, "\n")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/\*\*|__|`/g, "")
+    .replace(/^\s*[-*+]\s+/gm, "")
+    .replace(/\s+/g, "")
+    .trim();
+}
+
 export function CreateTicketDialog({
   open,
   onOpenChange,
@@ -223,6 +233,7 @@ export function CreateTicketDialog({
   const titleEditorRef = useRef<TitleEditorRef>(null);
   const descEditorRef = useRef<ContentEditorRef>(null);
   const [formResetKey, setFormResetKey] = useState(0);
+  const [, setProjectsRevision] = useState(0);
   const submitManualRef = useRef<() => void>(() => {});
   const handleTitleChange = useCallback((value: string) => {
     titleValueRef.current = value;
@@ -272,6 +283,17 @@ export function CreateTicketDialog({
     initialExpanded,
     clearCollection,
   ]);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void refreshTicketProjectsFromApi().then(() => {
+      if (active) setProjectsRevision((value) => value + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open]);
 
   const typeOptions = ticketTypesForSource(source);
   const collectionFormTypeOptions = ticketTypesForSource(collectionFormSource);
@@ -428,9 +450,12 @@ export function CreateTicketDialog({
     }
     // The expanded manual form pre-fills a blank template; do not send that
     // untouched skeleton to the collector as the first requirement message.
-    const normalizedTemplate = descriptionTemplate.trim().replace(/\r\n/g, "\n");
+    // Compare a markdown-stripped signature because the editor normalizes
+    // bullets, blank lines and emphasis when serializing the same content.
     const seedDescription =
-      latestDescription.replace(/\r\n/g, "\n").trim() === normalizedTemplate
+      latestDescription &&
+      descriptionTemplateSignature(latestDescription) ===
+        descriptionTemplateSignature(descriptionTemplate)
         ? ""
         : latestDescription;
     const seed = [latestTitle, seedDescription]

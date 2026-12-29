@@ -77,7 +77,9 @@ export function TicketsDashboardPage() {
   const [refreshKey, setRefreshKey] = useState(0);
 
   void refreshKey;
-  const tickets = listTickets().filter((ticket) => !projectId || ticket.projectId === projectId);
+  const tickets = listTickets().filter(
+    (ticket) => !ticket.archivedAt && (!projectId || ticket.projectId === projectId),
+  );
   const plans = listPlans(projectId || undefined);
   const versions = listVersions(projectId || undefined);
   const releases = listReleases().filter((release) => !projectId || release.projectId === projectId);

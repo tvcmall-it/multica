@@ -1654,7 +1654,7 @@ describe("ticket workbench pages", () => {
         }),
       ).toBeInTheDocument();
       expect(
-        within(dialog).getByText(/requirement collector agent will help clarify/i),
+        within(dialog).getByText("Tell me your idea and I'll draft the ticket"),
       ).toBeInTheDocument();
       fireEvent.click(
         within(dialog).getByRole("button", { name: /Switch to Manual/i }),

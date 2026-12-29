@@ -97,7 +97,7 @@ export function TicketSearchDialog({
     }
   }, [open]);
 
-  const tickets = listTickets();
+  const tickets = listTickets().filter((ticket) => !ticket.archivedAt);
   const projects = listProjects();
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),

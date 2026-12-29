@@ -38,7 +38,7 @@ type Service struct {
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{
+	svc := &Service{
 		pool:         pool,
 		store:        NewStore(pool),
 		queries:      db.New(pool),
@@ -46,6 +46,8 @@ func NewService(pool *pgxpool.Pool) *Service {
 		agentStreams: map[string]*agentStreamState{},
 		survey:       newSurveyFollowupService(pool, time.Now),
 	}
+	svc.survey.onTicketUpdated = svc.publishTicketUpdated
+	return svc
 }
 
 func (s *Service) withTx(ctx context.Context, fn func(st *Store) error) error {
@@ -693,7 +695,9 @@ func (s *Service) ResetPermissions(ctx context.Context, p Principal, projectID s
 // are Multica project UUIDs.
 
 func (s *Service) ListProjects(ctx context.Context, p Principal) ([]Project, error) {
-	if RoleDataScope[p.Member.Role] == "all_projects" {
+	if RoleDataScope[p.Member.Role] == "all_projects" ||
+		p.Member.Role == RoleBusiness ||
+		p.Member.Role == RoleBusinessLead {
 		return s.store.ListMulticaProjects(ctx, false)
 	}
 	return s.store.ListMemberMulticaProjects(ctx, p.Member.ID)
@@ -1103,6 +1107,48 @@ func availableTransitions(status, launchedAt, feedback string) []string {
 		out = append(out, to)
 	}
 	return out
+}
+
+func (s *Service) ArchiveTicket(ctx context.Context, p Principal, ref string, archived bool) (Ticket, error) {
+	if err := s.require(ctx, p, PermReviewTicket, ""); err != nil {
+		return Ticket{}, err
+	}
+	existing, err := s.resolveTicket(ctx, ref)
+	if err != nil {
+		return Ticket{}, err
+	}
+	if err := s.mustViewTicket(ctx, p, existing); err != nil {
+		return Ticket{}, err
+	}
+	var out Ticket
+	err = s.withTx(ctx, func(st *Store) error {
+		if err := st.LockTicket(ctx, existing.ID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return notFound("ticket_not_found", "ticket not found")
+			}
+			return err
+		}
+		t, err := st.SetTicketArchived(ctx, existing.ID, archived)
+		if err != nil {
+			return err
+		}
+		if err := st.InsertTicketActivity(ctx, t.ID, "member", p.UserID, p.Member.ID, p.Member.Name, "field_changed", map[string]any{
+			"fields": []string{"archived_at"},
+			"values": map[string]any{"archived_at": t.ArchivedAt},
+		}); err != nil {
+			return err
+		}
+		out = t
+		return nil
+	})
+	if err != nil {
+		return Ticket{}, err
+	}
+	s.publishTicketUpdated(out.ID, []string{"archived"})
+	tasks, _ := s.store.ListTasks(ctx, out.ID)
+	out.Tasks = tasks
+	out.AvailableTransitions = availableTransitions(out.Status, out.ActualLaunchedAt, out.AcceptanceFeedback)
+	return out, nil
 }
 
 func (s *Service) UpdateTicket(ctx context.Context, p Principal, ref string, in UpdateTicketInput) (Ticket, error) {

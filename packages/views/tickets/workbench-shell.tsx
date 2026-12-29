@@ -48,6 +48,7 @@ import { TicketSettingsSidebar } from "./components/ticket-settings-layout";
 import { TicketSearchDialog } from "./components/ticket-search-dialog";
 import { IssuesEntryIcon } from "./components/ticket-icons";
 import { InitialAvatar } from "./labels";
+import { refreshTicketSummaryFromApi } from "./api-sync";
 import { useSurveyInboxItems } from "./survey-inbox";
 import {
   getTicketSummary,
@@ -119,6 +120,7 @@ export function TicketWorkbenchShell({
     view ? `${ticketPaths.ticketsTasks()}?view=${view}` : ticketPaths.ticketsTasks();
   const userName = user?.name || user?.email || "";
   const [lastWorkspaceSlug, setLastWorkspaceSlug] = useState("");
+  const [, setSummaryRevision] = useState(0);
   const [createOpen, setCreateOpen] = useState(false);
   const [createExpanded, setCreateExpanded] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -145,6 +147,16 @@ export function TicketWorkbenchShell({
   useEffect(() => {
     setLastWorkspaceSlug(readLastWorkspaceSlug());
   }, []);
+  useEffect(() => {
+    if (getTicketSummary()) return;
+    let activeRequest = true;
+    void refreshTicketSummaryFromApi().then((ok) => {
+      if (activeRequest && ok) setSummaryRevision((value) => value + 1);
+    });
+    return () => {
+      activeRequest = false;
+    };
+  }, [active]);
   const issuesHref = lastWorkspaceSlug
     ? paths.workspace(lastWorkspaceSlug).issues()
     : "/issues";
@@ -154,10 +166,11 @@ export function TicketWorkbenchShell({
   const plans = listPlans();
   const versions = listVersions();
   const memberCount = listMembers().length;
-  const allTicketCount = ticketSummary?.total ?? tickets.length;
+  const activeTickets = tickets.filter((ticket) => !ticket.archivedAt);
+  const allTicketCount = ticketSummary?.total ?? activeTickets.length;
   const noProjectCount =
     ticketSummary?.noProject ??
-    tickets.filter((ticket) => !ticket.projectId).length;
+    activeTickets.filter((ticket) => !ticket.projectId).length;
   const spaceTitle =
     active === "dashboard"
       ? t(($) => $.nav.dashboard)
@@ -179,6 +192,35 @@ export function TicketWorkbenchShell({
   const canViewPermissions = ticketRoleCanManagePermissions(
     currentMember?.role,
   );
+  const sameMember = (
+    id: string | undefined,
+    name: string | undefined,
+    email?: string,
+  ): boolean => {
+    if (!currentMember) return false;
+    if (id && (id === currentMember.id || id === currentMember.userId)) return true;
+    if (name && (name === currentMember.name || name === currentMember.email)) return true;
+    if (email && currentMember.email) {
+      return email.toLowerCase() === currentMember.email.toLowerCase();
+    }
+    return false;
+  };
+  const surveyCount = ticketSummary?.surveyCount ?? 0;
+  const summaryAssignedCount = ticketSummary?.assignedCount;
+  const summarySubmittedCount = ticketSummary?.submittedCount;
+  const assignedToMeCount =
+    summaryAssignedCount ??
+    activeTickets.filter(
+      (ticket) =>
+        ticket.assigneeType !== "agent" &&
+        ticket.assigneeType !== "none" &&
+        sameMember(ticket.assigneeMemberId, ticket.assignee),
+    ).length;
+  const submittedByMeCount =
+    summarySubmittedCount ??
+    activeTickets.filter((ticket) =>
+      sameMember(ticket.reporterId, ticket.reporterName, ticket.reporterEmail),
+    ).length;
   const restrictedNav = ticketRoleIsRestrictedNav(currentMember?.role);
   const canEnterIssues = ticketRoleCanEnterIssues(currentMember?.role);
   const canSubmitTicket = roleHasPermission(
@@ -455,6 +497,7 @@ export function TicketWorkbenchShell({
                           label={t(($) => $.nav.submitted)}
                           active
                           icon={<Send />}
+                          trailing={<PanelCount value={submittedByMeCount} />}
                         />
                       </PanelList>
                     </PanelSection>
@@ -477,18 +520,21 @@ export function TicketWorkbenchShell({
                         label={t(($) => $.nav.mine)}
                         active={!onTasksPage && scopeParam === "mine"}
                         icon={<CircleUser />}
+                        trailing={<PanelCount value={assignedToMeCount} />}
                       />
                       <PanelLink
                         href={`${ticketPaths.tickets()}?scope=submitted`}
                         label={t(($) => $.nav.submitted)}
                         active={!onTasksPage && scopeParam === "submitted"}
                         icon={<Send />}
+                        trailing={<PanelCount value={submittedByMeCount} />}
                       />
                       <PanelLink
                         href={ticketPaths.ticketsSurveys()}
                         label={t(($) => $.survey_info.title)}
                         active={onSurveyListPage}
                         icon={<FileText />}
+                        trailing={<PanelCount value={surveyCount} />}
                       />
                     </PanelList>
                   </PanelSection>

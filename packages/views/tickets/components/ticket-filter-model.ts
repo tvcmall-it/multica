@@ -123,6 +123,8 @@ export interface TicketFilterState extends TicketSimpleFilterFields {
   negatedFilters: TicketFilterDimension[];
   advancedFilter: TicketAdvancedFilterGroup | null;
   dateFilter: TicketFilterDate | null;
+  includeArchived: boolean;
+  onlyArchived: boolean;
 }
 
 export interface TicketDimensionCondition {
@@ -168,6 +170,8 @@ export function createEmptyTicketFilterState(): TicketFilterState {
     negatedFilters: [],
     advancedFilter: null,
     dateFilter: null,
+    includeArchived: false,
+    onlyArchived: false,
   };
 }
 
@@ -686,6 +690,8 @@ export function matchesTicketFilter(
   filters: TicketFilterState,
   context: TicketFilterContext,
 ): boolean {
+  if (filters.onlyArchived && !ticket.archivedAt) return false;
+  if (ticket.archivedAt && !filters.includeArchived && !filters.onlyArchived) return false;
   const today = context.today ?? todayDateOnly();
   const negated = new Set(filters.negatedFilters);
   const passes = (dimension: TicketFilterDimension, matched: boolean) =>
@@ -762,6 +768,7 @@ export function countActiveTicketFilters(filters: TicketFilterState): number {
   if (filters.expectedLaunchFilters.length > 0) count++;
   count += countAdvancedConditions(filters.advancedFilter);
   if (filters.dateFilter) count++;
+  if (filters.includeArchived || filters.onlyArchived) count++;
   return count;
 }
 

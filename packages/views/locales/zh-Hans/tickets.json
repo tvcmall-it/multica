@@ -388,7 +388,11 @@
     "requirement_choose_existing_title": "选择已有任务",
     "requirement_pick_existing": "从已有任务选择",
     "requirement_workspace": "工作空间",
-    "pinned_comments": "置顶评论"
+    "pinned_comments": "置顶评论",
+    "archived_banner": "该需求已归档，取消归档后可继续操作。",
+    "unarchive": "取消归档",
+    "archived_label": "已归档",
+    "related_project": "相关项目"
   },
   "convert": {
     "title": "创建 Multica 任务",
@@ -573,7 +577,11 @@
     "expected_launch_set": "期望上线时间设为 {{date}}",
     "expected_launch_removed": "期望上线时间已清除",
     "actual_launch_set": "实际上线时间设为 {{date}}",
-    "actual_launch_removed": "移除了实际上线时间"
+    "actual_launch_removed": "移除了实际上线时间",
+    "ticket_archived": "归档了需求",
+    "ticket_unarchived": "取消了需求归档",
+    "survey_sent": "发送了满意度问卷",
+    "survey_submitted": "提交了满意度问卷"
   },
   "settings": {
     "search": "搜索设置",
@@ -683,7 +691,10 @@
     "value_expected": "符合预期",
     "value_below": "低于预期",
     "optimization_yes": "有",
-    "optimization_no": "没有"
+    "optimization_no": "没有",
+    "search_placeholder": "搜索需求编号、标题、系统或负责人...",
+    "filter_project": "涉及系统",
+    "filter_owner": "负责人"
   },
   "discussion": {
     "title": "讨论",
@@ -1030,7 +1041,11 @@
     "title_link_copied": "带标题链接已复制",
     "identifier_copied": "编号已复制",
     "pinned": "已固定到侧边栏",
-    "unpinned": "已取消固定"
+    "unpinned": "已取消固定",
+    "archive": "归档",
+    "unarchive": "取消归档",
+    "archived_toast": "需求已归档",
+    "unarchived_toast": "需求已取消归档"
   },
   "filters": {
     "tooltip": "筛选",
@@ -1051,7 +1066,7 @@
     "section_creator": "提报者",
     "section_relation": "任务关系",
     "section_project": "项目",
-    "section_project_status": "项目状态",
+    "section_project_status": "所属项目状态",
     "section_due_date": "截止日期",
     "section_expected_launch": "期望上线时间",
     "section_date": "日期",
@@ -1128,7 +1143,10 @@
     "advanced_group_match_trailing": "条件",
     "advanced_group_hint": "组内条件之间用\"{{word}}\"连接",
     "advanced_add_to_group": "添加到条件组",
-    "advanced_turn_into_group": "转为条件组"
+    "advanced_turn_into_group": "转为条件组",
+    "include_archived": "包含已归档",
+    "archived_section": "归档",
+    "only_archived": "仅看已归档"
   },
   "search": {
     "title": "需求搜索",

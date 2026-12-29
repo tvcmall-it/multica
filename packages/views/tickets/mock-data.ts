@@ -2414,6 +2414,7 @@ seedRequirements.push(
 export interface TicketMutationSync {
   onCreateTicket?: (input: CreateTicketInput, ticket: Ticket) => void;
   onUpdateTicket?: (ticket: Ticket, previous: Ticket, patch: Partial<Ticket>) => void;
+  onArchiveTicket?: (ticket: Ticket, archived: boolean) => void;
   onSetSubscription?: (ticket: Ticket, subscribed: boolean, memberId?: string) => void;
   onLinkIssues?: (ticket: Ticket, project: Project, requirements: Requirement[], issues: LinkedIssue[]) => void;
   onNewIssue?: (ticket: Ticket, project: Project, result: { requirement: Requirement; issue: LinkedIssue }, input: { title: string; description?: string; versionId?: string; startDev?: boolean; status?: IssueStatus; priority?: TicketPriority; assignee?: string; actor?: string }) => void;
@@ -2447,6 +2448,10 @@ export interface TicketDataSnapshot {
   plans: ProductPlan[];
   versions: ProjectVersion[];
   releases: Release[];
+}
+
+export function replaceTicketProjects(nextProjects: Project[]): void {
+  projects = nextProjects;
 }
 
 /** Replaces the local view-model cache with data loaded from /api/tickets/v1. */
@@ -2516,6 +2521,9 @@ export interface TicketSummarySnapshot {
   total: number;
   noProject: number;
   projects: Record<string, number>;
+  surveyCount?: number;
+  assignedCount?: number;
+  submittedCount?: number;
 }
 
 let ticketSummary: TicketSummarySnapshot | null = null;
@@ -2950,6 +2958,50 @@ export function setTicketSubscription(
     );
   }
   return next;
+}
+
+export function setTicketArchived(
+  id: string,
+  archived: boolean,
+  memberId?: string,
+): Ticket | undefined {
+  const existing = findMockTicket(id);
+  if (!existing) return undefined;
+  if (Boolean(existing.archivedAt) === archived) return existing;
+  const updated = updateTicket(id, {
+    archivedAt: archived ? new Date().toISOString() : undefined,
+  });
+  if (updated) {
+    if (ticketSummary) {
+      const delta = archived ? -1 : 1;
+      ticketSummary = {
+        ...ticketSummary,
+        total: Math.max(0, ticketSummary.total + delta),
+        noProject: updated.projectId
+          ? ticketSummary.noProject
+          : Math.max(0, ticketSummary.noProject + delta),
+        projects: updated.projectId
+          ? {
+              ...ticketSummary.projects,
+              [updated.projectId]: Math.max(
+                0,
+                (ticketSummary.projects[updated.projectId] ?? 0) + delta,
+              ),
+            }
+          : ticketSummary.projects,
+        assignedCount:
+          memberId && updated.assigneeMemberId === memberId
+            ? Math.max(0, (ticketSummary.assignedCount ?? 0) + delta)
+            : ticketSummary.assignedCount,
+        submittedCount:
+          memberId && updated.reporterId === memberId
+            ? Math.max(0, (ticketSummary.submittedCount ?? 0) + delta)
+            : ticketSummary.submittedCount,
+      };
+    }
+    mutationSync?.onArchiveTicket?.(updated, archived);
+  }
+  return updated;
 }
 
 export function appendTicketEvent(id: string, event: Omit<TicketActivity, "id" | "at"> & { at?: string }): Ticket | undefined {

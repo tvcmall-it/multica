@@ -64,7 +64,9 @@ export function TicketsPlanningPage() {
   const { searchParams } = useNavigation();
   const projectParam = searchParams.get("project") ?? "";
   const [plans, setPlans] = useState<ProductPlan[]>(() => listPlans());
-  const [tickets, setTickets] = useState<Ticket[]>(() => listTickets());
+  const [tickets, setTickets] = useState<Ticket[]>(() =>
+    listTickets().filter((ticket) => !ticket.archivedAt),
+  );
   const [selectedPlanId, setSelectedPlanId] = useState<string>(() => listPlans()[0]?.id ?? "");
   const [addOpen, setAddOpen] = useState(false);
   const [addQuery, setAddQuery] = useState("");
@@ -78,7 +80,7 @@ export function TicketsPlanningPage() {
 
   const refresh = () => {
     setPlans(listPlans());
-    setTickets(listTickets());
+    setTickets(listTickets().filter((ticket) => !ticket.archivedAt));
   };
 
 

@@ -150,6 +150,8 @@ export interface TicketActivity {
     | "requirement_created"
     | "requirement_removed"
     | "online_fix_created"
+    | "survey_sent"
+    | "survey_submitted"
     | "comment"
     | "field_changed";
   detail?: string;
@@ -328,6 +330,7 @@ export interface Ticket {
   estimatedPoints: number;
   createdAt: string;
   updatedAt: string;
+  archivedAt?: string;
   planIds: string[];
   versionId?: string;
   /** Ticket this ticket was created from, e.g. an online fix ticket's source ticket. */

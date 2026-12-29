@@ -1,6 +1,7 @@
 package tickets
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -8,8 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +24,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/dingtalklogin"
-	dingtalk "github.com/multica-ai/multica/server/internal/integrations/dingtalk"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
@@ -30,6 +34,14 @@ const (
 	surveyTokenTTL         = 30 * 24 * time.Hour
 	surveyPollInterval     = time.Minute
 	surveyDeliveryInterval = 15 * time.Second
+
+	envSurveyDingTalkRobotCode = "DINGTALK_SURVEY_ROBOT_CODE"
+	envSurveyDingTalkBaseURL   = "TICKET_SURVEY_BASE_URL"
+
+	surveyDirectoryCacheTTL = 5 * time.Minute
+	surveyDirectoryWorkers  = 8
+	surveyDirectoryMaxDepts = 2000
+	surveyDirectoryMaxPages = 50
 )
 
 var (
@@ -40,12 +52,53 @@ var (
 type surveyDingTalkSender struct {
 	config      dingtalklogin.Config
 	loginClient *dingtalklogin.Client
-	apiClient   *dingtalk.Client
+	httpClient  *http.Client
+	robotCode   string
 	now         func() time.Time
 
 	mu              sync.Mutex
 	appAccessToken  string
 	appTokenExpires time.Time
+
+	directoryMu       sync.Mutex
+	directoryIndex    map[string][]string
+	directoryExpires  time.Time
+	mailLookupLimiter surveyOAPIRateLimiter
+}
+
+// surveyOAPIRateLimiter spaces directory API calls so a full org walk stays
+// under DingTalk's per-interface QPS limit (40 requests/second).
+type surveyOAPIRateLimiter struct {
+	mu       sync.Mutex
+	next     time.Time
+	interval time.Duration
+}
+
+func (l *surveyOAPIRateLimiter) wait(ctx context.Context) error {
+	l.mu.Lock()
+	interval := l.interval
+	if interval <= 0 {
+		interval = 50 * time.Millisecond
+	}
+	now := time.Now()
+	at := l.next
+	if at.Before(now) {
+		at = now
+	}
+	l.next = at.Add(interval)
+	l.mu.Unlock()
+	delay := time.Until(at)
+	if delay <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func newSurveyDingTalkSender(now func() time.Time) *surveyDingTalkSender {
@@ -57,7 +110,8 @@ func newSurveyDingTalkSender(now func() time.Time) *surveyDingTalkSender {
 	return &surveyDingTalkSender{
 		config:      cfg,
 		loginClient: dingtalklogin.NewClient(httpClient),
-		apiClient:   dingtalk.NewClient(httpClient, cfg.APIBase),
+		httpClient:  httpClient,
+		robotCode:   strings.TrimSpace(os.Getenv(envSurveyDingTalkRobotCode)),
 		now:         now,
 	}
 }
@@ -100,61 +154,399 @@ func (s *surveyDingTalkSender) resolveByEmail(ctx context.Context, email string)
 	if email == "" {
 		return "", fmt.Errorf("%w: submitter email is empty", errSurveyDingTalkRecipient)
 	}
-	appToken, err := s.appToken(ctx)
-	if err != nil {
-		return "", err
-	}
-	users, err := s.loginClient.FindUsersByEmail(ctx, s.config, appToken, email)
-	if err != nil {
-		return "", fmt.Errorf("resolve DingTalk recipient by email: %w", err)
-	}
-	ids := make(map[string]struct{}, len(users))
-	for _, user := range users {
-		if id := strings.TrimSpace(user.UserID); id != "" {
-			ids[id] = struct{}{}
-			continue
+	index, cached := s.cachedDirectoryIndex()
+	if !cached {
+		appToken, err := s.appToken(ctx)
+		if err != nil {
+			return "", err
 		}
-		if unionID := strings.TrimSpace(user.UnionID); unionID != "" {
-			id, resolveErr := s.loginClient.GetUserIDByUnionID(ctx, s.config, appToken, unionID)
-			if resolveErr != nil {
-				return "", fmt.Errorf("resolve DingTalk unionid %q: %w", unionID, resolveErr)
-			}
-			if id = strings.TrimSpace(id); id != "" {
-				ids[id] = struct{}{}
-			}
+		index, err = s.loadDirectoryIndex(ctx, appToken)
+		if err != nil {
+			return "", fmt.Errorf("resolve DingTalk recipient by email: %w", err)
 		}
+		s.cacheDirectoryIndex(index)
 	}
+	ids := index[email]
 	if len(ids) == 0 {
 		return "", fmt.Errorf("%w: no exact DingTalk directory match for %q", errSurveyDingTalkRecipient, email)
 	}
 	if len(ids) > 1 {
 		return "", fmt.Errorf("%w: email %q matched %d DingTalk users", errSurveyDingTalkRecipient, email, len(ids))
 	}
-	for id := range ids {
-		return id, nil
-	}
-	return "", fmt.Errorf("%w: empty DingTalk userid", errSurveyDingTalkRecipient)
+	return ids[0], nil
 }
 
-func (s *surveyDingTalkSender) send(ctx context.Context, userID, content string) error {
+type dingTalkDirectoryUser struct {
+	UserID   string `json:"userid"`
+	UnionID  string `json:"unionid"`
+	Email    string `json:"email"`
+	OrgEmail string `json:"org_email"`
+}
+
+func (s *surveyDingTalkSender) cachedDirectoryIndex() (map[string][]string, bool) {
+	s.directoryMu.Lock()
+	defer s.directoryMu.Unlock()
+	now := s.now
+	if now == nil {
+		now = time.Now
+	}
+	if s.directoryIndex == nil || !now().Before(s.directoryExpires) {
+		return nil, false
+	}
+	return s.directoryIndex, true
+}
+
+func (s *surveyDingTalkSender) cacheDirectoryIndex(index map[string][]string) {
+	s.directoryMu.Lock()
+	defer s.directoryMu.Unlock()
+	now := s.now
+	if now == nil {
+		now = time.Now
+	}
+	s.directoryIndex = index
+	s.directoryExpires = now().Add(surveyDirectoryCacheTTL)
+}
+
+// loadDirectoryIndex walks every department under the root department and
+// indexes employees by lower-cased email and org_email. The DingTalk user/list
+// API only returns one department's users at a time, and most organizations
+// keep all employees in sub-departments.
+func (s *surveyDingTalkSender) loadDirectoryIndex(ctx context.Context, appToken string) (map[string][]string, error) {
+	deptIDs, err := s.walkDepartments(ctx, appToken)
+	if err != nil {
+		return nil, err
+	}
+	var mu sync.Mutex
+	var firstErr error
+	users := make([]dingTalkDirectoryUser, 0, 256)
+	sem := make(chan struct{}, surveyDirectoryWorkers)
+	var wg sync.WaitGroup
+	for _, deptID := range deptIDs {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		wg.Add(1)
+		go func(deptID int64) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			cursor := int64(0)
+			for page := 0; page < surveyDirectoryMaxPages; page++ {
+				var result struct {
+					HasMore    bool                    `json:"has_more"`
+					NextCursor int64                   `json:"next_cursor"`
+					List       []dingTalkDirectoryUser `json:"list"`
+				}
+				if callErr := s.callOAPI(ctx, appToken, "/topapi/v2/user/list", map[string]any{
+					"dept_id": deptID,
+					"cursor":  cursor,
+					"size":    int64(100),
+				}, &result); callErr != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = callErr
+					}
+					mu.Unlock()
+					return
+				}
+				mu.Lock()
+				users = append(users, result.List...)
+				mu.Unlock()
+				if !result.HasMore || result.NextCursor == cursor {
+					return
+				}
+				cursor = result.NextCursor
+			}
+		}(deptID)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	sets := make(map[string]map[string]struct{})
+	unionSets := make(map[string]map[string]struct{})
+	addTo := func(target map[string]map[string]struct{}, email, id string) {
+		if email == "" || id == "" {
+			return
+		}
+		if target[email] == nil {
+			target[email] = make(map[string]struct{})
+		}
+		target[email][id] = struct{}{}
+	}
+	for _, user := range users {
+		emails := make([]string, 0, 2)
+		for _, raw := range []string{user.Email, user.OrgEmail} {
+			if email := strings.ToLower(strings.TrimSpace(raw)); email != "" {
+				emails = append(emails, email)
+			}
+		}
+		if id := strings.TrimSpace(user.UserID); id != "" {
+			for _, email := range emails {
+				addTo(sets, email, id)
+			}
+			continue
+		}
+		if unionID := strings.TrimSpace(user.UnionID); unionID != "" {
+			for _, email := range emails {
+				addTo(unionSets, email, unionID)
+			}
+		}
+	}
+	for email, unionIDs := range unionSets {
+		for unionID := range unionIDs {
+			id, resolveErr := s.loginClient.GetUserIDByUnionID(ctx, s.config, appToken, unionID)
+			if resolveErr != nil {
+				return nil, fmt.Errorf("resolve DingTalk unionid %q: %w", unionID, resolveErr)
+			}
+			addTo(sets, email, strings.TrimSpace(id))
+		}
+	}
+	index := make(map[string][]string, len(sets))
+	for email, ids := range sets {
+		out := make([]string, 0, len(ids))
+		for id := range ids {
+			out = append(out, id)
+		}
+		sort.Strings(out)
+		index[email] = out
+	}
+	return index, nil
+}
+
+func (s *surveyDingTalkSender) walkDepartments(ctx context.Context, appToken string) ([]int64, error) {
+	visited := map[int64]bool{1: true}
+	all := []int64{1}
+	frontier := []int64{1}
+	for len(frontier) > 0 {
+		var mu sync.Mutex
+		var next []int64
+		var firstErr error
+		sem := make(chan struct{}, surveyDirectoryWorkers)
+		var wg sync.WaitGroup
+		for _, deptID := range frontier {
+			wg.Add(1)
+			go func(deptID int64) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				var children []struct {
+					DeptID int64 `json:"dept_id"`
+				}
+				if callErr := s.callOAPI(ctx, appToken, "/topapi/v2/department/listsub", map[string]any{
+					"dept_id": deptID,
+				}, &children); callErr != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = callErr
+					}
+					mu.Unlock()
+					return
+				}
+				mu.Lock()
+				for _, child := range children {
+					if child.DeptID == 0 || visited[child.DeptID] {
+						continue
+					}
+					visited[child.DeptID] = true
+					next = append(next, child.DeptID)
+					all = append(all, child.DeptID)
+				}
+				mu.Unlock()
+			}(deptID)
+		}
+		wg.Wait()
+		if firstErr != nil {
+			return nil, firstErr
+		}
+		if len(all) >= surveyDirectoryMaxDepts {
+			break
+		}
+		frontier = next
+	}
+	return all, nil
+}
+
+func (s *surveyDingTalkSender) callOAPI(ctx context.Context, accessToken, path string, payload, out any) error {
+	base := strings.TrimRight(strings.TrimSpace(s.config.OAPIBase), "/")
+	if base == "" {
+		base = "https://oapi.dingtalk.com"
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("encode DingTalk %s request: %w", path, err)
+	}
+	endpoint := base + path + "?access_token=" + url.QueryEscape(accessToken)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if err := s.mailLookupLimiter.wait(ctx); err != nil {
+		return err
+	}
+	client := s.httpClient
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("DingTalk %s request: %w", path, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return fmt.Errorf("read DingTalk %s response: %w", path, err)
+	}
+	var envelope struct {
+		ErrCode int             `json:"errcode"`
+		ErrMsg  string          `json:"errmsg"`
+		Result  json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return fmt.Errorf("DingTalk %s: http %d: %w", path, resp.StatusCode, err)
+	}
+	if resp.StatusCode != http.StatusOK || envelope.ErrCode != 0 {
+		return fmt.Errorf("DingTalk %s: http %d errcode=%d errmsg=%q", path, resp.StatusCode, envelope.ErrCode, envelope.ErrMsg)
+	}
+	if out != nil && len(envelope.Result) > 0 && string(envelope.Result) != "null" {
+		if err := json.Unmarshal(envelope.Result, out); err != nil {
+			return fmt.Errorf("decode DingTalk %s result: %w", path, err)
+		}
+	}
+	return nil
+}
+
+func (s *surveyDingTalkSender) apiBase() string {
+	if base := strings.TrimRight(strings.TrimSpace(s.config.APIBase), "/"); base != "" {
+		return base
+	}
+	return "https://api.dingtalk.com"
+}
+
+func (s *surveyDingTalkSender) invalidateAppToken() {
+	s.mu.Lock()
+	s.appAccessToken = ""
+	s.appTokenExpires = time.Time{}
+	s.mu.Unlock()
+}
+
+func (s *surveyDingTalkSender) send(ctx context.Context, userID string, card surveyDingTalkCard) error {
 	if !s.configured() {
 		return errSurveyDingTalkNotConfigured
+	}
+	if strings.TrimSpace(s.robotCode) == "" {
+		return fmt.Errorf("%w: %s is empty", errSurveyDingTalkNotConfigured, envSurveyDingTalkRobotCode)
 	}
 	if strings.TrimSpace(userID) == "" {
 		return fmt.Errorf("%w: DingTalk userid is empty", errSurveyDingTalkRecipient)
 	}
-	if s.apiClient == nil {
-		return errors.New("DingTalk OpenAPI client is unavailable")
+	outTrackID, err := randomSurveyCardTrackID()
+	if err != nil {
+		return err
 	}
-	_, err := s.apiClient.SendMarkdownToUser(ctx, s.config.ClientID, s.config.ClientID, s.config.ClientSecret, userID, "上线回访问卷", content)
-	return err
+	messages, err := buildSurveyA2UIMessages(outTrackID, card)
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(map[string]any{
+		"outTrackId":              outTrackID,
+		"protocolVersion":         "1.0",
+		"aicardVersion":           "V0.8",
+		"openSpaceId":             "dtv1.card//IM_ROBOT." + userID,
+		"userIdType":              1,
+		"imRobotOpenSpaceModel":   map[string]any{"supportForward": true},
+		"imRobotOpenDeliverModel": map[string]any{"spaceType": "IM_ROBOT", "robotCode": s.robotCode},
+		"a2uiMessages":            messages,
+		"summary":                 card.Title,
+		"flowStatus":              "FINISH",
+	})
+	if err != nil {
+		return fmt.Errorf("marshal survey message: %w", err)
+	}
+	endpoint := s.apiBase() + "/v1.0/card/ai/instances/createAndDeliver"
+	client := s.httpClient
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		token, tokenErr := s.appToken(ctx)
+		if tokenErr != nil {
+			return tokenErr
+		}
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		if reqErr != nil {
+			return reqErr
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-acs-dingtalk-access-token", token)
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			return fmt.Errorf("DingTalk robot send: %w", doErr)
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return fmt.Errorf("read DingTalk robot send response: %w", readErr)
+		}
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			s.invalidateAppToken()
+			lastErr = errors.New("DingTalk robot send: http 401")
+			continue
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			var apiErr struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(raw, &apiErr)
+			return fmt.Errorf("DingTalk robot send: http %d code=%q message=%q", resp.StatusCode, apiErr.Code, apiErr.Message)
+		}
+		var result struct {
+			Success bool   `json:"success"`
+			Code    string `json:"code"`
+			Message string `json:"message"`
+			Result  struct {
+				DeliverResults []struct {
+					Success  bool   `json:"success"`
+					ErrorMsg string `json:"errorMsg"`
+				} `json:"deliverResults"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(raw, &result); err != nil {
+			return fmt.Errorf("decode DingTalk robot send response: %w", err)
+		}
+		if !result.Success {
+			return fmt.Errorf("DingTalk robot send: code=%q message=%q", result.Code, result.Message)
+		}
+		if len(result.Result.DeliverResults) == 0 {
+			return errors.New("DingTalk robot send: missing deliverResults")
+		}
+		for _, delivered := range result.Result.DeliverResults {
+			if !delivered.Success {
+				return fmt.Errorf("DingTalk robot send: deliver failed: %s", delivered.ErrorMsg)
+			}
+		}
+		return nil
+	}
+	return lastErr
+}
+
+func randomSurveyCardTrackID() (string, error) {
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("generate survey card track id: %w", err)
+	}
+	return "survey_" + hex.EncodeToString(raw), nil
 }
 
 type surveyFollowupService struct {
-	pool     *pgxpool.Pool
-	now      func() time.Time
-	dingtalk *surveyDingTalkSender
-	once     sync.Once
+	pool            *pgxpool.Pool
+	now             func() time.Time
+	dingtalk        *surveyDingTalkSender
+	once            sync.Once
+	onTicketUpdated func(ticketID string, changed []string)
 }
 
 type surveyFollowup struct {
@@ -269,6 +661,127 @@ func surveyRetryDelay(attempt int) time.Duration {
 	}
 }
 
+type surveyDingTalkCard struct {
+	Title        string
+	TicketNumber string
+	TicketTitle  string
+	OwnerName    string
+	LaunchedAt   string
+	Deadline     string
+	SurveyURL    string
+}
+
+func (s *surveyFollowupService) surveyDingTalkCard(ctx context.Context, f surveyFollowup, token string) surveyDingTalkCard {
+	var ticketNumber, ticketTitle, ownerName, launchedAt string
+	if err := s.pool.QueryRow(ctx, `
+		SELECT t.ticket_number, t.title,
+		       COALESCE(
+		           NULLIF(t.assignee_name, ''),
+		           (
+		               SELECT COALESCE(NULLIF(u.name, ''), u.email, '')
+		               FROM tk.ticket_member m
+		               JOIN public."user" u ON u.id = m.user_id
+		               WHERE m.id = t.assignee_member_id
+		           ),
+		           ''
+		       ),
+		       COALESCE(to_char(t.actual_launched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), '')
+		FROM tk.ticket t WHERE t.id = $1`, f.TicketID).Scan(&ticketNumber, &ticketTitle, &ownerName, &launchedAt); err != nil {
+		slog.Warn("survey ticket details lookup failed", "ticket_id", util.UUIDToString(f.TicketID), "error", err)
+	}
+	title := "上线回访问卷待填写"
+	if v := strings.TrimSpace(ticketNumber); v != "" {
+		title = v + " 上线回访问卷待填写"
+	}
+	deadline := ""
+	if !f.TokenExpiresAt.IsZero() {
+		deadline = f.TokenExpiresAt.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02")
+	}
+	return surveyDingTalkCard{
+		Title:        title,
+		TicketNumber: ticketNumber,
+		TicketTitle:  ticketTitle,
+		OwnerName:    ownerName,
+		LaunchedAt:   launchedAt,
+		Deadline:     deadline,
+		SurveyURL:    surveyPublicURL(token),
+	}
+}
+
+// surveyDingTalkLinkURL wraps the survey link in DingTalk's in-app link
+// protocol so a card link opens inside DingTalk instead of an external
+// browser. pc_slide keeps the page in a side panel on desktop clients.
+func surveyDingTalkLinkURL(surveyURL string) string {
+	if strings.HasPrefix(surveyURL, "http://") || strings.HasPrefix(surveyURL, "https://") {
+		return "dingtalk://dingtalkclient/page/link?url=" + url.QueryEscape(surveyURL) + "&pc_slide=true"
+	}
+	return surveyURL
+}
+
+func surveyPublicURL(token string) string {
+	path := "/tickets/surveys/" + token
+	for _, key := range []string{envSurveyDingTalkBaseURL, "MULTICA_APP_URL", "FRONTEND_ORIGIN", "MULTICA_PUBLIC_URL"} {
+		if base := strings.TrimRight(strings.TrimSpace(os.Getenv(key)), "/"); base != "" {
+			return base + path
+		}
+	}
+	return path
+}
+
+func surveyCardValue(value string) string {
+	if v := strings.TrimSpace(value); v != "" {
+		return v
+	}
+	return "—"
+}
+
+func buildSurveyA2UIMessages(surfaceID string, card surveyDingTalkCard) ([]string, error) {
+	ticketNumber := surveyCardValue(card.TicketNumber)
+	ticketTitle := surveyCardValue(card.TicketTitle)
+	ownerName := surveyCardValue(card.OwnerName)
+	launchedAt := surveyCardValue(card.LaunchedAt)
+	deadline := surveyCardValue(card.Deadline)
+	linkURL := surveyDingTalkLinkURL(card.SurveyURL)
+	components := []map[string]any{
+		{"id": "root", "component": "Column", "children": []any{"header", "grid", "titleBlock", "note", "linkBox"}, "gap": 12},
+		{"id": "header", "component": "CardHeader", "title": "上线回访问卷待填写", "theme": "blue", "trailing": "statusTag"},
+		{"id": "statusTag", "component": "Tag", "text": "待填写", "theme": "blue"},
+		{"id": "grid", "component": "GridLayout", "columns": 2, "columnGap": 8, "rowGap": 8, "children": []any{"tileOwner", "tileLaunched", "tileDeadline", "tileNumber"}},
+		{"id": "tileOwner", "component": "Column", "children": []any{"ownerLabel", "ownerValue"}, "backgroundColor": "#F2F6FC", "cornerRadius": 8, "padding": 10, "gap": 4},
+		{"id": "ownerLabel", "component": "Text", "text": "负责 ITBP", "variant": "caption", "colorToken": "common_level2_base_color"},
+		{"id": "ownerValue", "component": "Text", "text": ownerName, "bold": true, "colorToken": "theme_primary1_color", "maxLine": 2},
+		{"id": "tileLaunched", "component": "Column", "children": []any{"launchedLabel", "launchedValue"}, "backgroundColor": "#F2F6FC", "cornerRadius": 8, "padding": 10, "gap": 4},
+		{"id": "launchedLabel", "component": "Text", "text": "上线时间", "variant": "caption", "colorToken": "common_level2_base_color"},
+		{"id": "launchedValue", "component": "Text", "text": launchedAt, "bold": true, "colorToken": "theme_primary1_color"},
+		{"id": "tileDeadline", "component": "Column", "children": []any{"deadlineLabel", "deadlineValue"}, "backgroundColor": "#F2F6FC", "cornerRadius": 8, "padding": 10, "gap": 4},
+		{"id": "deadlineLabel", "component": "Text", "text": "问卷截止", "variant": "caption", "colorToken": "common_level2_base_color"},
+		{"id": "deadlineValue", "component": "Text", "text": deadline, "bold": true, "colorToken": "theme_primary1_color"},
+		{"id": "tileNumber", "component": "Column", "children": []any{"numberLabel", "numberValue"}, "backgroundColor": "#F2F6FC", "cornerRadius": 8, "padding": 10, "gap": 4},
+		{"id": "numberLabel", "component": "Text", "text": "需求编号", "variant": "caption", "colorToken": "common_level2_base_color"},
+		{"id": "numberValue", "component": "Text", "text": ticketNumber, "bold": true, "colorToken": "theme_primary1_color"},
+		{"id": "titleBlock", "component": "Column", "children": []any{"titleLabel", "titleValue"}, "gap": 4},
+		{"id": "titleLabel", "component": "Text", "text": "需求标题", "variant": "caption", "colorToken": "common_level2_base_color"},
+		{"id": "titleValue", "component": "Text", "text": ticketTitle, "maxLine": 3},
+		{"id": "note", "component": "Markdown", "content": "请点击下方链接填写问卷，感谢你的反馈。", "fallbackMarkdown": "请点击下方链接填写问卷，感谢你的反馈。"},
+		{"id": "linkBox", "component": "Column", "children": []any{"linkText"}, "backgroundColorToken": "extended_blue0_color", "cornerRadius": 8, "padding": 12, "align": "center"},
+		{"id": "linkText", "component": "Markdown", "content": "**[立即填写问卷 →](" + linkURL + ")**", "fallbackMarkdown": "立即填写问卷"},
+	}
+	messages := []map[string]any{
+		{"version": "v1.0", "createSurface": map[string]any{"surfaceId": surfaceID, "catalogId": "https://dingtalk.com/card/a2ui/catalogs/public/catalog.json"}},
+		{"version": "v1.0", "updateDataModel": map[string]any{"surfaceId": surfaceID, "path": "/", "value": map[string]any{}}},
+		{"version": "v1.0", "updateComponents": map[string]any{"surfaceId": surfaceID, "components": components}},
+	}
+	out := make([]string, 0, len(messages))
+	for _, message := range messages {
+		raw, err := json.Marshal(message)
+		if err != nil {
+			return nil, fmt.Errorf("marshal survey card message: %w", err)
+		}
+		out = append(out, string(raw))
+	}
+	return out, nil
+}
+
 func (s *surveyFollowupService) deliver(ctx context.Context) {
 	f, token, ok, err := s.claimDue(ctx)
 	if err != nil {
@@ -282,7 +795,7 @@ func (s *surveyFollowupService) deliver(ctx context.Context) {
 	// so the ticket sidebar can list it without writing to the workspace
 	// issues inbox.
 	_, _ = s.pool.Exec(ctx, `INSERT INTO tk.survey_send_audit(followup_id,channel,attempt,status,error_message) VALUES($1,'ticket',$2,'sent','')`, f.ID, f.Attempts)
-	dingTalkContent := "工单已上线（" + util.UUIDToString(f.TicketID) + "）\n填写问卷：/api/tickets/v1/surveys/" + token
+	card := s.surveyDingTalkCard(ctx, f, token)
 	dingTalkUserID, resolveErr := s.resolveDingTalkRecipient(ctx, f)
 	var dingTalkErr error
 	if resolveErr != nil {
@@ -292,7 +805,7 @@ func (s *surveyFollowupService) deliver(ctx context.Context) {
 		// immediate attempt covers transient transport failures while keeping the
 		// inbox delivery as the primary, independently audited channel.
 		for attempt := 0; attempt < 2; attempt++ {
-			dingTalkErr = s.dingtalk.send(ctx, dingTalkUserID, dingTalkContent)
+			dingTalkErr = s.dingtalk.send(ctx, dingTalkUserID, card)
 			if dingTalkErr == nil {
 				break
 			}
@@ -312,7 +825,23 @@ func (s *surveyFollowupService) deliver(ctx context.Context) {
 	default:
 		_, _ = s.pool.Exec(ctx, `INSERT INTO tk.survey_send_audit(followup_id,channel,attempt,status,error_message) VALUES($1,'dingtalk',$2,'sent','')`, f.ID, f.Attempts)
 	}
-	_, _ = s.pool.Exec(ctx, `UPDATE tk.survey_followups SET status='sent',sent_at=now(),error_message=$2,updated_at=now() WHERE id=$1 AND status='sending'`, f.ID, errorMessage)
+	tag, err := s.pool.Exec(ctx, `UPDATE tk.survey_followups SET status='sent',sent_at=now(),error_message=$2,updated_at=now() WHERE id=$1 AND status='sending'`, f.ID, errorMessage)
+	if err == nil && tag.RowsAffected() > 0 {
+		ticketID := util.UUIDToString(f.TicketID)
+		payload, _ := json.Marshal(map[string]any{
+			"followup_id": util.UUIDToString(f.ID),
+			"status":      "sent",
+		})
+		if _, err := s.pool.Exec(ctx, `INSERT INTO tk.ticket_activity
+			(ticket_id, actor_type, actor_user_id, actor_member_id, actor_name, action, payload)
+			VALUES ($1::uuid, 'system', NULL, NULL, 'Multica', 'survey_sent', $2::jsonb)`,
+			ticketID, string(payload)); err != nil {
+			slog.Warn("survey sent activity insert failed", "ticket_id", ticketID, "error", err)
+		}
+		if s.onTicketUpdated != nil {
+			s.onTicketUpdated(ticketID, []string{"survey", "survey_sent"})
+		}
+	}
 }
 
 // resolveDingTalkRecipient first uses the durable channel binding captured by
@@ -488,6 +1017,7 @@ func (h *Handler) handleSurveyResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var completedAt time.Time
+	inserted := false
 	err = tx.QueryRow(r.Context(), `SELECT submitted_at FROM tk.survey_responses WHERE followup_id=$1 ORDER BY submitted_at ASC LIMIT 1`, f.ID).Scan(&completedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, err = tx.Exec(r.Context(), `INSERT INTO tk.survey_responses(followup_id,answers,respondent_ip) VALUES($1,$2::jsonb,$3)`, f.ID, raw, r.RemoteAddr); err != nil {
@@ -495,13 +1025,50 @@ func (h *Handler) handleSurveyResponse(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		completedAt = h.svc.survey.now().UTC()
+		inserted = true
 	} else if err != nil {
 		http.Error(w, "save response failed", http.StatusInternalServerError)
 		return
 	}
+	if inserted {
+		ticketID := util.UUIDToString(f.TicketID)
+		actorMemberID := util.UUIDToString(f.ReporterMemberID)
+		actorUserID := ""
+		actorName := strings.TrimSpace(f.ReporterEmail)
+		if actorMemberID != "" {
+			var uid, name string
+			if lookupErr := tx.QueryRow(r.Context(), `
+				SELECT tm.user_id::text, COALESCE(NULLIF(u.name, ''), NULLIF($2, ''), '')
+				FROM tk.ticket_member tm
+				LEFT JOIN public."user" u ON u.id = tm.user_id
+				WHERE tm.id = $1::uuid`, actorMemberID, f.ReporterEmail).Scan(&uid, &name); lookupErr == nil {
+				actorUserID = uid
+				if name != "" {
+					actorName = name
+				}
+			}
+		}
+		if actorName == "" {
+			actorName = "成员"
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"followup_id": util.UUIDToString(f.ID),
+			"response_at": completedAt.UTC().Format(time.RFC3339),
+		})
+		if _, err = tx.Exec(r.Context(), `INSERT INTO tk.ticket_activity
+			(ticket_id, actor_type, actor_user_id, actor_member_id, actor_name, action, payload)
+			VALUES ($1::uuid, 'member', NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, $4, 'survey_submitted', $5::jsonb)`,
+			ticketID, actorUserID, actorMemberID, actorName, string(payload)); err != nil {
+			http.Error(w, "save response failed", http.StatusInternalServerError)
+			return
+		}
+	}
 	if err = tx.Commit(r.Context()); err != nil {
 		http.Error(w, "save response failed", http.StatusInternalServerError)
 		return
+	}
+	if inserted {
+		h.svc.publishTicketUpdated(util.UUIDToString(f.TicketID), []string{"survey", "survey_submitted"})
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"status": "completed", "completed_at": completedAt})
 }
@@ -564,6 +1131,8 @@ const surveyRecordSelectSQL = `SELECT row_to_json(t) FROM (
 		       f.ticket_id::text AS ticket_id,
 		       t.ticket_number,
 		       t.title AS ticket_title,
+		       COALESCE(t.project_id::text, '') AS project_id,
+		       COALESCE(p.title, '') AS project_name,
 		       COALESCE(
 		           NULLIF(t.assignee_name, ''),
 		           (
@@ -608,6 +1177,7 @@ const surveyRecordSelectSQL = `SELECT row_to_json(t) FROM (
 		       COALESCE(r.answers->>'q09_suggestion', '') AS q09_suggestion
 		FROM tk.survey_followups f
 		JOIN tk.ticket t ON t.id = f.ticket_id
+		LEFT JOIN public.project p ON p.id = t.project_id
 		LEFT JOIN LATERAL (
 			SELECT submitted_at, answers FROM tk.survey_responses
 			WHERE followup_id = f.id

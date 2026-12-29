@@ -388,7 +388,11 @@
     "requirement_choose_existing_title": "Choose an existing task",
     "requirement_pick_existing": "Choose from existing tasks",
     "requirement_workspace": "Workspace",
-    "pinned_comments": "Commentaires épinglés"
+    "pinned_comments": "Commentaires épinglés",
+    "archived_banner": "Cette demande est archivée. Restaurez-la pour continuer à travailler dessus.",
+    "unarchive": "Restaurer",
+    "archived_label": "Archivée",
+    "related_project": "Projet associé"
   },
   "convert": {
     "title": "Create Multica issue",
@@ -575,7 +579,11 @@
     "expected_launch_set": "Expected launch time set to {{date}}",
     "expected_launch_removed": "Expected launch time removed",
     "actual_launch_set": "Date de lancement réelle définie au {{date}}",
-    "actual_launch_removed": "Date de lancement réelle supprimée"
+    "actual_launch_removed": "Date de lancement réelle supprimée",
+    "ticket_archived": "a archivé la demande",
+    "ticket_unarchived": "a restauré la demande depuis les archives",
+    "survey_sent": "a envoyé le questionnaire de satisfaction",
+    "survey_submitted": "a soumis le questionnaire de satisfaction"
   },
   "settings": {
     "search": "Rechercher un paramètre",
@@ -686,7 +694,10 @@
     "value_expected": "Conforme aux attentes",
     "value_below": "En dessous des attentes",
     "optimization_yes": "Oui",
-    "optimization_no": "Non"
+    "optimization_no": "Non",
+    "search_placeholder": "Rechercher un numéro, un titre, un système ou un responsable...",
+    "filter_project": "Système",
+    "filter_owner": "Responsable"
   },
   "discussion": {
     "title": "Discussion",
@@ -1033,7 +1044,11 @@
     "title_link_copied": "Lien avec titre copié",
     "identifier_copied": "Numéro copié",
     "pinned": "Épinglé à la barre latérale",
-    "unpinned": "Désépinglé"
+    "unpinned": "Désépinglé",
+    "archive": "Archiver",
+    "unarchive": "Restaurer",
+    "archived_toast": "Demande archivée",
+    "unarchived_toast": "Demande restaurée"
   },
   "filters": {
     "tooltip": "Filter",
@@ -1134,7 +1149,10 @@
     "advanced_group_match_trailing": "of these",
     "advanced_group_hint": "Conditions in this group are joined with “{{word}}”",
     "advanced_add_to_group": "Add to group",
-    "advanced_turn_into_group": "Turn into group"
+    "advanced_turn_into_group": "Turn into group",
+    "include_archived": "Inclure les archivées",
+    "archived_section": "Archives",
+    "only_archived": "Archivées uniquement"
   },
   "search": {
     "title": "Ticket search",

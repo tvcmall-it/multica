@@ -94,7 +94,9 @@ export function TicketsVersionsPage() {
       : (projects[0]?.id ?? "");
   });
   const [versions, setVersions] = useState<ProjectVersion[]>(() => listVersions());
-  const [tickets, setTickets] = useState<Ticket[]>(() => listTickets());
+  const [tickets, setTickets] = useState<Ticket[]>(() =>
+    listTickets().filter((ticket) => !ticket.archivedAt),
+  );
   const [releases, setReleases] = useState<Release[]>(() => listReleases());
   const [selectedVersionId, setSelectedVersionId] = useState<string>("");
   const [releaseOpen, setReleaseOpen] = useState(false);
@@ -126,7 +128,7 @@ export function TicketsVersionsPage() {
 
   const refresh = () => {
     setVersions(listVersions());
-    setTickets(listTickets());
+    setTickets(listTickets().filter((ticket) => !ticket.archivedAt));
     setReleases(listReleases());
   };
 

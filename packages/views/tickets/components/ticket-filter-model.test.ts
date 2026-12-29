@@ -34,6 +34,21 @@ function seedTicket(id: string): Ticket {
 }
 
 describe("ticket filter model", () => {
+  it("hides archived tickets unless includeArchived is enabled", () => {
+    const ctx = context();
+    const archived = { ...seedTicket("TKT-101"), archivedAt: "2026-12-29T00:00:00Z" };
+    expect(
+      matchesTicketFilter(archived, createEmptyTicketFilterState(), ctx),
+    ).toBe(false);
+    expect(
+      matchesTicketFilter(
+        archived,
+        { ...createEmptyTicketFilterState(), includeArchived: true },
+        ctx,
+      ),
+    ).toBe(true);
+  });
+
   it("filters simple dimensions and facets", () => {
     const ctx = context();
     const tickets = listTickets();

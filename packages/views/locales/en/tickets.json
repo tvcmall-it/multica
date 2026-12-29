@@ -388,7 +388,11 @@
     "requirement_choose_existing_title": "Choose an existing task",
     "requirement_pick_existing": "Choose from existing tasks",
     "requirement_workspace": "Workspace",
-    "pinned_comments": "Pinned comments"
+    "pinned_comments": "Pinned comments",
+    "archived_banner": "This request is archived. Restore it to continue working on it.",
+    "unarchive": "Restore",
+    "archived_label": "Archived",
+    "related_project": "Related project"
   },
   "convert": {
     "title": "Create Multica issue",
@@ -575,7 +579,11 @@
     "expected_launch_set": "Expected launch time set to {{date}}",
     "expected_launch_removed": "Expected launch time removed",
     "actual_launch_set": "Actual launch time set to {{date}}",
-    "actual_launch_removed": "Actual launch time removed"
+    "actual_launch_removed": "Actual launch time removed",
+    "ticket_archived": "archived the request",
+    "ticket_unarchived": "restored the request from archive",
+    "survey_sent": "sent satisfaction survey",
+    "survey_submitted": "submitted satisfaction survey"
   },
   "settings": {
     "search": "Search settings",
@@ -686,7 +694,10 @@
     "value_expected": "Met expectations",
     "value_below": "Below expectations",
     "optimization_yes": "Yes",
-    "optimization_no": "No"
+    "optimization_no": "No",
+    "search_placeholder": "Search ticket number, title, system, or owner...",
+    "filter_project": "System",
+    "filter_owner": "Owner"
   },
   "discussion": {
     "title": "Discussion",
@@ -1033,7 +1044,11 @@
     "title_link_copied": "Title link copied",
     "identifier_copied": "Ticket number copied",
     "pinned": "Pinned to sidebar",
-    "unpinned": "Unpinned from sidebar"
+    "unpinned": "Unpinned from sidebar",
+    "archive": "Archive",
+    "unarchive": "Restore from archive",
+    "archived_toast": "Request archived",
+    "unarchived_toast": "Request restored from archive"
   },
   "filters": {
     "tooltip": "Filter",
@@ -1134,7 +1149,10 @@
     "advanced_group_match_trailing": "of these",
     "advanced_group_hint": "Conditions in this group are joined with “{{word}}”",
     "advanced_add_to_group": "Add to group",
-    "advanced_turn_into_group": "Turn into group"
+    "advanced_turn_into_group": "Turn into group",
+    "include_archived": "Include archived",
+    "archived_section": "Archive",
+    "only_archived": "Only archived"
   },
   "search": {
     "title": "Ticket search",

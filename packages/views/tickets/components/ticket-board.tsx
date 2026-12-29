@@ -4,6 +4,8 @@ import { useState, type DragEvent, type ReactNode } from "react";
 import { Button } from "@multica/ui/components/ui/button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import {
+  Archive,
+  ArchiveRestore,
   CalendarDays,
   CircleAlert,
   FolderKanban,
@@ -42,6 +44,8 @@ export function TicketBoardView({
   tickets,
   onCreate,
   onMoveTicket,
+  onArchive,
+  onUnarchive,
   hiddenStatuses = [],
   showLinkedIssues = true,
   cardProperties = DEFAULT_CARD_PROPERTIES,
@@ -49,6 +53,8 @@ export function TicketBoardView({
   tickets: Ticket[];
   onCreate?: (defaults: { status: TicketStatus }) => void;
   onMoveTicket: (ticketId: string, status: TicketStatus) => void;
+  onArchive?: (ticketId: string) => void;
+  onUnarchive?: (ticketId: string) => void;
   hiddenStatuses?: TicketStatus[];
   showLinkedIssues?: boolean;
   cardProperties?: TicketCardProperties;
@@ -142,6 +148,8 @@ export function TicketBoardView({
                           dragging={draggingId === ticket.id}
                           showLinkedIssues={showLinkedIssues}
                           cardProperties={cardProperties}
+                          onArchive={onArchive}
+                          onUnarchive={onUnarchive}
                           onDragStart={(event) => {
                             setDraggingId(ticket.id);
                             event.dataTransfer.setData("text/plain", ticket.id);
@@ -170,6 +178,8 @@ export function TicketBoardCard({
   dragging = false,
   onDragStart,
   onDragEnd,
+  onArchive,
+  onUnarchive,
   showLinkedIssues = true,
   cardProperties = DEFAULT_CARD_PROPERTIES,
 }: {
@@ -177,6 +187,8 @@ export function TicketBoardCard({
   dragging?: boolean;
   onDragStart?: (event: DragEvent<HTMLAnchorElement>) => void;
   onDragEnd?: () => void;
+  onArchive?: (ticketId: string) => void;
+  onUnarchive?: (ticketId: string) => void;
   showLinkedIssues?: boolean;
   cardProperties?: TicketCardProperties;
 }) {
@@ -199,7 +211,9 @@ export function TicketBoardCard({
       (cardProperties.core && ticket.isCore),
   );
 
+  const archiveAction = ticket.archivedAt ? onUnarchive : onArchive;
   return (
+    <div className="group/card-wrap relative">
     <AppLink
       href={paths.ticketDetail(ticket.id)}
       data-mc="board-card"
@@ -212,6 +226,7 @@ export function TicketBoardCard({
       className={cn(
         "group/card block rounded-board-card border-[0.5px] border-board-card-border bg-board-card py-[var(--board-card-padding-y,var(--space-sm,0.75rem))] px-[var(--board-card-padding-x,0.625rem)] shadow-board-card transition-colors outline-none hover:border-foreground/15 hover:bg-board-card-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
         dragging && "opacity-30",
+        ticket.archivedAt && "opacity-75",
       )}
     >
       <div className="flex items-center justify-between gap-2">
@@ -220,6 +235,11 @@ export function TicketBoardCard({
           <span className="truncate text-caption tabular-nums text-muted-foreground">
             {ticket.ticketNumber}
           </span>
+          {ticket.archivedAt && (
+            <span className="truncate rounded-full bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">
+              {t(($) => $.detail.archived_label)}
+            </span>
+          )}
           {hasFailedIssue && (
             <TooltipHint label={t(($) => $.board.execution_risk)}>
               <CircleAlert className="size-3.5 shrink-0 text-destructive" />
@@ -307,6 +327,29 @@ export function TicketBoardCard({
         </div>
       )}
     </AppLink>
+    {archiveAction && (
+      <button
+        type="button"
+        aria-label={
+          ticket.archivedAt
+            ? t(($) => $.actions.unarchive)
+            : t(($) => $.actions.archive)
+        }
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          archiveAction(ticket.id);
+        }}
+        className="absolute top-1.5 right-1.5 z-10 flex size-6 cursor-pointer items-center justify-center rounded-md border border-border bg-surface text-muted-foreground opacity-0 shadow-surface transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/card-wrap:opacity-100"
+      >
+        {ticket.archivedAt ? (
+          <ArchiveRestore className="size-3.5" />
+        ) : (
+          <Archive className="size-3.5" />
+        )}
+      </button>
+    )}
+    </div>
   );
 }
 

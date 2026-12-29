@@ -388,7 +388,11 @@
     "requirement_choose_existing_title": "Choose an existing task",
     "requirement_pick_existing": "Choose from existing tasks",
     "requirement_workspace": "Workspace",
-    "pinned_comments": "置頂評論"
+    "pinned_comments": "置頂評論",
+    "archived_banner": "該需求已歸檔，取消歸檔後可繼續操作。",
+    "unarchive": "取消歸檔",
+    "archived_label": "已歸檔",
+    "related_project": "相關專案"
   },
   "convert": {
     "title": "Create Multica issue",
@@ -573,7 +577,11 @@
     "expected_launch_set": "期望上線時間設為 {{date}}",
     "expected_launch_removed": "期望上線時間已清除",
     "actual_launch_set": "實際上線時間設為 {{date}}",
-    "actual_launch_removed": "移除了實際上線時間"
+    "actual_launch_removed": "移除了實際上線時間",
+    "ticket_archived": "歸檔了需求",
+    "ticket_unarchived": "取消了需求歸檔",
+    "survey_sent": "發送了滿意度問卷",
+    "survey_submitted": "提交了滿意度問卷"
   },
   "settings": {
     "search": "搜尋設定",
@@ -683,7 +691,10 @@
     "value_expected": "符合預期",
     "value_below": "低於預期",
     "optimization_yes": "有",
-    "optimization_no": "沒有"
+    "optimization_no": "沒有",
+    "search_placeholder": "搜尋需求編號、標題、系統或負責人...",
+    "filter_project": "涉及系統",
+    "filter_owner": "負責人"
   },
   "discussion": {
     "title": "討論",
@@ -1030,7 +1041,11 @@
     "title_link_copied": "帶標題連結已複製",
     "identifier_copied": "編號已複製",
     "pinned": "已固定到側邊欄",
-    "unpinned": "已取消固定"
+    "unpinned": "已取消固定",
+    "archive": "歸檔",
+    "unarchive": "取消歸檔",
+    "archived_toast": "需求已歸檔",
+    "unarchived_toast": "需求已取消歸檔"
   },
   "filters": {
     "tooltip": "篩選",
@@ -1051,7 +1066,7 @@
     "section_creator": "提報者",
     "section_relation": "任務關係",
     "section_project": "專案",
-    "section_project_status": "專案狀態",
+    "section_project_status": "所屬專案狀態",
     "section_due_date": "截止日期",
     "section_expected_launch": "期望上線時間",
     "section_date": "日期",
@@ -1128,7 +1143,10 @@
     "advanced_group_match_trailing": "條件",
     "advanced_group_hint": "組內條件之間用「{{word}}」連接",
     "advanced_add_to_group": "新增到條件組",
-    "advanced_turn_into_group": "轉為條件組"
+    "advanced_turn_into_group": "轉為條件組",
+    "include_archived": "包含已歸檔",
+    "archived_section": "歸檔",
+    "only_archived": "僅看已歸檔"
   },
   "search": {
     "title": "需求搜尋",

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { CalendarDays, ChevronRight, CircleAlert, ListChecks, Star } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, CalendarDays, ChevronRight, CircleAlert, ListChecks, Star } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { ticketPaths as paths } from "../routes";
 import { AppLink } from "../../navigation";
@@ -29,6 +29,8 @@ export function TicketListView({
   tickets,
   emptyLabel,
   showStatusGroups = true,
+  onArchive,
+  onUnarchive,
   hiddenStatuses = [],
   showLinkedIssues = true,
   cardProperties = DEFAULT_CARD_PROPERTIES,
@@ -36,6 +38,8 @@ export function TicketListView({
   tickets: Ticket[];
   emptyLabel?: string;
   showStatusGroups?: boolean;
+  onArchive?: (ticketId: string) => void;
+  onUnarchive?: (ticketId: string) => void;
   hiddenStatuses?: TicketStatus[];
   showLinkedIssues?: boolean;
   cardProperties?: TicketCardProperties;
@@ -109,6 +113,8 @@ export function TicketListView({
                       parity={index % 2 === 0 ? "even" : "odd"}
                       showLinkedIssues={showLinkedIssues}
                       cardProperties={cardProperties}
+                      onArchive={onArchive}
+                      onUnarchive={onUnarchive}
                     />
                   ))}
                 </div>
@@ -132,6 +138,8 @@ export function TicketRow({
   parity,
   showLinkedIssues = true,
   cardProperties = DEFAULT_CARD_PROPERTIES,
+  onArchive,
+  onUnarchive,
 }: {
   ticket: Ticket;
   trailing?: ReactNode;
@@ -143,6 +151,8 @@ export function TicketRow({
   parity?: "even" | "odd";
   showLinkedIssues?: boolean;
   cardProperties?: TicketCardProperties;
+  onArchive?: (ticketId: string) => void;
+  onUnarchive?: (ticketId: string) => void;
 }) {
   const { t } = useT("tickets");
   const labels = useTicketLabels();
@@ -252,6 +262,34 @@ export function TicketRow({
               {ticket.assignee}
             </span>
           </span>
+        )}
+        {ticket.archivedAt && (
+          <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">
+            {t(($) => $.detail.archived_label)}
+          </span>
+        )}
+        {(ticket.archivedAt ? onUnarchive : onArchive) && (
+          <button
+            type="button"
+            aria-label={
+              ticket.archivedAt
+                ? t(($) => $.actions.unarchive)
+                : t(($) => $.actions.archive)
+            }
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (ticket.archivedAt) onUnarchive?.(ticket.id);
+              else onArchive?.(ticket.id);
+            }}
+            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+          >
+            {ticket.archivedAt ? (
+              <ArchiveRestore className="size-3.5" />
+            ) : (
+              <Archive className="size-3.5" />
+            )}
+          </button>
         )}
         {trailing ? <span className="flex shrink-0 items-center gap-1">{trailing}</span> : null}
       </div>

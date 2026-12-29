@@ -20,6 +20,7 @@ import {
   replaceTicketAgentSettings,
   replaceTicketDataFromApi,
   replaceTicketListFromApi,
+  replaceTicketProjects,
   replaceTicketSummary,
   setTicketMutationSync,
   upsertTicket,
@@ -196,8 +197,8 @@ export function mapTicketActivity(dto: TicketActivityDTO): TicketActivity {
     "created_ticket", "submitted", "triaged", "accepted", "rejected",
     "mark_duplicate", "planned", "scheduled", "issue_created", "issue_linked",
     "issue_done", "status_changed", "version_released", "accepted_by_reporter",
-    "requirement_created", "requirement_removed", "online_fix_created", "comment",
-    "field_changed",
+    "requirement_created", "requirement_removed", "online_fix_created",
+    "survey_sent", "survey_submitted", "comment", "field_changed",
   ]);
   const remap: Record<string, TicketActivity["action"]> = {
     comment_added: "comment",
@@ -394,6 +395,7 @@ function mapTicket(
     estimatedPoints: dto.estimated_points,
     createdAt: dto.created_at,
     updatedAt: dto.updated_at,
+    archivedAt: dto.archived_at || undefined,
     planIds: [],
     versionId: undefined,
     relatedTicketId: dto.related_ticket_id || undefined,
@@ -508,6 +510,7 @@ export function loadTicketScope(scope: TicketListScope): Promise<Ticket[]> {
     const list = await ticketApi.listTickets({
       limit: 100,
       ...(scope === "all" ? {} : { scope }),
+      archived: "all",
     });
     const members = listMembers();
     const membersById = new Map(members.map((member) => [member.id, member]));
@@ -595,6 +598,7 @@ async function hydrateInternal(
         ticketApi.listTickets({
           limit: 100,
           ...(scope ? { scope } : {}),
+          archived: "all",
         }),
         ticketApi.getAgentSettings().catch(() => null),
         ticketApi.getTicketSummary().catch(() => null),
@@ -680,6 +684,9 @@ async function hydrateInternal(
       replaceTicketSummary({
         total: ticketSummaryDto.total,
         noProject: ticketSummaryDto.no_project,
+        surveyCount: Number(ticketSummaryDto.survey_count) || 0,
+        assignedCount: Number(ticketSummaryDto.assigned_count) || 0,
+        submittedCount: Number(ticketSummaryDto.submitted_count) || 0,
         projects: Object.fromEntries(
           Object.entries(ticketSummaryDto.projects ?? {}).map(([id, count]) => [
             id,
@@ -741,6 +748,41 @@ async function hydrateInternal(
     setCurrentTicketMemberId(null);
     ticketScopeCache.clear();
     projectDtosCache.invalidate();
+    return false;
+  }
+}
+
+export async function refreshTicketProjectsFromApi(): Promise<Project[]> {
+  try {
+    const dtos = await ticketApi.listProjects();
+    const members = listMembers();
+    const membersById = new Map(members.map((member) => [member.id, member]));
+    const projects = dtos.map((dto) => mapProject(dto, membersById));
+    replaceTicketProjects(projects);
+    return projects;
+  } catch {
+    return [];
+  }
+}
+
+export async function refreshTicketSummaryFromApi(): Promise<boolean> {
+  try {
+    const dto = await ticketApi.getTicketSummary();
+    replaceTicketSummary({
+      total: dto.total,
+      noProject: dto.no_project,
+      surveyCount: Number(dto.survey_count) || 0,
+      assignedCount: Number(dto.assigned_count) || 0,
+      submittedCount: Number(dto.submitted_count) || 0,
+      projects: Object.fromEntries(
+        Object.entries(dto.projects ?? {}).map(([id, count]) => [
+          id,
+          Number(count) || 0,
+        ]),
+      ),
+    });
+    return true;
+  } catch {
     return false;
   }
 }
@@ -832,6 +874,11 @@ export function registerTicketSyncHandlers(): void {
           ticket.assigneeMemberId = created.assignee_member_id;
         }
       }).catch(ignoreError("create ticket"));
+    },
+    onArchiveTicket(ticket, archived) {
+      void ticketApi
+        .setTicketArchived(syncTicketRef(ticket), archived)
+        .catch(ignoreError("archive ticket"));
     },
     onUpdateTicket(ticket, previous, patch) {
       const ref = syncTicketRef(ticket);
