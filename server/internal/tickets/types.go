@@ -375,6 +375,17 @@ type Task struct {
 	LinkedAt          string `json:"linked_at"`
 }
 
+// TaskDetail is a ticket-scoped task snapshot used by the task detail page so
+// ticket members can read tasks without needing membership in the linked
+// Multica workspace.
+type TaskDetail struct {
+	Task
+	TicketNumber string `json:"ticket_number"`
+	TicketTitle  string `json:"ticket_title"`
+	TicketStatus string `json:"ticket_status"`
+	ProjectName  string `json:"project_name,omitempty"`
+}
+
 type Message struct {
 	ID              string            `json:"id"`
 	TicketID        string            `json:"ticket_id"`

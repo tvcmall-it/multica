@@ -56,7 +56,7 @@ function isUUID(value: string | undefined | null): value is string {
   return Boolean(value && UUID_RE.test(value));
 }
 
-function mapIssueStatus(status: string): IssueStatus {
+export function mapIssueStatus(status: string): IssueStatus {
   switch (status) {
     case "in_progress":
     case "blocked":
@@ -72,7 +72,7 @@ function mapIssueStatus(status: string): IssueStatus {
   }
 }
 
-function mapTaskPriority(priority: string): TicketPriority | undefined {
+export function mapTaskPriority(priority: string): TicketPriority | undefined {
   switch (priority) {
     case "urgent":
       return "p0";

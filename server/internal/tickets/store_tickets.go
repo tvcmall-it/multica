@@ -633,6 +633,19 @@ func (s *Store) ListTasks(ctx context.Context, ticketID string) ([]Task, error) 
 	return out, err
 }
 
+func (s *Store) GetTaskByRef(ctx context.Context, ref string) (Task, error) {
+	ref = strings.TrimSpace(ref)
+	var out []Task
+	err := s.listJSON(ctx, &out, taskSelect+` WHERE t.id::text = $1 OR lower(t.issue_identifier) = lower($1) OR t.issue_id::text = $1 ORDER BY linked_at DESC, id DESC LIMIT 1`, ref)
+	if err != nil {
+		return Task{}, err
+	}
+	if len(out) == 0 {
+		return Task{}, pgx.ErrNoRows
+	}
+	return out[0], nil
+}
+
 func (s *Store) GetTask(ctx context.Context, id string) (Task, error) {
 	var t Task
 	err := s.rowJSON(ctx, &t, whereID(taskSelect, "t.id"), id)

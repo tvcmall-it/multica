@@ -7,16 +7,11 @@ import {
 } from "@multica/core/paths";
 import { setCurrentWorkspace } from "@multica/core/platform";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
-import { ArrowLeft } from "@multica/ui/icons";
-import { Button } from "@multica/ui/components/ui/button";
-import { Spinner } from "@multica/ui/components/ui/spinner";
-import { useT } from "../i18n";
-import { AppLink } from "../navigation";
 import { listExecutionIssues, listProjects } from "./mock-data";
-import { ticketPaths } from "./routes";
 import { resolveTicketWorkspace } from "./workspace-issues";
 import { TicketWorkbenchShell } from "./workbench-shell";
 import { TicketTaskDetail } from "./components/ticket-task-detail";
+import { TicketTaskSnapshotDetail } from "./components/ticket-task-snapshot-detail";
 import type { LinkedIssue, Ticket } from "./types";
 
 interface TicketTaskRow {
@@ -47,9 +42,8 @@ function findTicketTask(id: string): TicketTaskRow | undefined {
  * from the canonical IssueDetail data source.
  */
 export function TicketTaskDetailPage({ taskId }: { taskId: string }) {
-  const { t } = useT("tickets");
   const task = useMemo(() => findTicketTask(taskId), [taskId]);
-  const { data: workspaces = [], isLoading } = useQuery(workspaceListOptions());
+  const { data: workspaces = [] } = useQuery(workspaceListOptions());
   const workspace = task
     ? workspaces.find((item) => item.slug === task.issue.workspaceSlug) ??
       resolveTicketWorkspace(
@@ -64,69 +58,26 @@ export function TicketTaskDetailPage({ taskId }: { taskId: string }) {
     setCurrentWorkspace(workspace.slug, workspace.id);
   }
 
-  if (!task) {
+  if (task && workspace) {
     return (
-      <TicketWorkbenchShell active="tickets">
-        <TicketTaskDetailState
-          title={t(($) => $.tasks.not_found_title)}
-          description={t(($) => $.tasks.not_found_desc)}
-        />
-      </TicketWorkbenchShell>
-    );
-  }
-
-  if (!workspace) {
-    return (
-      <TicketWorkbenchShell active="tickets">
-        {isLoading ? (
-          <div className="flex flex-1 items-center justify-center">
-            <Spinner className="size-5 text-muted-foreground" />
-          </div>
-        ) : (
-          <TicketTaskDetailState
-            title={t(($) => $.tasks.not_found_title)}
-            description={t(($) => $.tasks.workspace_unavailable)}
+      <WorkspaceSlugProvider slug={workspace.slug}>
+        <TicketWorkbenchShell active="tickets">
+          <TicketTaskDetail
+            key={task.issue.identifier || task.issue.issueId}
+            taskId={task.issue.identifier || task.issue.issueId}
+            ticket={task.ticket}
+            mode="page"
           />
-        )}
-      </TicketWorkbenchShell>
+        </TicketWorkbenchShell>
+      </WorkspaceSlugProvider>
     );
   }
 
+  // Ticket members without workspace membership still get the task snapshot
+  // through the ticket-scoped API instead of a blank/unavailable page.
   return (
-    <WorkspaceSlugProvider slug={workspace.slug}>
-      <TicketWorkbenchShell active="tickets">
-        <TicketTaskDetail
-          key={task.issue.identifier || task.issue.issueId}
-          taskId={task.issue.identifier || task.issue.issueId}
-          ticket={task.ticket}
-          mode="page"
-        />
-      </TicketWorkbenchShell>
-    </WorkspaceSlugProvider>
-  );
-}
-
-function TicketTaskDetailState({
-  title,
-  description,
-}: {
-  title: string;
-  description: string;
-}) {
-  const { t } = useT("tickets");
-  return (
-    <div className="mx-auto flex max-w-lg flex-1 flex-col items-center justify-center px-6 text-center">
-      <h1 className="text-title font-semibold">{title}</h1>
-      <p className="mt-2 text-body text-muted-foreground">{description}</p>
-      <Button
-        className="mt-5"
-        variant="outline"
-        nativeButton={false}
-        render={<AppLink href={ticketPaths.ticketsTasks()} />}
-      >
-        <ArrowLeft />
-        {t(($) => $.nav.all_tasks)}
-      </Button>
-    </div>
+    <TicketWorkbenchShell active="tickets">
+      <TicketTaskSnapshotDetail taskId={taskId} mode="page" />
+    </TicketWorkbenchShell>
   );
 }

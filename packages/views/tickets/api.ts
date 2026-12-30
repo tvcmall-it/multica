@@ -124,6 +124,13 @@ export interface TicketTaskDTO {
   linked_at: string;
 }
 
+export interface TicketTaskDetailDTO extends TicketTaskDTO {
+  ticket_number: string;
+  ticket_title: string;
+  ticket_status: string;
+  project_name?: string;
+}
+
 export interface DiscussionMessageDTO {
   id: string;
   ticket_id: string;
@@ -607,6 +614,7 @@ export const ticketApi = {
   deleteMessage: (id: string) => request<void>(`/messages/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   listTasks: (ref: string) => listItems<TicketTaskDTO>(`/tickets/${encodeURIComponent(ref)}/tasks`),
+  getTask: (ref: string) => request<TicketTaskDetailDTO>(`/tasks/${encodeURIComponent(ref)}`),
   addTasksFromIssues: (ref: string, body: { project_id: string; issue_ids: string[] }) =>
     jsonRequest<{ items: TicketTaskDTO[] }>("POST", `/tickets/${encodeURIComponent(ref)}/tasks/from-issues`, body),
   addTaskFromNewIssue: (ref: string, body: AddTaskFromNewIssuePayload, idempotencyKey?: string) =>

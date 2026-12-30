@@ -1750,6 +1750,47 @@ func (s *Service) ListTasks(ctx context.Context, p Principal, ref string) ([]Tas
 	return s.store.ListTasks(ctx, t.ID)
 }
 
+// GetTaskDetail returns one task snapshot by task id, issue id, or issue
+// identifier. Visibility follows the linked ticket's view permission so a
+// ticket member can open task details without joining the source Multica
+// workspace.
+func (s *Service) GetTaskDetail(ctx context.Context, p Principal, ref string) (TaskDetail, error) {
+	task, err := s.store.GetTaskByRef(ctx, ref)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TaskDetail{}, notFound("task_not_found", "task not found")
+	}
+	if err != nil {
+		return TaskDetail{}, err
+	}
+	t, err := s.store.GetTicketByID(ctx, task.TicketID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TaskDetail{}, notFound("task_not_found", "task not found")
+	}
+	if err != nil {
+		return TaskDetail{}, err
+	}
+	if err := s.mustViewTicket(ctx, p, t); err != nil {
+		return TaskDetail{}, err
+	}
+	s.reconcileTicketTasks(ctx, task.TicketID)
+	if refreshed, refreshErr := s.store.GetTaskByRef(ctx, task.ID); refreshErr == nil {
+		task = refreshed
+	}
+	projectName := ""
+	if task.TicketProjectID != "" {
+		if project, projectErr := s.store.GetMulticaProject(ctx, task.TicketProjectID); projectErr == nil {
+			projectName = project.Name
+		}
+	}
+	return TaskDetail{
+		Task:         task,
+		TicketNumber: t.TicketNumber,
+		TicketTitle:  t.Title,
+		TicketStatus: t.Status,
+		ProjectName:  projectName,
+	}, nil
+}
+
 type AddTasksInput struct {
 	ProjectID string   `json:"project_id"`
 	IssueIDs  []string `json:"issue_ids"`

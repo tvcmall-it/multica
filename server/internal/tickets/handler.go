@@ -146,6 +146,7 @@ func RegisterAuthenticatedRoutes(r chi.Router, h *Handler) {
 		r.Get("/tickets/{ref}/tasks", h.handleListTasks)
 		r.Post("/tickets/{ref}/tasks/from-issues", h.handleAddTasks)
 		r.Post("/tickets/{ref}/tasks/from-new-issue", h.handleAddTaskFromNewIssue)
+		r.Get("/tasks/{id}", h.handleGetTask)
 		r.Delete("/tasks/{id}", h.handleDeleteTask)
 
 		r.Get("/plans", h.handleListPlans)
@@ -665,6 +666,15 @@ func (h *Handler) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) handleGetTask(w http.ResponseWriter, r *http.Request) {
+	detail, err := h.svc.GetTaskDetail(r.Context(), principalFrom(r.Context()), chi.URLParam(r, "id"))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
 }
 
 func (h *Handler) handleAddTasks(w http.ResponseWriter, r *http.Request) {

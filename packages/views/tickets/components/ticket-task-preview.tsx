@@ -26,6 +26,7 @@ import { AppLink } from "../../navigation";
 import { ticketPaths } from "../routes";
 import type { LinkedIssue, Ticket } from "../types";
 import { TicketTaskDetail } from "./ticket-task-detail";
+import { TicketTaskSnapshotDetail } from "./ticket-task-snapshot-detail";
 
 export interface TicketTaskPreviewTask {
   ticket: Ticket;
@@ -240,6 +241,7 @@ function TicketTaskPreviewBody({
   );
   const workspaceSlug = workspace?.slug ?? null;
   const workspaceId = workspace?.id ?? null;
+  const routeId = task.issue.identifier || task.issue.issueId;
 
   if (workspace) {
     if (previousWorkspaceRef.current === null) {
@@ -293,15 +295,15 @@ function TicketTaskPreviewBody({
 
   if (!workspace) {
     return (
-      <PreviewFallback task={task} onClose={onClose}>
-        <p className="text-body text-muted-foreground">
-          {task.issue.workspaceName || task.issue.workspaceSlug}
-        </p>
-      </PreviewFallback>
+      <TicketTaskSnapshotDetail
+        key={routeId}
+        taskId={routeId}
+        mode="preview"
+        onClose={onClose}
+      />
     );
   }
 
-  const routeId = task.issue.identifier || task.issue.issueId;
   return (
     <WorkspaceSlugProvider slug={workspace.slug}>
       <ErrorBoundary
