@@ -360,7 +360,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID, userID 
 			return record(outcome, note)
 		}
 		wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: util.UUIDToString(proj.WorkspaceID)})
-		if !featureflags.MulticaV1Enabled(wsCtx, s.featureFlags()) {
+		if !featureflags.ProjectWorkbenchEnabled(wsCtx, s.featureFlags()) {
 			if manual {
 				return ErrCheckinForbidden
 			}
@@ -609,6 +609,10 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID, userID 
 	}
 	if enqueuedTask.ID.Valid {
 		s.Tasks.FinalizeAutomatedChatTurnEnqueue(ctx, enqueuedTask)
+		// Pre-warm the fallback summary asynchronously when an isolated
+		// check-in is enqueued so cold-start claims never block on the assist
+		// LLM (MUL-12506).
+		s.Tasks.PrepareProjectChatFallbackSummaryAsync(enqueuedTask.ChatSessionID)
 		slog.Info("project checkin triggered",
 			"project_id", util.UUIDToString(projectID),
 			"task_id", util.UUIDToString(enqueuedTask.ID),
@@ -938,7 +942,7 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
 		WorkspaceID: util.UUIDToString(proj.WorkspaceID),
 	})
-	if !featureflags.MulticaV1Enabled(wsCtx, s.featureFlags()) {
+	if !featureflags.ProjectWorkbenchEnabled(wsCtx, s.featureFlags()) {
 		return db.Project{}, fmt.Errorf("%w: project workbench is not enabled for this workspace", ErrProjectCheckinInput)
 	}
 	if !proj.CheckinLastTaskID.Valid || (proj.CheckinLastTaskID != task.ID && proj.CheckinLastTaskID != chatInputOwnerID(task)) {

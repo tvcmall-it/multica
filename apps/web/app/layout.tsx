@@ -15,6 +15,10 @@ import {
 } from "@/config/runtime-urls";
 import { resolveGoogleAnalyticsId } from "@/config/google-analytics";
 import { GoogleAnalytics } from "@/components/google-analytics";
+import {
+  isPosthogProxyEnabled,
+  POSTHOG_PROXY_PATH,
+} from "@/platform/posthog-proxy";
 import "./globals.css";
 
 // Inter is the Latin UI face. next/font produces a hashed family (`__Inter_xxx`)
@@ -142,10 +146,15 @@ export default async function RootLayout({
 }) {
   const locale = await getRequestLocale();
   const requestHeaders = await headers();
+  const requestHost =
+    requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host");
   const { apiBaseUrl, wsUrl } = resolveBrowserRuntimeUrlsForRequest(
     process.env,
-    requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host") ?? undefined,
+    requestHost ?? undefined,
   );
+  const posthogProxyPath = isPosthogProxyEnabled(process.env, requestHost)
+    ? POSTHOG_PROXY_PATH
+    : undefined;
   // Opt-in Google Analytics: omitted entirely unless GOOGLE_ANALYTICS_ID is set.
   const googleAnalyticsId = resolveGoogleAnalyticsId(process.env);
   // Dev toolbar: a status bar pinned to the bottom of the window. Opt-in per
@@ -189,6 +198,7 @@ export default async function RootLayout({
             apiBaseUrl={apiBaseUrl}
             wsUrl={wsUrl}
             devToolbarApiUrl={devToolbarApiUrl}
+            posthogProxyPath={posthogProxyPath}
           >
             {children}
             <Toaster />

@@ -178,6 +178,8 @@ AI 代理留下的未提交改動不會隨 worktree 一起刪除，執行中途�
 
 例外：一開始要先和你的本地改動完成 merge 的執行（見[衝突處理](#conflicts-are-resolved-by-the-agent)）會提交它留下的全部內容，因為這些未提交的改動裡有你的修改。
 
+Multica 會依 worktree 記錄的提交檢出本機可用的 Git 子模組。若要讓執行包含你在子模組中的改動，請先在子模組內提交。如果是巢狀子模組，還要在每一層中間子模組內提交更新的子模組參照。交付時，Multica 會將 AI 代理的子模組提交儲存到本機的子模組儲存庫，並在外層儲存庫記錄對應的提交 ID。若要將分支分享至遠端，請先發布外層儲存庫參照的子模組提交。
+
 想看某次執行存下了什麼，用 `git for-each-ref refs/multica/leftovers` 列出這些 ref，再用 `git show --stat <ref>` 檢視。`git restore --source=<ref> -- <path>` 可以把某個檔案取回到你的工作目錄。
 
 極少數情況下連這次提交或儲存都做不了，例如倉庫開了 `commit.gpgSign` 而執行時拿不到簽名金鑰。這時 worktree 會被刻意保留，執行標記為失敗，在你倉庫裡執行 `git worktree list` 就能看到存放這些改動的目錄。
@@ -190,7 +192,7 @@ AI 代理留下的未提交改動不會隨 worktree 一起刪除，執行中途�
 </Accordion>
 <Accordion title="留在你倉庫裡的分支和隱藏 ref" id="what-stays-in-your-repo">
 
-執行結束時，守護行程通常會移除 worktree。同一個 AI 代理在同一本機目錄繼續這段對話時，守護行程可以在原路徑重建 worktree，讓 CLI 恢復工作階段。為了復原而保留的 worktree 不會被覆寫。
+執行結束時，守護行程通常會移除 worktree。如果用 `multica env start` 啟動的[環境](/environments)還在其中執行，worktree 會保留到該環境結束；分支會立即釋放，後續執行在各自的 worktree 裡繼續同一條分支。同一個 AI 代理在同一本機目錄繼續這段對話時，守護行程可以在原路徑重建 worktree，讓 CLI 恢復工作階段。為了復原而保留的 worktree 不會被覆寫。
 
 留在你倉庫裡的有：分支；每條分支對應的一個隱藏 ref（在 `refs/multica/local-state/` 下），記錄這條分支歸誰所有、以及上次續接時你目錄裡的內容；以及 AI 代理自己提交後又留下未提交改動的每次執行，各對應一個隱藏 ref（在 `refs/multica/leftovers/` 下）。
 
