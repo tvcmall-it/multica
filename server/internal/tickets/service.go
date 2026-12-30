@@ -1190,18 +1190,25 @@ func (s *Service) UpdateTicket(ctx context.Context, p Principal, ref string, in 
 	return out, nil
 }
 
-// hasTicketContentChanges reports whether the PATCH touches reporter-authored
-// ticket content. Acceptance feedback, actual launch date and the core-flag
-// classification are review workflow fields and are checked separately.
-func hasTicketContentChanges(in UpdateTicketInput) bool {
-	return in.ProjectID != nil || in.Title != nil || in.Description != nil || in.Type != nil ||
+// hasTicketReporterContentChanges reports whether the PATCH touches
+// reporter-authored ticket content. Acceptance feedback, actual launch date
+// and the core-flag classification are review workflow fields and are checked
+// separately.
+func hasTicketReporterContentChanges(in UpdateTicketInput) bool {
+	return in.Title != nil || in.Description != nil || in.Type != nil ||
 		in.Priority != nil || in.Source != nil || in.BusinessImpact != nil ||
 		in.ExpectedOutcome != nil || in.ExpectedLaunchedAt != nil ||
-		in.AssigneeType != nil || in.AssigneeMemberID != nil ||
-		in.AssigneeAgentID != nil || in.AgentID != nil ||
-		in.AssigneeExternalWorkspace != nil || in.AssigneeExternalID != nil ||
 		in.DueDate != nil || in.EstimatedPoints != nil ||
 		in.RelatedTicketID != nil
+}
+
+// hasTicketAssignmentChanges reports whether the PATCH touches project or
+// assignee fields, which reviewers may triage while a ticket is pending.
+func hasTicketAssignmentChanges(in UpdateTicketInput) bool {
+	return in.ProjectID != nil ||
+		in.AssigneeType != nil || in.AssigneeMemberID != nil ||
+		in.AssigneeAgentID != nil || in.AgentID != nil ||
+		in.AssigneeExternalWorkspace != nil || in.AssigneeExternalID != nil
 }
 
 func hasTicketReviewChanges(in UpdateTicketInput) bool {
@@ -1231,12 +1238,24 @@ func (s *Service) prepareTicketUpdate(ctx context.Context, p Principal, ref stri
 	// Ticket content belongs to the reporter and can only be changed while
 	// the ticket is still pending acceptance. Reviewers may still set review
 	// workflow fields (core flag, acceptance feedback, actual launch date).
-	if hasTicketContentChanges(in) {
+	if hasTicketReporterContentChanges(in) {
 		if !isTicketReporter(p, t) {
 			return TicketWrite{}, Ticket{}, nil, nil, forbidden("ticket_edit_forbidden", "only the ticket reporter can edit ticket content")
 		}
 		if t.Status != TicketStatusPending {
 			return TicketWrite{}, Ticket{}, nil, nil, conflict("ticket_edit_locked", "ticket content can only be edited while pending")
+		}
+	}
+	// Project and assignee are triage fields: reviewers with review_ticket
+	// (owner, admin, product) can set them while the ticket is pending.
+	if hasTicketAssignmentChanges(in) {
+		if t.Status != TicketStatusPending {
+			return TicketWrite{}, Ticket{}, nil, nil, conflict("ticket_edit_locked", "ticket project and assignee can only be changed while pending")
+		}
+		if !isTicketReporter(p, t) {
+			if err := s.require(ctx, p, PermReviewTicket, ""); err != nil {
+				return TicketWrite{}, Ticket{}, nil, nil, err
+			}
 		}
 	}
 	if hasTicketReviewChanges(in) {

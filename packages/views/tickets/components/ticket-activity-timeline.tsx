@@ -152,6 +152,18 @@ export function TicketActivityRow({
     activity.action === "status_changed" && !activity.detail && isTicketStatus(statusTo)
       ? labels.status[statusTo]
       : (activity.detail ?? "");
+  if (activity.action === "survey_sent") {
+    const dingtalkStatus = readString(meta.dingtalk_status);
+    const reporterName =
+      readString(meta.reporter_name) || readString(meta.reporter_email) || "—";
+    if (dingtalkStatus === "sent") {
+      detail = t(($) => $.activity.survey_sent_dingtalk, { name: reporterName });
+    } else if (dingtalkStatus === "skipped") {
+      detail = t(($) => $.activity.survey_dingtalk_skipped);
+    } else if (dingtalkStatus === "failed") {
+      detail = t(($) => $.activity.survey_dingtalk_failed);
+    }
+  }
   let leadKind: "due_date" | "priority" | null = null;
   let priorityTarget: TicketPriority | null = null;
 

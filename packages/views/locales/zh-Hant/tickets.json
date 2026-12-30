@@ -581,6 +581,9 @@
     "ticket_archived": "歸檔了需求",
     "ticket_unarchived": "取消了需求歸檔",
     "survey_sent": "發送了滿意度問卷",
+    "survey_sent_dingtalk": "釘釘已發送給 {{name}}",
+    "survey_dingtalk_skipped": "釘釘未發送（收件人未匹配或未設定）",
+    "survey_dingtalk_failed": "釘釘發送失敗",
     "survey_submitted": "提交了滿意度問卷"
   },
   "settings": {

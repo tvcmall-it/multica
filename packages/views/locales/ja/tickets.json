@@ -581,6 +581,9 @@
     "ticket_archived": "依頼をアーカイブしました",
     "ticket_unarchived": "依頼をアーカイブから復元しました",
     "survey_sent": "満足度アンケートを送信しました",
+    "survey_sent_dingtalk": "DingTalk で {{name}} に送信しました",
+    "survey_dingtalk_skipped": "DingTalk では送信されませんでした（送信先未特定または未設定）",
+    "survey_dingtalk_failed": "DingTalk への送信に失敗しました",
     "survey_submitted": "満足度アンケートを提出しました"
   },
   "settings": {

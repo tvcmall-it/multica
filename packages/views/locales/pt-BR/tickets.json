@@ -583,6 +583,9 @@
     "ticket_archived": "arquivou a solicitação",
     "ticket_unarchived": "restaurou a solicitação do arquivo",
     "survey_sent": "enviou a pesquisa de satisfação",
+    "survey_sent_dingtalk": "enviado via DingTalk para {{name}}",
+    "survey_dingtalk_skipped": "não enviado via DingTalk (destinatário não identificado ou não configurado)",
+    "survey_dingtalk_failed": "falha no envio via DingTalk",
     "survey_submitted": "respondeu à pesquisa de satisfação"
   },
   "settings": {

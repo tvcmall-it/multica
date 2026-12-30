@@ -633,6 +633,72 @@ func TestTicketContentEditOnlyByReporterWhilePending(t *testing.T) {
 	}
 }
 
+func TestPendingTicketAssignmentEditableByReviewers(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	projectB := env.fx.Project(t, "Triage Target Project")
+
+	f2 := testutil.New(testPool, env.workspaceID, env.userID)
+	productEmail := "ticket-triage-product-" + uuid.NewString()[:8] + "@example.com"
+	productUser := f2.User(t, "Ticket Product Reviewer", productEmail)
+	productMember, err := env.svc.CreateMember(ctx, env.owner, MemberInput{Email: productEmail, Role: RoleProduct})
+	if err != nil {
+		t.Fatalf("create product reviewer: %v", err)
+	}
+	devEmail := "ticket-triage-dev-" + uuid.NewString()[:8] + "@example.com"
+	devUser := f2.User(t, "Ticket Developer", devEmail)
+	devMember, err := env.svc.CreateMember(ctx, env.owner, MemberInput{Email: devEmail, Role: RoleDeveloper, ProjectIDs: []string{projectB}})
+	if err != nil {
+		t.Fatalf("create developer: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, id := range []string{productMember.ID, devMember.ID} {
+			_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_admin_audit WHERE target_id = $1::uuid`, id)
+			_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member_project WHERE member_id = $1::uuid`, id)
+			_, _ = testPool.Exec(ctx, `DELETE FROM tk.ticket_member WHERE id = $1::uuid`, id)
+		}
+	})
+
+	product, err := env.svc.Authenticate(ctx, productUser)
+	if err != nil {
+		t.Fatalf("authenticate product reviewer: %v", err)
+	}
+	developer, err := env.svc.Authenticate(ctx, devUser)
+	if err != nil {
+		t.Fatalf("authenticate developer: %v", err)
+	}
+	ticket, err := env.svc.CreateTicket(ctx, env.owner, CreateTicketInput{Title: "Triage ticket", Type: "feature", Priority: "p1", Source: "product"})
+	if err != nil {
+		t.Fatalf("create ticket: %v", err)
+	}
+
+	memberType := "member"
+	updated, err := env.svc.UpdateTicket(ctx, product, ticket.ID, UpdateTicketInput{
+		ProjectID:        &projectB,
+		AssigneeType:     &memberType,
+		AssigneeMemberID: &env.member.ID,
+	})
+	if err != nil || updated.ProjectID != projectB || updated.AssigneeMemberID != env.member.ID {
+		t.Fatalf("product reviewer pending assignment update: ticket=%+v err=%v", updated, err)
+	}
+
+	noneType := "none"
+	_, err = env.svc.UpdateTicket(ctx, developer, ticket.ID, UpdateTicketInput{AssigneeType: &noneType})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != "permission_denied" || apiErr.Status != http.StatusForbidden {
+		t.Fatalf("developer assignment update error = %v, want permission_denied", err)
+	}
+
+	if _, err := env.svc.TransitionTicket(ctx, product, ticket.ID, TransitionInput{To: TicketStatusAccepted}); err != nil {
+		t.Fatalf("accept ticket: %v", err)
+	}
+	_, err = env.svc.UpdateTicket(ctx, product, ticket.ID, UpdateTicketInput{AssigneeType: &noneType})
+	apiErr = nil
+	if !errors.As(err, &apiErr) || apiErr.Code != "ticket_edit_locked" || apiErr.Status != http.StatusConflict {
+		t.Fatalf("accepted-ticket assignment update error = %v, want ticket_edit_locked", err)
+	}
+}
+
 func TestMessagesTimelineAndPermissionMatrix(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()

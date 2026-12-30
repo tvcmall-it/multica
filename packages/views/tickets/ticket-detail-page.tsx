@@ -100,7 +100,7 @@ import {
   roleHasPermission,
   ticketRoleIsRestrictedNav,
 } from "./permissions-data";
-import { canEditTicketContent } from "./ticket-edit-permissions";
+import { canEditTicketAssignment, canEditTicketContent } from "./ticket-edit-permissions";
 import { TicketCommentCard } from "./components/ticket-comment-card";
 import {
   TicketActivityGroup,
@@ -155,6 +155,7 @@ import {
   findProject,
   getRequirementStatus,
   listPlans,
+  listProjects,
   listRequirements,
   listTickets,
   listTicketIssues,
@@ -494,6 +495,14 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
     currentTicketMember,
     user,
   );
+  const canEditPendingAssignment = canEditTicketAssignment(
+    ticket,
+    currentTicketMember,
+    user,
+  );
+  const projectOptions = listProjects().filter(
+    (item) => item.status !== "archived",
+  );
   const canChangeStatus = roleHasPermission(
     currentTicketMember?.role,
     "review_ticket",
@@ -606,8 +615,29 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
     syncTicket();
   };
 
+  const changeTicketProject = (projectId: string) => {
+    if (!canEditPendingAssignment) return;
+    if (!ticket) return;
+    const nextProjectId = projectId || undefined;
+    if ((ticket.projectId ?? undefined) === nextProjectId) return;
+    const nextProject = nextProjectId ? findProject(nextProjectId) : undefined;
+    updateTicket(ticket.id, { projectId: nextProjectId });
+    appendTicketEvent(ticket.id, {
+      actor: actorName,
+      action: "field_changed",
+      meta: {
+        fields: ["project_id"],
+        values: {
+          project_id: nextProjectId ?? "",
+          project: nextProject?.name ?? "",
+        },
+      },
+    });
+    syncTicket();
+  };
+
   const changeTicketAssignee = (next: TicketAssigneeValue) => {
-    if (!canEditContent) return;
+    if (!canEditPendingAssignment) return;
     if (!ticket) return;
     if (next.type === "agent") {
       changeTicketAgent(next);
@@ -1873,15 +1903,37 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                       )}
                     </PropRow>
                     <PropRow label={t(($) => $.detail.related_project)}>
-                      <span
-                        className="inline-flex min-w-0 max-w-full items-center gap-1.5"
-                        title={project?.name ?? t(($) => $.common.no_project)}
-                      >
-                        <FolderKanban className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="truncate text-label text-foreground">
-                          {project?.name ?? t(($) => $.common.no_project)}
-                        </span>
-                      </span>
+                      <SidebarDropdown
+                        title={t(($) => $.detail.related_project)}
+                        searchPlaceholder={t(($) => $.detail.search_project)}
+                        disabled={!canEditPendingAssignment}
+                        trigger={
+                          <span
+                            className="inline-flex min-w-0 max-w-full items-center gap-1.5"
+                            title={project?.name ?? t(($) => $.common.no_project)}
+                          >
+                            <FolderKanban className="size-3.5 shrink-0 text-muted-foreground" />
+                            <span className="truncate text-label text-foreground">
+                              {project?.name ?? t(($) => $.common.no_project)}
+                            </span>
+                          </span>
+                        }
+                        options={[
+                          {
+                            value: "",
+                            label: t(($) => $.common.no_project),
+                            selected: !ticket.projectId,
+                            icon: <FolderKanban className="size-3.5 text-muted-foreground" />,
+                          },
+                          ...projectOptions.map((item) => ({
+                            value: item.id,
+                            label: item.name,
+                            selected: item.id === ticket.projectId,
+                            icon: <FolderKanban className="size-3.5 text-muted-foreground" />,
+                          })),
+                        ]}
+                        onSelect={changeTicketProject}
+                      />
                     </PropRow>
                     <PropRow label={t(($) => $.common.assignee)}>
                       <TicketAssigneePicker
@@ -1889,7 +1941,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                         onChange={changeTicketAssignee}
                         allowUnassigned
                         includeAgents={false}
-                        disabled={!canEditContent}
+                        disabled={!canEditPendingAssignment}
                         placeholder={t(($) => $.common.unassigned)}
                         searchPlaceholder={t(($) => $.detail.search_assignee)}
                         triggerVariant="inline"

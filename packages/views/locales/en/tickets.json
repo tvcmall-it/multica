@@ -583,6 +583,9 @@
     "ticket_archived": "archived the request",
     "ticket_unarchived": "restored the request from archive",
     "survey_sent": "sent satisfaction survey",
+    "survey_sent_dingtalk": "sent via DingTalk to {{name}}",
+    "survey_dingtalk_skipped": "DingTalk not sent (recipient unresolved or not configured)",
+    "survey_dingtalk_failed": "DingTalk delivery failed",
     "survey_submitted": "submitted satisfaction survey"
   },
   "settings": {

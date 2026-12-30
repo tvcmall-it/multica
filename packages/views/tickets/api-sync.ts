@@ -899,6 +899,7 @@ export function registerTicketSyncHandlers(): void {
       }
       const body: Record<string, unknown> = {};
       const map: Array<[keyof Ticket, string]> = [
+        ["projectId", "project_id"],
         ["title", "title"],
         ["description", "description"],
         ["type", "type"],

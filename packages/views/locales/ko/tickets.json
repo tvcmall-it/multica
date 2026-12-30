@@ -581,6 +581,9 @@
     "ticket_archived": "요청을 보관했습니다",
     "ticket_unarchived": "요청을 보관에서 복원했습니다",
     "survey_sent": "만족도 설문을 보냈습니다",
+    "survey_sent_dingtalk": "DingTalk으로 {{name}}에게 전송했습니다",
+    "survey_dingtalk_skipped": "DingTalk으로 전송되지 않았습니다(수신자 미확인 또는 미설정)",
+    "survey_dingtalk_failed": "DingTalk 전송에 실패했습니다",
     "survey_submitted": "만족도 설문을 제출했습니다"
   },
   "settings": {

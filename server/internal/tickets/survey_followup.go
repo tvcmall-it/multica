@@ -662,17 +662,19 @@ func surveyRetryDelay(attempt int) time.Duration {
 }
 
 type surveyDingTalkCard struct {
-	Title        string
-	TicketNumber string
-	TicketTitle  string
-	OwnerName    string
-	LaunchedAt   string
-	Deadline     string
-	SurveyURL    string
+	Title         string
+	TicketNumber  string
+	TicketTitle   string
+	OwnerName     string
+	LaunchedAt    string
+	Deadline      string
+	SurveyURL     string
+	ReporterName  string
+	ReporterEmail string
 }
 
 func (s *surveyFollowupService) surveyDingTalkCard(ctx context.Context, f surveyFollowup, token string) surveyDingTalkCard {
-	var ticketNumber, ticketTitle, ownerName, launchedAt string
+	var ticketNumber, ticketTitle, ownerName, launchedAt, reporterName string
 	if err := s.pool.QueryRow(ctx, `
 		SELECT t.ticket_number, t.title,
 		       COALESCE(
@@ -685,8 +687,9 @@ func (s *surveyFollowupService) surveyDingTalkCard(ctx context.Context, f survey
 		           ),
 		           ''
 		       ),
-		       COALESCE(to_char(t.actual_launched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), '')
-		FROM tk.ticket t WHERE t.id = $1`, f.TicketID).Scan(&ticketNumber, &ticketTitle, &ownerName, &launchedAt); err != nil {
+		       COALESCE(to_char(t.actual_launched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), ''),
+		       COALESCE(NULLIF(t.reporter_name, ''), '')
+		FROM tk.ticket t WHERE t.id = $1`, f.TicketID).Scan(&ticketNumber, &ticketTitle, &ownerName, &launchedAt, &reporterName); err != nil {
 		slog.Warn("survey ticket details lookup failed", "ticket_id", util.UUIDToString(f.TicketID), "error", err)
 	}
 	title := "上线回访问卷待填写"
@@ -698,13 +701,15 @@ func (s *surveyFollowupService) surveyDingTalkCard(ctx context.Context, f survey
 		deadline = f.TokenExpiresAt.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02")
 	}
 	return surveyDingTalkCard{
-		Title:        title,
-		TicketNumber: ticketNumber,
-		TicketTitle:  ticketTitle,
-		OwnerName:    ownerName,
-		LaunchedAt:   launchedAt,
-		Deadline:     deadline,
-		SurveyURL:    surveyPublicURL(token),
+		Title:         title,
+		TicketNumber:  ticketNumber,
+		TicketTitle:   ticketTitle,
+		OwnerName:     ownerName,
+		LaunchedAt:    launchedAt,
+		Deadline:      deadline,
+		SurveyURL:     surveyPublicURL(token),
+		ReporterName:  reporterName,
+		ReporterEmail: f.ReporterEmail,
 	}
 }
 
@@ -815,10 +820,16 @@ func (s *surveyFollowupService) deliver(ctx context.Context) {
 		}
 	}
 	errorMessage := ""
+	dingTalkStatus := "sent"
+	dingTalkError := ""
 	switch {
 	case errors.Is(dingTalkErr, errSurveyDingTalkNotConfigured), errors.Is(dingTalkErr, errSurveyDingTalkRecipient):
+		dingTalkStatus = "skipped"
+		dingTalkError = dingTalkErr.Error()
 		_, _ = s.pool.Exec(ctx, `INSERT INTO tk.survey_send_audit(followup_id,channel,attempt,status,error_message) VALUES($1,'dingtalk',$2,'skipped',$3)`, f.ID, f.Attempts, dingTalkErr.Error())
 	case dingTalkErr != nil:
+		dingTalkStatus = "failed"
+		dingTalkError = dingTalkErr.Error()
 		errorMessage = "dingtalk: " + dingTalkErr.Error()
 		_, _ = s.pool.Exec(ctx, `INSERT INTO tk.survey_send_audit(followup_id,channel,attempt,status,error_message) VALUES($1,'dingtalk',$2,'failed',$3)`, f.ID, f.Attempts, dingTalkErr.Error())
 		slog.Warn("survey DingTalk delivery failed after inbox delivery", "followup_id", util.UUIDToString(f.ID), "error", dingTalkErr)
@@ -828,10 +839,21 @@ func (s *surveyFollowupService) deliver(ctx context.Context) {
 	tag, err := s.pool.Exec(ctx, `UPDATE tk.survey_followups SET status='sent',sent_at=now(),error_message=$2,updated_at=now() WHERE id=$1 AND status='sending'`, f.ID, errorMessage)
 	if err == nil && tag.RowsAffected() > 0 {
 		ticketID := util.UUIDToString(f.TicketID)
-		payload, _ := json.Marshal(map[string]any{
-			"followup_id": util.UUIDToString(f.ID),
-			"status":      "sent",
-		})
+		payloadMap := map[string]any{
+			"followup_id":     util.UUIDToString(f.ID),
+			"status":          "sent",
+			"dingtalk_status": dingTalkStatus,
+		}
+		if name := strings.TrimSpace(card.ReporterName); name != "" {
+			payloadMap["reporter_name"] = name
+		}
+		if email := strings.TrimSpace(card.ReporterEmail); email != "" {
+			payloadMap["reporter_email"] = email
+		}
+		if dingTalkError != "" {
+			payloadMap["dingtalk_error"] = dingTalkError
+		}
+		payload, _ := json.Marshal(payloadMap)
 		if _, err := s.pool.Exec(ctx, `INSERT INTO tk.ticket_activity
 			(ticket_id, actor_type, actor_user_id, actor_member_id, actor_name, action, payload)
 			VALUES ($1::uuid, 'system', NULL, NULL, 'Multica', 'survey_sent', $2::jsonb)`,

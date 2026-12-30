@@ -39,3 +39,21 @@ export function canEditTicketContent(
   if (!roleHasPermission(member?.role, "submit_ticket")) return false;
   return isTicketReporter(ticket, member, identity);
 }
+
+/**
+ * While a ticket is pending acceptance, the reporter may edit assignment
+ * fields as part of ticket content, and reviewers (owner, admin, product)
+ * may triage the related project and assignee. Once accepted, assignment is
+ * locked with the rest of the ticket content.
+ */
+export function canEditTicketAssignment(
+  ticket: Pick<Ticket, "status" | "reporterId" | "reporterEmail" | "reporterName">,
+  member: TeamMember | undefined,
+  identity?: TicketEditIdentity | null,
+): boolean {
+  if (ticket.status !== "pending") return false;
+  return (
+    canEditTicketContent(ticket, member, identity) ||
+    roleHasPermission(member?.role, "review_ticket")
+  );
+}

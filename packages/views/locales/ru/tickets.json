@@ -587,6 +587,9 @@
     "ticket_archived": "архивировал запрос",
     "ticket_unarchived": "восстановил запрос из архива",
     "survey_sent": "отправил(а) опрос удовлетворённости",
+    "survey_sent_dingtalk": "отправлено через DingTalk пользователю {{name}}",
+    "survey_dingtalk_skipped": "не отправлено через DingTalk (получатель не найден или не настроен)",
+    "survey_dingtalk_failed": "ошибка отправки через DingTalk",
     "survey_submitted": "отправил(а) ответы на опрос удовлетворённости"
   },
   "settings": {
