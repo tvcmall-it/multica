@@ -2114,10 +2114,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
 
                 {!isBusinessRole &&
                 ticket.status !== "pending" &&
-                ticket.status !== "accepted" &&
-                ticket.status !== "scheduled" &&
-                ticket.status !== "in_progress" &&
-                ticket.status !== "launched" && (
+                ticket.status !== "accepted" && (
                 <div
                   data-ticket-sidebar-section="workflow"
                   style={{ order: sidebar.order.indexOf("workflow") }}

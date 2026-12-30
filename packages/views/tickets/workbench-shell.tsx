@@ -300,7 +300,6 @@ export function TicketWorkbenchShell({
                               <AppLink
                                 href={ticketPaths.ticketSurvey(survey.token)}
                                 aria-current={active ? "page" : undefined}
-                                data-mc="survey-inbox-row"
                                 {...panelRowAnchor(active)}
                                 className={cn(
                                   PANEL_ROW_CLASS,

@@ -121,7 +121,7 @@ function parseTicketViewPreferences(
   } else if (visibleColumns) {
     cardProperties = Object.fromEntries(
       TICKET_CARD_KEYS.map((key) => [key, visibleColumns.has(key)]),
-    ) as TicketCardProperties;
+    ) as unknown as TicketCardProperties;
   } else {
     cardProperties = DEFAULT_CARD_PROPERTIES;
   }

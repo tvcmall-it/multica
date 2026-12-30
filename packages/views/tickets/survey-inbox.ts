@@ -32,7 +32,7 @@ function loadSurveyInboxItems(force = false): Promise<SurveyInboxItem[]> {
     .then((dtos) => {
       const next: SurveyInboxItem[] = [];
       for (const dto of dtos) {
-        if (!dto?.id || !dto.token || dto.completed === true) continue;
+        if (!dto?.id || !dto.token || dto.completed) continue;
         next.push({
           id: dto.id,
           token: dto.token,
@@ -43,7 +43,7 @@ function loadSurveyInboxItems(force = false): Promise<SurveyInboxItem[]> {
           ticketNumber: dto.ticket_number,
           ticketTitle: dto.ticket_title,
           createdAt: dto.created_at || new Date().toISOString(),
-          completed: dto.completed === true,
+          completed: false,
           completedAt: dto.completed_at || undefined,
           expiresAt: dto.expires_at || undefined,
         });
