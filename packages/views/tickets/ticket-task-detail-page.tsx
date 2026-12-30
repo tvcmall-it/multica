@@ -38,8 +38,8 @@ function findTicketTask(id: string): TicketTaskRow | undefined {
 /**
  * Ticket-module task detail page. The ticket module only resolves which
  * external workspace backs the task (plus the linked ticket row); the task
- * itself is loaded and rendered by the independent TicketTaskDetail component
- * from the canonical IssueDetail data source.
+ * itself is loaded and rendered by the original Multica IssueDetail surface
+ * embedded inside the ticket workbench.
  */
 export function TicketTaskDetailPage({ taskId }: { taskId: string }) {
   const task = useMemo(() => findTicketTask(taskId), [taskId]);

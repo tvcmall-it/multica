@@ -7,9 +7,11 @@ import {
   useContext,
   useMemo,
   useState,
+  type DragEvent,
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   CalendarDays,
@@ -23,6 +25,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { useAuthStore } from "@multica/core/auth";
 import { formatDateOnly } from "@multica/core/issues/date";
 import { ticketPaths as paths } from "./routes";
+import { updateTicketTaskStatus } from "./api";
 import { AppLink, useNavigation } from "../navigation";
 import { useLocale, useT, useTimeAgo } from "../i18n";
 import {
@@ -201,6 +204,38 @@ export function TicketsTasksPage() {
     setPreviewTask(row);
   }, []);
   const closeTaskPreview = useCallback(() => setPreviewTask(null), []);
+  const [statusOverrides, setStatusOverrides] = useState<
+    Record<string, IssueStatus>
+  >({});
+  const moveTask = useCallback(
+    async (row: TaskRow, status: IssueStatus) => {
+      const { issue } = row;
+      if (issue.status === status) return;
+      if (!issue.workspaceId) {
+        toast.error(t(($) => $.tasks.move_failed));
+        return;
+      }
+      setStatusOverrides((current) => ({
+        ...current,
+        [issue.issueId]: status,
+      }));
+      try {
+        await updateTicketTaskStatus(issue.issueId, issue.workspaceId, status);
+      } catch (error) {
+        setStatusOverrides((current) => {
+          const next = { ...current };
+          delete next[issue.issueId];
+          return next;
+        });
+        toast.error(
+          error instanceof Error && error.message
+            ? error.message
+            : t(($) => $.tasks.move_failed),
+        );
+      }
+    },
+    [t],
+  );
   const [view, setView] = useState<TaskViewMode>("board");
   const [sortBy, setSortBy] = useState<TaskSortBy>("updated");
   const [sortDirection, setSortDirection] = useState<TaskSortDirection>("desc");
@@ -220,13 +255,19 @@ export function TicketsTasksPage() {
 
   const allRows = useMemo<TaskRow[]>(
     () =>
-      listExecutionIssues().map(({ ticket, issue }) => ({
-        key: `${ticket.id}:${issue.id}`,
-        ticket,
-        issue,
-        planNames: planNamesForTicket(ticket),
-      })),
-    [],
+      listExecutionIssues().map(({ ticket, issue }) => {
+        const statusOverride = statusOverrides[issue.issueId];
+        return {
+          key: `${ticket.id}:${issue.id}`,
+          ticket,
+          issue:
+            statusOverride && statusOverride !== issue.status
+              ? { ...issue, status: statusOverride }
+              : issue,
+          planNames: planNamesForTicket(ticket),
+        };
+      }),
+    [statusOverrides],
   );
 
   const scopedRows = useMemo(() => {
@@ -412,6 +453,7 @@ export function TicketsTasksPage() {
             hiddenStatuses={hiddenStatuses}
             showLinkedIssues={showLinkedIssues}
             cardProperties={cardProperties}
+            onMoveTask={moveTask}
           />
         ) : view === "list" ? (
           <TaskListView
@@ -449,14 +491,27 @@ function TaskBoardView({
   hiddenStatuses = [],
   showLinkedIssues = true,
   cardProperties = DEFAULT_TASK_CARD_PROPERTIES,
+  onMoveTask,
 }: {
   rows: TaskRow[];
   hiddenStatuses?: IssueStatus[];
   showLinkedIssues?: boolean;
   cardProperties?: TaskCardProperties;
+  onMoveTask?: (row: TaskRow, status: IssueStatus) => void;
 }) {
   const { t } = useT("tickets");
   const labels = useTicketLabels();
+  const [draggingKey, setDraggingKey] = useState<string | null>(null);
+  const [overStatus, setOverStatus] = useState<IssueStatus | null>(null);
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>, status: IssueStatus) => {
+    event.preventDefault();
+    const key = event.dataTransfer.getData("text/plain") || draggingKey;
+    const row = rows.find((item) => item.key === key);
+    setDraggingKey(null);
+    setOverStatus(null);
+    if (row && onMoveTask) onMoveTask(row, status);
+  };
 
   return (
     <div
@@ -465,12 +520,41 @@ function TaskBoardView({
     >
       {TASK_STATUS_ORDER.filter((status) => !hiddenStatuses.includes(status)).map((status) => {
         const columnRows = rows.filter((row) => row.issue.status === status);
+        const isOver = overStatus === status;
         return (
           <div
             key={status}
             data-mc="board-column"
             data-status={status}
-            className="group/column relative flex min-w-[220px] flex-1 shrink-0 flex-col rounded-board-column bg-board-column p-2"
+            className={cn(
+              "group/column relative flex min-w-[220px] flex-1 shrink-0 flex-col rounded-board-column bg-board-column p-2 transition-shadow duration-150 motion-reduce:transition-none",
+              isOver && "ring-2 ring-brand/30",
+            )}
+            onDragOver={
+              onMoveTask
+                ? (event) => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                    if (overStatus !== status) setOverStatus(status);
+                  }
+                : undefined
+            }
+            onDragLeave={
+              onMoveTask
+                ? (event) => {
+                    if (
+                      !event.currentTarget.contains(
+                        event.relatedTarget as Node | null,
+                      )
+                    ) {
+                      setOverStatus((current) =>
+                        current === status ? null : current,
+                      );
+                    }
+                  }
+                : undefined
+            }
+            onDrop={onMoveTask ? (event) => handleDrop(event, status) : undefined}
           >
             <div className="mb-2 flex items-center justify-between gap-2 px-1.5">
               <div className="flex min-w-0 items-center gap-2">
@@ -484,7 +568,12 @@ function TaskBoardView({
               </div>
             </div>
             <div className="relative min-h-[200px] flex-1 rounded-lg">
-              <div className="absolute inset-0 overflow-y-auto rounded-lg p-1">
+              <div
+                className={cn(
+                  "absolute inset-0 overflow-y-auto rounded-lg p-1 transition-colors",
+                  isOver ? "bg-accent/60" : "",
+                )}
+              >
                 {columnRows.length === 0 ? (
                   <p className="py-8 text-center text-caption text-muted-foreground">
                     {t(($) => $.tasks.empty_column)}
@@ -503,6 +592,24 @@ function TaskBoardView({
                         row={row}
                         showLinkedIssues={showLinkedIssues}
                         cardProperties={cardProperties}
+                        dragging={draggingKey === row.key}
+                        onDragStart={
+                          onMoveTask
+                            ? (event) => {
+                                setDraggingKey(row.key);
+                                event.dataTransfer.setData("text/plain", row.key);
+                                event.dataTransfer.effectAllowed = "move";
+                              }
+                            : undefined
+                        }
+                        onDragEnd={
+                          onMoveTask
+                            ? () => {
+                                setDraggingKey(null);
+                                setOverStatus(null);
+                              }
+                            : undefined
+                        }
                       />
                     </div>
                   ))
@@ -520,10 +627,16 @@ function TaskBoardCard({
   row,
   showLinkedIssues = true,
   cardProperties = DEFAULT_TASK_CARD_PROPERTIES,
+  dragging = false,
+  onDragStart,
+  onDragEnd,
 }: {
   row: TaskRow;
   showLinkedIssues?: boolean;
   cardProperties?: TaskCardProperties;
+  dragging?: boolean;
+  onDragStart?: (event: DragEvent<HTMLAnchorElement>) => void;
+  onDragEnd?: () => void;
 }) {
   const { ticket, issue, planNames = [] } = row;
   const timeAgo = useTimeAgo();
@@ -543,7 +656,13 @@ function TaskBoardCard({
       onClick={(event) => handleTaskLinkClick(row, event, openPreview)}
       data-mc="task-board-card"
       data-status={issue.status}
-      className="group/card block rounded-board-card border-[0.5px] border-board-card-border bg-board-card py-[var(--board-card-padding-y,var(--space-sm,0.75rem))] px-[var(--board-card-padding-x,0.625rem)] shadow-board-card transition-colors outline-none hover:border-foreground/15 hover:bg-board-card-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
+      draggable={Boolean(onDragStart)}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      className={cn(
+        "group/card block rounded-board-card border-[0.5px] border-board-card-border bg-board-card py-[var(--board-card-padding-y,var(--space-sm,0.75rem))] px-[var(--board-card-padding-x,0.625rem)] shadow-board-card transition-colors outline-none hover:border-foreground/15 hover:bg-board-card-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
+        dragging && "opacity-30",
+      )}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">

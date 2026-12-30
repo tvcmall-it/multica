@@ -731,7 +731,8 @@
     "empty_column": "無任務",
     "not_found_title": "任務不存在",
     "not_found_desc": "該任務已不再關聯到需求。",
-    "workspace_unavailable": "該任務所在的工作空間暫時無法使用。"
+    "workspace_unavailable": "該任務所在的工作空間暫時無法使用。",
+    "move_failed": "移動任務失敗，請重試"
   },
   "support_home": {
     "badge": "Customer request portal",

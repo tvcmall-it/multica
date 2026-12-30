@@ -140,6 +140,7 @@ export function mapWorkspaceIssue(
     identifier: issue.identifier,
     title: issue.title,
     description: issue.description ?? undefined,
+    workspaceId: workspace.id,
     workspaceSlug: workspace.slug,
     workspaceName: workspace.name,
     projectId: project.id,

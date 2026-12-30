@@ -89,6 +89,7 @@ export interface LinkedIssue {
   title: string;
   description?: string;
   /** External Multica workspace metadata — only the issue's source, not a scope binding. */
+  workspaceId?: string;
   workspaceSlug: string;
   workspaceName: string;
   projectId: string;

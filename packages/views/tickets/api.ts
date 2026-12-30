@@ -483,6 +483,26 @@ export interface TicketAttachmentUploadDTO {
   created_at?: string;
 }
 
+/**
+ * Updates a linked Multica issue's status from the ticket task board. The
+ * ticket task snapshot is refreshed by the backend issue:updated listener.
+ */
+export async function updateTicketTaskStatus(
+  issueId: string,
+  workspaceId: string,
+  status: string,
+): Promise<void> {
+  await api.request(`/api/issues/${encodeURIComponent(issueId)}`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Workspace-ID": workspaceId,
+      "X-Workspace-Slug": "",
+    },
+    body: JSON.stringify({ status }),
+  });
+}
+
 export const ticketApi = {
   me: () => request<TicketMeDTO>("/me"),
 

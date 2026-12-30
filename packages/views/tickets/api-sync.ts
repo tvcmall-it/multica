@@ -132,6 +132,7 @@ function mapLinkedIssue(
     identifier: task.issue_identifier || task.issue_id.slice(0, 8),
     title: task.title,
     description: task.description || undefined,
+    workspaceId: task.workspace_id,
     workspaceSlug: task.workspace_slug,
     workspaceName: task.workspace_name || task.workspace_slug,
     projectId: task.ticket_project_id,

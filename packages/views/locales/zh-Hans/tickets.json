@@ -731,7 +731,8 @@
     "empty_column": "无任务",
     "not_found_title": "任务不存在",
     "not_found_desc": "该任务已不再关联到需求。",
-    "workspace_unavailable": "该任务所在的工作空间暂不可用。"
+    "workspace_unavailable": "该任务所在的工作空间暂不可用。",
+    "move_failed": "移动任务失败，请重试"
   },
   "support_home": {
     "badge": "客户需求门户",

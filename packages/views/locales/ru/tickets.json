@@ -740,7 +740,8 @@
     "empty_column": "No tasks",
     "not_found_title": "Task not found",
     "not_found_desc": "This task is no longer linked to a ticket.",
-    "workspace_unavailable": "Its workspace is not available."
+    "workspace_unavailable": "Its workspace is not available.",
+    "move_failed": "Не удалось переместить задачу. Попробуйте ещё раз."
   },
   "support_home": {
     "badge": "Customer request portal",

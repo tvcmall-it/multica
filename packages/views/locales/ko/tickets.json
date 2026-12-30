@@ -731,7 +731,8 @@
     "empty_column": "No tasks",
     "not_found_title": "Task not found",
     "not_found_desc": "This task is no longer linked to a ticket.",
-    "workspace_unavailable": "Its workspace is not available."
+    "workspace_unavailable": "Its workspace is not available.",
+    "move_failed": "작업을 이동하지 못했습니다. 다시 시도해 주세요."
   },
   "support_home": {
     "badge": "Customer request portal",

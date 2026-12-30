@@ -34,9 +34,9 @@ export interface TicketTaskPreviewTask {
 }
 
 /**
- * Centered preview of a task's linked Multica issue. It reuses the canonical
- * issue-detail data source but renders the ticket module's independent
- * TicketTaskDetail surface instead of the workspace Issues page.
+ * Centered preview of a task's linked Multica issue. It embeds the original
+ * Multica IssueDetail surface inside the preview panel so the task behaves
+ * like the workspace Issues page without leaving the ticket workbench.
  */
 export function TicketTaskPreview({
   task,
