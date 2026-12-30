@@ -55,6 +55,18 @@ vi.mock("../../issues/components", () => ({
   ),
 }));
 
+vi.mock("../../modals/registry", async () => {
+  const { useWorkspaceSlug } = await import("@multica/core/paths");
+  return {
+    ModalRegistry: () => {
+      const slug = useWorkspaceSlug();
+      return (
+        <div data-testid="modal-registry" data-workspace-slug={slug ?? ""} />
+      );
+    },
+  };
+});
+
 function makeNavigation(): NavigationAdapter {
   return {
     pathname: "/tickets/tasks/TVCV-3",
@@ -95,6 +107,10 @@ describe("TicketTaskDetail", () => {
     expect(screen.getByTestId("original-issue-detail")).toHaveAttribute(
       "data-issue-id",
       "issue-1",
+    );
+    expect(screen.getByTestId("modal-registry")).toHaveAttribute(
+      "data-workspace-slug",
+      "tvc-v2",
     );
     expect(screen.getByRole("button", { name: "All tasks" })).toHaveAttribute(
       "href",

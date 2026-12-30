@@ -7,6 +7,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCanonicalIssue } from "@multica/core/issues";
 import { IssueDetail } from "../../issues/components";
+import { ModalRegistry } from "../../modals/registry";
 import { useT } from "../../i18n";
 import { AppLink, useNavigation } from "../../navigation";
 import { ticketPaths } from "../routes";
@@ -136,6 +137,7 @@ export function TicketTaskDetail({
           }}
         />
       )}
+      <ModalRegistry />
     </div>
   );
 }
