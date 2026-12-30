@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -672,21 +673,19 @@ function SidebarSection({
 
 function PropertyTrigger({
   children,
-  disabled,
-  ariaLabel,
-}: {
-  children?: ReactNode;
-  disabled?: boolean;
-  ariaLabel?: string;
-}) {
+  className,
+  ...props
+}: ComponentProps<typeof Button>) {
   return (
     <Button
       type="button"
       variant="ghost"
       size="sm"
-      aria-label={ariaLabel}
-      disabled={disabled}
-      className="h-7 w-full min-w-0 justify-start gap-1.5 rounded-sm px-1.5 font-normal text-label text-foreground data-popup-open:bg-accent/50"
+      className={cn(
+        "h-7 w-full min-w-0 justify-start gap-1.5 rounded-sm px-1.5 font-normal text-label text-foreground data-popup-open:bg-accent/50",
+        className,
+      )}
+      {...props}
     >
       {children}
     </Button>
@@ -748,7 +747,7 @@ function TaskProperties({
       <TaskPropertyRow label={tIssues(($) => $.detail.prop_status)}>
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<PropertyTrigger disabled={updating} ariaLabel={tIssues(($) => $.detail.prop_status)} />}
+            render={<PropertyTrigger disabled={updating} aria-label={tIssues(($) => $.detail.prop_status)} />}
           >
             <TaskStatusIcon status={issue.status} catalog={catalog} />
             <span className="truncate">{statusText(issue.status)}</span>
@@ -774,7 +773,7 @@ function TaskProperties({
       <TaskPropertyRow label={tIssues(($) => $.detail.prop_assignee)}>
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<PropertyTrigger disabled={updating} ariaLabel={tIssues(($) => $.detail.prop_assignee)} />}
+            render={<PropertyTrigger disabled={updating} aria-label={tIssues(($) => $.detail.prop_assignee)} />}
           >
             {currentAssignee ? (
               <>
@@ -909,7 +908,7 @@ function TaskProperties({
       <TaskPropertyRow label={tIssues(($) => $.detail.prop_priority)}>
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<PropertyTrigger disabled={updating} ariaLabel={tIssues(($) => $.detail.prop_priority)} />}
+            render={<PropertyTrigger disabled={updating} aria-label={tIssues(($) => $.detail.prop_priority)} />}
           >
             {toTicketPriority(issue.priority) ? (
               <PriorityIcon priority={toTicketPriority(issue.priority)!} />
@@ -943,7 +942,7 @@ function TaskProperties({
       <TaskPropertyRow label={tIssues(($) => $.detail.prop_project)}>
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<PropertyTrigger disabled={updating} ariaLabel={tIssues(($) => $.detail.prop_project)} />}
+            render={<PropertyTrigger disabled={updating} aria-label={tIssues(($) => $.detail.prop_project)} />}
           >
             <FolderKanban className="size-3.5 shrink-0 text-muted-foreground" />
             <span
