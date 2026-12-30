@@ -37,5 +37,9 @@ if [ "$migrate_status" -ne 0 ]; then
   exit "$migrate_status"
 fi
 
+# 工单模块使用独立的 tk schema 与迁移账本，启动前单独执行。
+echo "Running ticket migrations..."
+./tickets-migrate up
+
 echo "Starting server..."
 exec ./server

@@ -36,7 +36,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       -o bin/ \
       ./cmd/server ./cmd/multica ./cmd/migrate ./cmd/maintenance \
       ./cmd/backfill_task_usage_hourly ./cmd/backfill_codex_usage_cache \
-      ./cmd/agent_secrets ./cmd/rekey_secrets ./cmd/reset_two_factor
+      ./cmd/agent_secrets ./cmd/rekey_secrets ./cmd/reset_two_factor \
+      ./cmd/tickets-migrate
 
 # --- Runtime stage ---
 FROM alpine:3.24
@@ -50,6 +51,7 @@ WORKDIR /app
 COPY --from=builder /src/server/bin/server .
 COPY --from=builder /src/server/bin/multica .
 COPY --from=builder /src/server/bin/migrate .
+COPY --from=builder /src/server/bin/tickets-migrate .
 COPY --from=builder /src/server/bin/maintenance .
 COPY --from=builder /src/server/bin/backfill_task_usage_hourly .
 COPY --from=builder /src/server/bin/backfill_codex_usage_cache .

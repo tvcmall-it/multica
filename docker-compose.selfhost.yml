@@ -227,6 +227,16 @@ services:
       # at rest, so this single deployment-wide key is all the operator needs
       # to set here.
       MULTICA_DINGTALK_SECRET_KEY: ${MULTICA_DINGTALK_SECRET_KEY:-}
+      # 钉钉登录与工单问卷推送（TVC fork 业务模块）
+      DINGTALK_LOGIN_CLIENT_ID: ${DINGTALK_LOGIN_CLIENT_ID:-}
+      DINGTALK_LOGIN_CLIENT_SECRET: ${DINGTALK_LOGIN_CLIENT_SECRET:-}
+      DINGTALK_LOGIN_CORP_ID: ${DINGTALK_LOGIN_CORP_ID:-}
+      DINGTALK_LOGIN_REDIRECT_URI: ${DINGTALK_LOGIN_REDIRECT_URI:-}
+      DINGTALK_LOGIN_API_BASE: ${DINGTALK_LOGIN_API_BASE:-}
+      DINGTALK_LOGIN_OAPI_BASE: ${DINGTALK_LOGIN_OAPI_BASE:-}
+      DINGTALK_SURVEY_ROBOT_CODE: ${DINGTALK_SURVEY_ROBOT_CODE:-}
+      TICKET_SURVEY_BASE_URL: ${TICKET_SURVEY_BASE_URL:-}
+      MULTICA_TICKETS_BOOTSTRAP_ADMIN_EMAIL: ${MULTICA_TICKETS_BOOTSTRAP_ADMIN_EMAIL:-}
       # Self-hosted Git provider integration (Forgejo / Gitea / GitLab). This
       # is a self-host-only feature, so the compose file turns it on by default;
       # the managed cloud leaves it unset (off). It still needs a valid

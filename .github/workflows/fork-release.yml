@@ -1,0 +1,129 @@
+name: Fork Release
+
+# TVC fork 专用镜像发布：推送 tvc-v* 标签或手动触发，
+# 在 GitHub Actions 构建后端/前端镜像并推送到 GHCR。
+on:
+  push:
+    tags:
+      - "tvc-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "镜像标签（必须为 tvc-v*，例如 tvc-v1.0.0）"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: fork-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+      image_owner: ${{ steps.meta.outputs.image_owner }}
+      date: ${{ steps.meta.outputs.date }}
+    steps:
+      - name: Resolve image tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            tag="${INPUT_TAG}"
+          else
+            tag="${REF_NAME}"
+          fi
+          case "$tag" in
+            tvc-v*) ;;
+            *)
+              echo "::error::镜像标签必须以 tvc-v 开头，当前为: ${tag}"
+              exit 1
+              ;;
+          esac
+          if ! printf '%s' "$tag" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+            echo "::error::镜像标签包含非法字符: ${tag}"
+            exit 1
+          fi
+          owner="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          echo "image_tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "image_owner=${owner}" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+  backend:
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3.12.0
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push backend image
+        uses: docker/build-push-action@v6.19.2
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/${{ needs.meta.outputs.image_owner }}/tvc-multica-backend:${{ needs.meta.outputs.image_tag }}
+            ghcr.io/${{ needs.meta.outputs.image_owner }}/tvc-multica-backend:sha-${{ github.sha }}
+          build-args: |
+            VERSION=${{ needs.meta.outputs.image_tag }}
+            COMMIT=${{ github.sha }}
+            DATE=${{ needs.meta.outputs.date }}
+          cache-from: type=gha,scope=fork-backend
+          cache-to: type=gha,mode=max,scope=fork-backend
+
+  web:
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3.12.0
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push web image
+        uses: docker/build-push-action@v6.19.2
+        with:
+          context: .
+          file: Dockerfile.web
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/${{ needs.meta.outputs.image_owner }}/tvc-multica-web:${{ needs.meta.outputs.image_tag }}
+            ghcr.io/${{ needs.meta.outputs.image_owner }}/tvc-multica-web:sha-${{ github.sha }}
+          build-args: |
+            NEXT_PUBLIC_APP_VERSION=${{ needs.meta.outputs.image_tag }}
+          cache-from: type=gha,scope=fork-web
+          cache-to: type=gha,mode=max,scope=fork-web
